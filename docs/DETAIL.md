@@ -1,0 +1,1 @@
+![Tasks waiting above a price curve, dropping into the flat off-peak stretch where they run](preview.svg)

@@ -1,0 +1,71 @@
+{
+  "name": "dsh-valley-queue",
+  "version": "0.12.0",
+  "description": "Queues preset tasks, runs each one in a fresh session inside the next model off-peak price window, and ships a host-styled sidebar panel to manage the queue.",
+  "type": "module",
+  "license": "MIT",
+  "author": "YaoYe129",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YaoYe129/dsh-valley-queue.git"
+  },
+  "homepage": "https://github.com/YaoYe129/dsh-valley-queue#readme",
+  "bugs": {
+    "url": "https://github.com/YaoYe129/dsh-valley-queue/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "queue",
+    "scheduler",
+    "off-peak",
+    "automation",
+    "budget",
+    "cost"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "test": "node --test \"src/*.test.js\" \"test/*.test.mjs\"",
+    "pack:check": "npm pack --dry-run"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "test",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

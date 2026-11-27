@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Tasks waiting on a price curve, dropping into the flat off-peak stretch and running there">
+  <!-- panel -->
+  <rect x="32" y="28" width="576" height="244" rx="20" fill="#7C8FBE" fill-opacity="0.08" stroke="#7C8FBE" stroke-opacity="0.32" stroke-width="1.5"/>
+
+  <!-- night marker: crescent and two stars -->
+  <path d="M304 50a15 15 0 1 0 0 30 12 12 0 1 1 0-30Z" fill="#21A98F" fill-opacity="0.85"/>
+  <circle cx="278" cy="56" r="2.6" fill="#21A98F" fill-opacity="0.55"/>
+  <circle cx="331" cy="62" r="2" fill="#21A98F" fill-opacity="0.45"/>
+
+  <!-- baseline -->
+  <path d="M56 232H584" stroke="#8C9AB4" stroke-opacity="0.5" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- off-peak stretch -->
+  <rect x="196" y="204" width="216" height="20" rx="10" fill="#21A98F" fill-opacity="0.16" stroke="#21A98F" stroke-opacity="0.55" stroke-width="1.5"/>
+
+  <!-- price curve: costly, cheap and flat, costly again -->
+  <path d="M56 110C120 110 148 206 214 206H394C462 206 508 110 584 110" fill="none" stroke="#4F7BF7" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="110" cy="110" r="5" fill="#E3A03C" fill-opacity="0.9"/>
+  <circle cx="530" cy="110" r="5" fill="#E3A03C" fill-opacity="0.9"/>
+
+  <!-- queued tasks dropping into the cheap stretch -->
+  <g stroke="#4F7BF7" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="3 5" stroke-linecap="round">
+    <path d="M245 174V204"/>
+    <path d="M304 174V204"/>
+    <path d="M363 174V204"/>
+  </g>
+  <g fill="#4F7BF7" fill-opacity="0.16" stroke="#4F7BF7" stroke-opacity="0.8" stroke-width="2">
+    <rect x="228" y="140" width="34" height="34" rx="9"/>
+    <rect x="287" y="140" width="34" height="34" rx="9"/>
+    <rect x="346" y="140" width="34" height="34" rx="9"/>
+  </g>
+  <g stroke="#4F7BF7" stroke-opacity="0.85" stroke-width="2.5" stroke-linecap="round">
+    <path d="M236 157h18"/>
+    <path d="M295 157h18"/>
+    <path d="M354 157h18"/>
+  </g>
+
+  <!-- daily budget meter -->
+  <rect x="56" y="250" width="170" height="9" rx="4.5" fill="#21A98F" fill-opacity="0.18"/>
+  <rect x="56" y="250" width="112" height="9" rx="4.5" fill="#21A98F" fill-opacity="0.72"/>
+  <circle cx="168" cy="254.5" r="5.5" fill="#21A98F" fill-opacity="0.9"/>
+</svg>

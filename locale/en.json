@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Valley queue",
+    "description": "Queues tasks and runs each one in a fresh session inside the next off-peak price window. Ask the model to queue work, or use the \"Valley queue\" sidebar panel to add, preview, pause, retarget or delete entries; a daily budget and an end-of-window reminder keep spending in check. Needs the Host running to deliver a task, and delivery is a receipt rather than a success verdict.",
+    "detail": "docs/DETAIL.md"
+  }
+}

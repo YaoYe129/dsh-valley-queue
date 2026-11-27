@@ -1,0 +1,21 @@
+- insert:
+    - id: valley-queue
+      name: 'dsh-valley-queue'
+      config:
+        timeZone: Asia/Shanghai
+        windowsSource: costMeter
+        windows:
+          - start: '00:30'
+            end: '08:30'
+        staggerSeconds: 300
+        minLeadSeconds: 60
+        minWindowRemainingSeconds: 900
+        maxPerWindow: 0
+        maxQueued: 40
+        maxTasksPerDay: 0
+        dailyBudgetUsd: 10
+        defaultModel: ''
+        defaultPermission: ''
+        windowEndReminder: true
+        repairOnStart: true
+        titlePrefix: '【谷价】'

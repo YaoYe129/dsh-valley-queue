@@ -1,0 +1,462 @@
+/**
+ * Good Deal queue — Session-side wiring for queued tasks.
+ *
+ * Three things the schedule service cannot carry on its own:
+ *
+ * - the model a task should run on,
+ * - the permission preset it should run under,
+ * - what became of the Session it was delivered into.
+ *
+ * Model and permission are per-Session Host state, so a task that pins either
+ * one gets its Session created up front and the schedule delivers into that
+ * Session instead of creating a fresh one at delivery time. A task that pins
+ * neither keeps the plain "create a Session when the task fires" path, which is
+ * the path that has to survive Host restarts.
+ *
+ * The receipt is read back from whatever the Host still knows: whether that
+ * Session is working right now, and what the cost meter billed it. Nothing here
+ * writes to disk, because a receipt derived from live Host state cannot drift
+ * away from the truth the way a cached copy would.
+ *
+ * Every service is looked up through `ctx.get(...)` and every failure degrades
+ * to "no information": a Host without a session controller or a cost meter must
+ * still queue and run tasks.
+ */
+
+/** How long one receipt snapshot is reused. The panel polls far more often than this. */
+const RECEIPT_TTL_MS = 20_000
+
+/** How long the model catalogue is reused. Model routes do not change between two polls. */
+const CATALOG_TTL_MS = 60_000
+
+/**
+ * Caches keyed by the plugin context they were read through.
+ * A WeakMap rather than one module-wide slot: two contexts (tests, or two Host
+ * profiles in one process) must never read each other's Sessions or billing.
+ * @type {WeakMap<object, {at: number, traces: object}>}
+ */
+const traceCache = new WeakMap()
+
+/** @type {WeakMap<object, {at: number, catalog: object}>} */
+const catalogCache = new WeakMap()
+
+/**
+ * Render a model reference the way the queue stores it: `provider/model`.
+ * @param {{provider?: unknown, model?: unknown} | null | undefined} selection - Host model selection.
+ * @returns {string} Empty when the selection is not complete.
+ */
+export function modelLabel(selection) {
+  if (selection === null || selection === undefined) return ''
+  const provider = typeof selection.provider === 'string' ? selection.provider.trim() : ''
+  const model = typeof selection.model === 'string' ? selection.model.trim() : ''
+  if (provider === '' || model === '') return ''
+  return `${provider}/${model}`
+}
+
+/**
+ * Read one model reference back into a Host model selection.
+ *
+ * Accepts `"provider/model"` as well as an already separated object, so a tool
+ * argument and a config value can share one parser.
+ * @param {unknown} value - Model reference.
+ * @returns {{provider: string, model: string, reasoningEffort?: string} | null}
+ */
+export function parseModelRef(value) {
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (text === '') return null
+    const cut = text.indexOf('/')
+    if (cut <= 0 || cut === text.length - 1) return null
+    const provider = text.slice(0, cut).trim()
+    const model = text.slice(cut + 1).trim()
+    if (provider === '' || model === '') return null
+    return { provider, model }
+  }
+  if (value !== null && typeof value === 'object') {
+    const provider = typeof value.provider === 'string' ? value.provider.trim() : ''
+    const model = typeof value.model === 'string' ? value.model.trim() : ''
+    if (provider === '' || model === '') return null
+    const selection = { provider, model }
+    if (typeof value.reasoningEffort === 'string' && value.reasoningEffort.trim() !== '') {
+      selection.reasoningEffort = value.reasoningEffort.trim()
+    }
+    return selection
+  }
+  return null
+}
+
+/**
+ * Reduce the Host model catalogue to the flat list the queue offers.
+ *
+ * The catalogue groups models by provider route, which is exactly the first
+ * half of a `provider/model` reference, so the group id names the provider.
+ * @param {unknown} catalog - `sessionController.modelCatalog()` result.
+ * @returns {{defaultModel: string, models: Array<{label: string, provider: string, model: string,
+ *   name: string, defaultEffort: string | null, efforts: Array<{id: string, name: string}>}>}}
+ */
+export function flattenCatalog(catalog) {
+  const models = []
+  const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
+  for (const group of groups) {
+    const provider = typeof group?.id === 'string' ? group.id.trim() : ''
+    if (provider === '') continue
+    const entries = Array.isArray(group?.models) ? group.models : []
+    for (const entry of entries) {
+      const model = typeof entry?.id === 'string' ? entry.id.trim() : ''
+      if (model === '') continue
+      const efforts = Array.isArray(entry?.reasoning?.efforts) ? entry.reasoning.efforts : []
+      models.push({
+        label: `${provider}/${model}`,
+        provider,
+        model,
+        name: typeof entry?.name === 'string' && entry.name !== '' ? entry.name : model,
+        defaultEffort: typeof entry?.reasoning?.defaultEffort === 'string' ? entry.reasoning.defaultEffort : null,
+        efforts: efforts
+          .filter(effort => typeof effort?.id === 'string' && effort.id !== '')
+          .map(effort => ({
+            id: effort.id,
+            name: typeof effort?.name === 'string' && effort.name !== '' ? effort.name : effort.id,
+          })),
+      })
+    }
+  }
+  return { defaultModel: modelLabel(catalog?.default), models }
+}
+
+/**
+ * Read the Host model catalogue, cached for a minute.
+ *
+ * A Host with no session controller (or one that cannot enumerate models) has
+ * no catalogue to offer, which is a different answer from an empty catalogue:
+ * callers use `null` to mean "do not show a picker at all".
+ * @param {object} ctx - Host context.
+ * @returns {Promise<{defaultModel: string, models: object[]} | null>}
+ */
+export async function readModelCatalog(ctx) {
+  const key = ctx ?? null
+  if (key !== null) {
+    const cached = catalogCache.get(key)
+    if (cached !== undefined && Date.now() - cached.at < CATALOG_TTL_MS) return cached.catalog
+  }
+  const controller = ctx?.get?.('sessionController')
+  if (controller === undefined || typeof controller.modelCatalog !== 'function') return null
+  try {
+    const catalog = flattenCatalog(await controller.modelCatalog())
+    if (key !== null) catalogCache.set(key, { at: Date.now(), catalog })
+    return catalog
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read the permission presets the Host offers.
+ *
+ * The catalogue is cheap and local, so it is not cached; a preset the user adds
+ * in Host settings must show up in the next panel poll, not a minute later.
+ * @param {object} ctx - Host context.
+ * @returns {{defaultPreset: string | null, options: Array<{value: string, name: string, description: string}>} | null}
+ */
+export function readPermissionCatalog(ctx) {
+  const service = ctx?.get?.('permissionPresets')
+  if (service === undefined || typeof service.catalog !== 'function') return null
+  try {
+    const catalog = service.catalog()
+    const options = Array.isArray(catalog?.options) ? catalog.options : []
+    return {
+      defaultPreset: typeof catalog?.defaultPreset === 'string' ? catalog.defaultPreset : null,
+      options: options
+        .filter(option => typeof option?.value === 'string' && option.value !== '')
+        .map(option => ({
+          value: option.value,
+          name: typeof option?.name === 'string' && option.name !== '' ? option.name : option.value,
+          description: typeof option?.description === 'string' ? option.description : '',
+        })),
+    }
+  } catch {
+    // `permissionPresets` needs an approval service and a confining shell; a
+    // Host missing either reports no presets rather than failing the panel.
+    return null
+  }
+}
+
+/**
+ * Take one snapshot of Session state and Session billing.
+ *
+ * Two Host reads serve every receipt in the queue: the Session list says which
+ * Sessions are working, and the cost meter's recent-Session ranking says what
+ * each one cost. Doing it this way keeps a fifty-row panel from issuing fifty
+ * billing calls.
+ * @param {object} ctx - Host context.
+ * @returns {Promise<{sessions: Map<string, {running: boolean, blank: boolean}>,
+ *   billing: Map<string, {costUsd: number | null, apiCostUsd: number | null}>}>}
+ */
+export async function readSessionTraces(ctx) {
+  const key = ctx ?? null
+  if (key !== null) {
+    const cached = traceCache.get(key)
+    if (cached !== undefined && Date.now() - cached.at < RECEIPT_TTL_MS) return cached.traces
+  }
+  const sessions = new Map()
+  const billing = new Map()
+  const controller = ctx?.get?.('sessionController')
+  if (controller !== undefined && typeof controller.list === 'function') {
+    try {
+      const page = await controller.list({})
+      const items = Array.isArray(page?.items)
+        ? page.items
+        : Array.isArray(page?.sessions) ? page.sessions : []
+      for (const item of items) {
+        const id = item?.sessionId ?? item?.id
+        if (typeof id !== 'string' || id === '') continue
+        sessions.set(id, { running: item?.running === true, blank: item?.blank === true })
+      }
+    } catch {
+      // A Host that cannot list Sessions still delivers; the receipt just stays
+      // empty instead of turning the queue call into an error.
+    }
+  }
+  const meter = ctx?.get?.('costMeter')
+  if (meter !== undefined && typeof meter.getTopSessions === 'function') {
+    try {
+      const top = await meter.getTopSessions(300, 'recent', 'desc')
+      const rows = Array.isArray(top?.sessions) ? top.sessions : []
+      for (const row of rows) {
+        const id = row?.id ?? row?.sessionId
+        if (typeof id !== 'string' || id === '') continue
+        billing.set(id, {
+          costUsd: typeof row?.cost === 'number' && Number.isFinite(row.cost) ? row.cost : null,
+          apiCostUsd: typeof row?.apiCost === 'number' && Number.isFinite(row.apiCost) ? row.apiCost : null,
+        })
+      }
+    } catch {
+      // No ledger: the receipt shows the Session state without money.
+    }
+  }
+  const traces = { sessions, billing }
+  if (key !== null) traceCache.set(key, { at: Date.now(), traces })
+  return traces
+}
+
+/**
+ * Describe how one delivered task ended.
+ *
+ * `done` is deliberately a weaker claim than "the task succeeded": the Session
+ * stopped working, which is all the Host can say without reading the transcript.
+ * @param {object} traces - Snapshot from {@link readSessionTraces}.
+ * @param {unknown} sessionId - Session the Host delivered the task into.
+ * @returns {{state: 'running' | 'pending' | 'done' | 'unknown', costUsd: number | null,
+ *   apiCostUsd: number | null} | null} Null when the Host knows nothing at all.
+ */
+export function receiptFor(traces, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return null
+  const session = traces?.sessions?.get(sessionId)
+  const money = traces?.billing?.get(sessionId)
+  if (session === undefined && money === undefined) return null
+  let state = 'unknown'
+  if (session !== undefined) {
+    if (session.running === true) state = 'running'
+    // Delivered but nothing has consumed the prompt yet: the task is still
+    // waiting for its Session to pick the message up, not finished.
+    else if (session.blank === true) state = 'pending'
+    else state = 'done'
+  }
+  return {
+    state,
+    costUsd: money?.costUsd ?? null,
+    apiCostUsd: money?.apiCostUsd ?? null,
+  }
+}
+
+/**
+ * How many recent priced runs the budget averages.
+ *
+ * Five is enough to smooth out one unusually expensive Session while still
+ * describing the prices in force today: averaging every run the queue ever
+ * delivered would keep quoting last month's price book back at the user.
+ */
+export const RUN_SAMPLE_LIMIT = 5
+
+/**
+ * Average what the most recent tasks actually cost.
+ *
+ * Only the newest {@link RUN_SAMPLE_LIMIT} priced runs count. Sessions billed
+ * nothing are skipped: a task that failed before its first model call would
+ * otherwise pull the average towards zero and let the budget admit a batch it
+ * cannot pay for. With fewer than the limit available every real sample is
+ * used, and the returned `samples` says how many that was, so a caller can
+ * report "the last 2 runs" instead of pretending to have five.
+ * @param {object} traces - Snapshot from {@link readSessionTraces}.
+ * @param {Iterable<string>} sessionIds - Sessions of already delivered tasks, oldest first.
+ * @param {number} [limit] - How many of the newest priced runs to average.
+ * @returns {{costUsd: number, samples: number} | null} Null when no task has cost anything yet.
+ */
+export function averageTaskCost(traces, sessionIds, limit = RUN_SAMPLE_LIMIT) {
+  const prices = []
+  for (const id of sessionIds) {
+    const cost = traces?.billing?.get(id)?.costUsd
+    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) continue
+    prices.push(cost)
+  }
+  const keep = Number.isFinite(limit) ? Math.max(1, Math.round(limit)) : prices.length
+  const recent = prices.length > keep ? prices.slice(prices.length - keep) : prices
+  if (recent.length === 0) return null
+  const total = recent.reduce((sum, cost) => sum + cost, 0)
+  return { costUsd: total / recent.length, samples: recent.length }
+}
+
+/**
+ * Collect the Sessions that already received one of these tasks.
+ *
+ * A fired task keeps only the Host delivery receipt, so `targetSessionId` is the
+ * one durable pointer from a queue entry to the work it caused.
+ * @param {ReadonlyArray<{lastDelivery?: {targetSessionId?: unknown}}>} tasks - Queue entries.
+ * @returns {string[]} Session ids, in queue order.
+ */
+export function deliveredSessionIds(tasks) {
+  const ids = []
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const id = task?.lastDelivery?.targetSessionId
+    if (typeof id === 'string' && id !== '') ids.push(id)
+  }
+  return ids
+}
+
+/** Read one error as text without letting a non-Error escape. */
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Reach the live Session object the permission service needs.
+ *
+ * `permissionPresets.set` takes a Session, not an id, and a Session created a
+ * moment ago may not be published to the registry until an Agent resolves for
+ * it. Resolving is the same work opening the Session in the UI does, so it is
+ * only used as a fallback.
+ * @param {object} ctx - Host context.
+ * @param {string} sessionId - Session to reach.
+ * @returns {Promise<object | null>}
+ */
+async function sessionObject(ctx, sessionId) {
+  const sessions = ctx?.get?.('sessions')
+  if (sessions === undefined || typeof sessions.get !== 'function') return null
+  const lookup = () => {
+    try {
+      const session = sessions.get(sessionId)
+      return session === undefined || session === null ? null : session
+    } catch {
+      return null
+    }
+  }
+  const found = lookup()
+  if (found !== null) return found
+  const controller = ctx?.get?.('sessionController')
+  if (controller === undefined || typeof controller.resolveAgent !== 'function') return null
+  try {
+    await controller.resolveAgent(sessionId)
+  } catch {
+    return null
+  }
+  return lookup()
+}
+
+/**
+ * Write a model and a permission preset onto a Session that already exists.
+ *
+ * Used twice: once right after the queue creates a pinned task's Session, and
+ * again when the user re-pins a task that is already queued. Failures are
+ * reported as notes rather than thrown, because the caller decides whether a
+ * half-applied pin is worth keeping — it never is, but the caller owns that.
+ * @param {object} ctx - Host context.
+ * @param {string} sessionId - Session to configure.
+ * @param {{model?: object | null, permission?: string | null}} options - What to write. Absent means "leave alone".
+ * @returns {Promise<{appliedModel: boolean, appliedPermission: boolean, notes: string[]}>}
+ */
+export async function applyTaskPin(ctx, sessionId, options) {
+  const notes = []
+  const controller = ctx?.get?.('sessionController')
+  let appliedModel = false
+  let appliedPermission = false
+
+  const model = options?.model ?? null
+  if (model !== null) {
+    if (controller === undefined || typeof controller.selectModel !== 'function') {
+      notes.push('this Host cannot pin a model to a Session')
+    } else {
+      const selection = { sessionId, provider: model.provider, model: model.model }
+      if (typeof model.reasoningEffort === 'string' && model.reasoningEffort !== '') {
+        selection.reasoningEffort = model.reasoningEffort
+      }
+      try {
+        await controller.selectModel(selection)
+        appliedModel = true
+      } catch (error) {
+        notes.push(`model ${modelLabel(model)} was refused: ${messageOf(error)}`)
+      }
+    }
+  }
+
+  const permission = typeof options?.permission === 'string' && options.permission !== '' ? options.permission : null
+  if (permission !== null) {
+    const service = ctx?.get?.('permissionPresets')
+    if (service === undefined || typeof service.set !== 'function') {
+      notes.push('this Host has no permission presets')
+    } else {
+      const session = await sessionObject(ctx, sessionId)
+      if (session === null) notes.push('the Session could not be reached to set its permission')
+      else {
+        try {
+          service.set(session, permission)
+          appliedPermission = true
+        } catch (error) {
+          notes.push(`permission ${permission} was refused: ${messageOf(error)}`)
+        }
+      }
+    }
+  }
+
+  return { appliedModel, appliedPermission, notes }
+}
+
+/**
+ * Create the Session a pinned task will run in, with model and permission set.
+ *
+ * The schedule service can only name `cwd` and `agentPreset` on the Session it
+ * creates, so a task that pins a model or a permission preset has to own its
+ * Session up front. Anything that fails here is reported as a note instead of
+ * failing the batch: the task text is still worth running on the Host defaults.
+ * @param {object} ctx - Host context.
+ * @param {{cwd?: string, agentPreset?: string, model?: object | null, permission?: string | null}} options
+ *   Session shape the task asked for.
+ * @returns {Promise<{sessionId: string | null, appliedModel: boolean, appliedPermission: boolean,
+ *   notes: string[]}>} `sessionId` is null when the Session could not be created at all.
+ */
+export async function prepareTaskSession(ctx, options) {
+  const notes = []
+  const refuse = () => ({ sessionId: null, appliedModel: false, appliedPermission: false, notes })
+  const controller = ctx?.get?.('sessionController')
+  if (controller === undefined || typeof controller.create !== 'function') {
+    notes.push('this Host has no session controller')
+    return refuse()
+  }
+  const request = {}
+  if (typeof options?.cwd === 'string' && options.cwd !== '') request.cwd = options.cwd
+  if (typeof options?.agentPreset === 'string' && options.agentPreset !== '') request.agentPreset = options.agentPreset
+  let sessionId = ''
+  try {
+    const created = await controller.create(request)
+    sessionId = typeof created?.sessionId === 'string' ? created.sessionId : ''
+  } catch (error) {
+    notes.push(`the Session could not be created: ${messageOf(error)}`)
+    return refuse()
+  }
+  if (sessionId === '') {
+    notes.push('the Host created no Session')
+    return refuse()
+  }
+
+  const applied = await applyTaskPin(ctx, sessionId, options)
+  notes.push(...applied.notes)
+  return { sessionId, appliedModel: applied.appliedModel, appliedPermission: applied.appliedPermission, notes }
+}
