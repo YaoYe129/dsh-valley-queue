@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      # No `npm install` on purpose: the package has no dependencies and no
+      # lockfile, and `node --test` runs straight from a checkout.
       - name: Run the test suite
         run: npm test
 

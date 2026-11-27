@@ -1,10 +1,15 @@
 # Publishes the package to npm when a GitHub Release is published.
 #
 # Before the first run, add a repository secret named NPM_TOKEN holding an npm
-# automation token for the account that owns the package (Settings → Secrets and
-# variables → Actions). `npm publish` authenticates with it through NODE_AUTH_TOKEN,
-# and provenance is signed with the workflow's OIDC token, so the package page shows
-# the exact commit it was built from.
+# granular access token for the account that owns the package (Settings → Secrets
+# and variables → Actions). The token needs "Read and write" package access and
+# must allow publishing without an interactive one-time password (turn on
+# "Bypass two-factor authentication" when generating it), otherwise this job stops
+# waiting for an OTP.
+#
+# `npm publish` authenticates with the token through NODE_AUTH_TOKEN, and
+# --provenance signs the tarball with this workflow's OIDC token, so the npm page
+# shows the exact commit and workflow run it was built from.
 #
 # Manual publishing (no secret configured) is documented in CONTRIBUTING.md.
 
@@ -33,13 +38,10 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Trust the npm registry host
-        run: npm config set registry https://registry.npmjs.org/
-
       - name: Run the test suite
         run: npm test
 
       - name: Publish
-        run: npm publish
+        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
