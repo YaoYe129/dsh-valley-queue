@@ -44,7 +44,7 @@
 - 每个任务间隔 `staggerSeconds`（默认 300 秒）错峰启动，避免同时开会话；
 - 每个任务投递时**新建会话**，会话的工作目录与 Agent 预设默认沿用发起方。
 
-十个工具：
+十一个工具：
 
 | 工具 | 作用 |
 | --- | --- |
@@ -58,6 +58,7 @@
 | `valley_retask` | 改执行身份：`id`，加 `model`（`provider/model`）和/或 `permission`（预设名）；字段缺席＝保持原样，传空串 `""`＝清除该 pin（落回宿主默认）。只改任务会用的模型/权限，**不移动它的排队时间**；已结束的任务返回 `ended`，宿主没有的模型/权限返回 `unknown_model` / `unknown_permission` 并给出可选列表。 |
 | `valley_cancel` | 取消或删除：`ids: [...]` 删除指定任务（**等待/暂停/已结束的都可以**，已结束的就是删掉那条记录）；或 `all: true` 一次清空所有 pending/暂停的队列任务（已结束的不动）。只处理标题带前缀的任务，无关的定时任务会被拒绝（`not_queued`）。 |
 | `valley_repair` | 修复：`ids?`，重排队列里**已过期、已不在谷价时段内、或与别的任务撞车**的任务（只往后挪）。不给 `ids` 就检查全部 pending 任务，返回 `keptCount` 与 `moved`（含新旧本地时间）；插件启动时也会自动跑一次。 |
+| `valley_budget` | 读或改每日预算：不传参数就返回当前生效的预算、今日已花与剩余额度；传 `dailyBudgetUsd`（`0` = 关闭预算护栏）临时覆盖到本次会话结束，传 `null` 恢复配置里的值。一个任务大概花多少**不在这里配置**——它永远取最近 5 次真实账单的均值，没有样本就是 `null`。 |
 
 想改时间或直接删任务，也可以继续用内置的 `schedule_edit` / `schedule_view`，或直接在「Automation tasks」页操作。`valley_queue` 返回的 `id` 就是定时任务 id。
 
@@ -100,7 +101,7 @@
 | `maxPerWindow` | `0` | 每个窗口最多放几个任务；0 表示按窗口长度自动计算。 |
 | `maxQueued` | `40` | 队列中 pending 任务的总上限；超出时 `valley_enqueue` 返回 `queue_full`。 |
 | `maxTasksPerDay` | `0` | 每天最多新建几个队列任务；0 表示不限制。 |
-| `dailyBudgetUsd` | `0` | 每日预算（美元，按 `costMeter` 的今日花费计）；0 表示关闭预算检查。需要装 `dsh-cost-meter`。 |
+| `dailyBudgetUsd` | `10`（插件包里 `cordis.patch.yml` 的出厂值；代码内置回落 `0`） | 每日预算（美元，按 `costMeter` 的今日花费计）；`0` 表示关闭预算检查。需要装 `dsh-cost-meter`，没装时这一项不生效。会话里可以用 `valley_budget` 临时覆盖，传 `0` 或 `null` 恢复/关闭。 |
 | `defaultModel` | 空 | 默认给每个任务钉的模型（`provider/model`）；留空则跟随宿主。**不要在配置里写错**：写错的 pin 会让入队返回 `pin_failed` 并给出原因，而不是被悄悄忽略。 |
 | `defaultPermission` | 空 | 默认给每个任务钉的权限预设名（如 `read-only`），留空则跟随宿主。 |
 | `windowEndReminder` | `true` | 窗口结束时给本窗口启动的会话发一条“请收尾”的队列消息；不打断正在跑的任务。 |
