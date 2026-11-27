@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
     const SPIN_MS = 700
     const STYLE_ID = 'dsh-valley-queue-styles'
     const THEME_KEY = 'vq-theme'
+    const CURRENCY_KEY = 'vq-currency'
     const DAY_MS = 86_400_000
     const CNY_PER_USD = 7.2
 
@@ -2261,6 +2262,32 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The currency the price band reads in. An explicit choice wins; with no
+     * choice on record the panel prices in whatever the interface speaks, so
+     * an English host never opens on ¥ by accident.
+     * @param {any} ctx - Client context, for the host locale.
+     * @returns {'cny'|'usd'} Stored choice, else the locale's own currency.
+     */
+    function readCurrency(ctx) {
+      try {
+        const stored = window.localStorage?.getItem(CURRENCY_KEY)
+        if (stored === 'cny' || stored === 'usd') return stored
+      } catch {
+        /* a host that blocks storage falls through to the locale default */
+      }
+      const locale = String(ctx?.locale?.getLocale?.() ?? 'zh-CN').toLowerCase()
+      return locale.startsWith('en') ? 'usd' : 'cny'
+    }
+
+    function rememberCurrency(currency) {
+      try {
+        window.localStorage?.setItem(CURRENCY_KEY, currency)
+      } catch {
+        /* the toggle still works for this visit */
+      }
+    }
+
     function ValleyIcon(props) {
       const size = props?.size ?? 24
       return h('svg', {
@@ -2288,7 +2315,7 @@ window.__ModuleLoader__.load({
       const [newIds, setNewIds] = useState([])
 
       const [theme, setTheme] = useState(readTheme)
-      const [currency, setCurrency] = useState('cny')
+      const [currency, setCurrency] = useState(() => readCurrency(ctx))
       const [formOpen, setFormOpen] = useState(false)
       const [title, setTitle] = useState('')
       const [prompt, setPrompt] = useState('')
@@ -2445,7 +2472,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const toggleCurrency = () => setCurrency(currency === 'cny' ? 'usd' : 'cny')
+      const toggleCurrency = () => {
+        const next = currency === 'cny' ? 'usd' : 'cny'
+        setCurrency(next)
+        rememberCurrency(next)
+      }
 
       const fail = (failure, fallback) => {
         // A known refusal code becomes the panel's own wording; anything else is

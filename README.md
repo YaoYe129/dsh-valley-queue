@@ -4,7 +4,19 @@
 
 ![任务停在价格曲线上方，逐个落进平价的谷价时段并在这里执行](docs/preview.svg)
 
-> **English** — Queues tasks and runs each one in a fresh session inside the next off-peak price window, with a host-styled sidebar panel to add, preview, pause, retarget or delete them.
+> **English** — [README.en.md](README.en.md): queues tasks and runs each one in a fresh session inside the next off-peak price window, with a host-styled sidebar panel to add, preview, pause, retarget or delete them.
+
+## 界面
+
+同一块面板在深色与浅色主题下（颜色全部取自 DSH 主题 token）：
+
+| 深色 | 浅色 |
+| --- | --- |
+| ![谷价队列面板：当前窗口、今日预算与队列](docs/panel-dark.png) | ![浅色主题下的同一块面板](docs/panel-light.png) |
+
+「加入任务」是一个独立的对话框：任务名、任务内容、工作区与可选的执行身份，底部直接写清剩余容量与今日余额。
+
+![加入任务对话框：说明、工作区与执行身份](docs/panel-form.png)
 
 ## 安装
 
@@ -101,7 +113,7 @@
 | `maxPerWindow` | `0` | 每个窗口最多放几个任务；0 表示按窗口长度自动计算。 |
 | `maxQueued` | `40` | 队列中 pending 任务的总上限；超出时 `valley_enqueue` 返回 `queue_full`。 |
 | `maxTasksPerDay` | `0` | 每天最多新建几个队列任务；0 表示不限制。 |
-| `dailyBudgetUsd` | `10`（插件包里 `cordis.patch.yml` 的出厂值；代码内置回落 `0`） | 每日预算（美元，按 `costMeter` 的今日花费计）；`0` 表示关闭预算检查。需要装 `dsh-cost-meter`，没装时这一项不生效。会话里可以用 `valley_budget` 临时覆盖，传 `0` 或 `null` 恢复/关闭。 |
+| `dailyBudgetUsd` | `0` | 每日预算（美元，按 `costMeter` 的今日花费计）；`0` 表示关闭预算检查（出厂值）。需要装 `dsh-cost-meter`，没装时这一项不生效。会话里可以用 `valley_budget` 临时覆盖，传 `0` 或 `null` 恢复/关闭。 |
 | `defaultModel` | 空 | 默认给每个任务钉的模型（`provider/model`）；留空则跟随宿主。**不要在配置里写错**：写错的 pin 会让入队返回 `pin_failed` 并给出原因，而不是被悄悄忽略。 |
 | `defaultPermission` | 空 | 默认给每个任务钉的权限预设名（如 `read-only`），留空则跟随宿主。 |
 | `windowEndReminder` | `true` | 窗口结束时给本窗口启动的会话发一条“请收尾”的队列消息；不打断正在跑的任务。 |

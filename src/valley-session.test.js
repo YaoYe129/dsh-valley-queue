@@ -1,0 +1,423 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  applyTaskPin, averageTaskCost, deliveredSessionIds, flattenCatalog, modelLabel, parseModelRef,
+  prepareTaskSession, readModelCatalog, readPermissionCatalog, readSessionTraces, receiptFor,
+} from './valley-session.js'
+
+/**
+ * The module caches per context in a WeakMap, so every test gets a fresh one:
+ * a context handed to two tests would serve the first test's snapshot to the
+ * second and hide a real regression.
+ * @param {object} [services] - Services this Host resolves by name.
+ */
+const ctxWith = (services = {}) => ({ get: name => services[name] })
+
+/* ------------------------------------------------------------------ */
+/* model references                                                    */
+/* ------------------------------------------------------------------ */
+
+test('renders a model selection the way the queue stores it', () => {
+  assert.equal(modelLabel({ provider: 'deepseek', model: 'deepseek-chat' }), 'deepseek/deepseek-chat')
+  assert.equal(modelLabel({ provider: ' deepseek ', model: ' chat ' }), 'deepseek/chat')
+  assert.equal(modelLabel({ provider: '', model: 'chat' }), '', 'half a reference is no reference')
+  assert.equal(modelLabel({ provider: 'deepseek' }), '')
+  assert.equal(modelLabel(null), '')
+  assert.equal(modelLabel(undefined), '')
+})
+
+test('parses a model reference from text and from an object', () => {
+  assert.deepEqual(parseModelRef('deepseek/deepseek-chat'), { provider: 'deepseek', model: 'deepseek-chat' })
+  assert.deepEqual(parseModelRef(' deepseek / chat '), { provider: 'deepseek', model: 'chat' })
+  assert.deepEqual(
+    parseModelRef({ provider: 'deepseek', model: 'chat', reasoningEffort: 'high' }),
+    { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+  )
+  assert.deepEqual(
+    parseModelRef({ provider: 'deepseek', model: 'chat', reasoningEffort: '  ' }),
+    { provider: 'deepseek', model: 'chat' },
+    'a blank effort is no effort',
+  )
+  assert.equal(parseModelRef(''), null)
+  assert.equal(parseModelRef('   '), null)
+  assert.equal(parseModelRef('deepseek'), null, 'a bare model name names no provider')
+  assert.equal(parseModelRef('deepseek/'), null)
+  assert.equal(parseModelRef('/chat'), null)
+  assert.equal(parseModelRef({}), null)
+  assert.equal(parseModelRef({ provider: 'deepseek' }), null)
+  assert.equal(parseModelRef(42), null)
+})
+
+/* ------------------------------------------------------------------ */
+/* the Host catalogues                                                 */
+/* ------------------------------------------------------------------ */
+
+test('flattens the Host model catalogue into the list the panel offers', () => {
+  const flat = flattenCatalog({
+    default: { provider: 'deepseek', model: 'chat' },
+    groups: [
+      {
+        id: 'deepseek',
+        models: [
+          { id: 'chat', name: 'Chat', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: '' }] } },
+          { id: 'reasoner' },
+        ],
+      },
+      { id: '', models: [{ id: 'orphan' }] },
+      { id: 'other', models: [{ id: '' }, null] },
+    ],
+  })
+  assert.equal(flat.defaultModel, 'deepseek/chat')
+  assert.deepEqual(flat.models.map(model => model.label), ['deepseek/chat', 'deepseek/reasoner'])
+  assert.deepEqual(flat.models[0], {
+    label: 'deepseek/chat',
+    provider: 'deepseek',
+    model: 'chat',
+    name: 'Chat',
+    defaultEffort: 'high',
+    efforts: [{ id: 'high', name: 'High' }],
+  })
+  assert.equal(flat.models[1].name, 'reasoner', 'a nameless route is described by its id')
+  assert.equal(flat.models[1].defaultEffort, null)
+  assert.deepEqual(flat.models[1].efforts, [])
+  assert.deepEqual(flattenCatalog(undefined), { defaultModel: '', models: [] })
+})
+
+test('reads the model catalogue once and remembers it', async () => {
+  let reads = 0
+  const ctx = ctxWith({
+    sessionController: {
+      modelCatalog: async () => {
+        reads += 1
+        return { groups: [{ id: 'deepseek', models: [{ id: 'chat' }] }] }
+      },
+    },
+  })
+  const first = await readModelCatalog(ctx)
+  const second = await readModelCatalog(ctx)
+  assert.equal(reads, 1, 'the panel polls faster than the routes change')
+  assert.equal(first, second)
+  assert.deepEqual(first.models.map(model => model.label), ['deepseek/chat'])
+})
+
+test('a Host with no usable catalogue says so instead of inventing one', async () => {
+  assert.equal(await readModelCatalog(ctxWith()), null, 'no session controller, no catalogue')
+  assert.equal(await readModelCatalog(ctxWith({ sessionController: {} })), null)
+
+  let attempts = 0
+  const flaky = ctxWith({
+    sessionController: {
+      modelCatalog: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('route table not ready')
+        return { groups: [{ id: 'deepseek', models: [{ id: 'chat' }] }] }
+      },
+    },
+  })
+  assert.equal(await readModelCatalog(flaky), null, 'a failed read has no catalogue to offer')
+  assert.equal((await readModelCatalog(flaky)).models.length, 1, 'and is retried rather than cached')
+})
+
+test('reads permission presets and tolerates a Host without them', () => {
+  const ctx = ctxWith({
+    permissionPresets: {
+      catalog: () => ({
+        defaultPreset: 'read-only',
+        options: [
+          { value: 'read-only', name: 'Read only', description: 'look, do not touch' },
+          { value: '' },
+          { value: 'yolo' },
+        ],
+      }),
+    },
+  })
+  assert.deepEqual(readPermissionCatalog(ctx), {
+    defaultPreset: 'read-only',
+    options: [
+      { value: 'read-only', name: 'Read only', description: 'look, do not touch' },
+      { value: 'yolo', name: 'yolo', description: '' },
+    ],
+  })
+  assert.equal(readPermissionCatalog(ctxWith()), null)
+  assert.equal(
+    readPermissionCatalog(ctxWith({ permissionPresets: { catalog: () => { throw new Error('needs an approval service') } } })),
+    null,
+    'a Host missing the confining shell reports no presets rather than failing the panel',
+  )
+  assert.deepEqual(readPermissionCatalog(ctxWith({ permissionPresets: { catalog: () => ({}) } })), { defaultPreset: null, options: [] })
+})
+
+/* ------------------------------------------------------------------ */
+/* receipts                                                            */
+/* ------------------------------------------------------------------ */
+
+test('takes one snapshot of Session state and billing', async () => {
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => ({
+        items: [
+          { sessionId: 's1', running: true },
+          { id: 's2', blank: true },
+          { id: 's3' },
+          { id: '' },
+          { id: 42 },
+        ],
+      }),
+    },
+    costMeter: {
+      getTopSessions: async () => ({
+        sessions: [
+          { id: 's1', cost: 0.5, apiCost: 0.4 },
+          { sessionId: 's2', cost: Number.NaN, apiCost: 'free' },
+          { id: '' },
+        ],
+      }),
+    },
+  })
+  const traces = await readSessionTraces(ctx)
+  assert.deepEqual([...traces.sessions.keys()], ['s1', 's2', 's3'])
+  assert.deepEqual(traces.sessions.get('s1'), { running: true, blank: false })
+  assert.deepEqual(traces.sessions.get('s2'), { running: false, blank: true })
+  assert.deepEqual(traces.billing.get('s1'), { costUsd: 0.5, apiCostUsd: 0.4 })
+  assert.deepEqual(traces.billing.get('s2'), { costUsd: null, apiCostUsd: null }, 'an unusable price is no price')
+})
+
+test('a fifty-row panel issues one list and one billing call', async () => {
+  let lists = 0
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => {
+        lists += 1
+        return { sessions: [{ id: 'only' }] }
+      },
+    },
+  })
+  const first = await readSessionTraces(ctx)
+  const second = await readSessionTraces(ctx)
+  assert.equal(lists, 1, 'the second read is served from the cache')
+  assert.equal(first, second)
+  assert.deepEqual([...first.sessions.keys()], ['only'])
+})
+
+test('a Host that cannot list Sessions or bill still returns a snapshot', async () => {
+  const ctx = ctxWith({
+    sessionController: { list: async () => { throw new Error('registry gone') } },
+    costMeter: { getTopSessions: async () => { throw new Error('no ledger') } },
+  })
+  const traces = await readSessionTraces(ctx)
+  assert.equal(traces.sessions.size, 0)
+  assert.equal(traces.billing.size, 0)
+})
+
+test('describes what became of a delivered Session', () => {
+  const traces = {
+    sessions: new Map([
+      ['run', { running: true, blank: false }],
+      ['wait', { running: false, blank: true }],
+      ['done', { running: false, blank: false }],
+    ]),
+    billing: new Map([
+      ['run', { costUsd: 0.3, apiCostUsd: 0.25 }],
+      ['gone', { costUsd: 0.1, apiCostUsd: null }],
+    ]),
+  }
+  assert.deepEqual(receiptFor(traces, 'run'), { state: 'running', costUsd: 0.3, apiCostUsd: 0.25 })
+  assert.deepEqual(receiptFor(traces, 'wait'), { state: 'pending', costUsd: null, apiCostUsd: null })
+  assert.deepEqual(receiptFor(traces, 'done'), { state: 'done', costUsd: null, apiCostUsd: null })
+  assert.deepEqual(
+    receiptFor(traces, 'gone'),
+    { state: 'unknown', costUsd: 0.1, apiCostUsd: null },
+    'billing without a Session is still a receipt, and says so with "unknown"',
+  )
+  assert.equal(receiptFor(traces, 'nobody'), null, 'no Session and no bill means no receipt')
+  assert.equal(receiptFor(traces, ''), null)
+  assert.equal(receiptFor(traces, 42), null)
+  assert.equal(receiptFor(undefined, 'run'), null)
+})
+
+test('averages only the newest priced runs', () => {
+  const traces = {
+    billing: new Map([
+      ['a', { costUsd: 2 }],
+      ['b', { costUsd: 0 }],
+      ['c', { costUsd: 4 }],
+      ['d', { costUsd: 6 }],
+      ['e', { costUsd: 8 }],
+      ['f', { costUsd: 10 }],
+      ['g', { costUsd: 12 }],
+      ['h', { costUsd: 14 }],
+      ['i', { costUsd: Number.NaN }],
+      ['j', { costUsd: -3 }],
+    ]),
+  }
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
+  assert.deepEqual(averageTaskCost(traces, ids), { costUsd: 10, samples: 5 }, 'the newest five priced runs')
+  assert.deepEqual(averageTaskCost(traces, ids, 2), { costUsd: 13, samples: 2 })
+  assert.deepEqual(averageTaskCost(traces, ids, 0), { costUsd: 14, samples: 1 }, 'a limit of zero still averages one run')
+  assert.deepEqual(averageTaskCost(traces, ids, Number.POSITIVE_INFINITY), { costUsd: 8, samples: 7 }, 'no limit averages every sample')
+  assert.deepEqual(averageTaskCost(traces, ['a']), { costUsd: 2, samples: 1 }, 'fewer samples than the limit uses what it has')
+  assert.equal(averageTaskCost(traces, ['b', 'i', 'j']), null, 'a run that billed nothing leaves no sample')
+  assert.equal(averageTaskCost(traces, []), null)
+  assert.equal(averageTaskCost(undefined, ['a']), null)
+})
+
+test('collects the Sessions that already received a task', () => {
+  assert.deepEqual(deliveredSessionIds([
+    { lastDelivery: { targetSessionId: 's1' } },
+    { lastDelivery: { targetSessionId: '' } },
+    {},
+    { lastDelivery: { targetSessionId: 's2' } },
+  ]), ['s1', 's2'])
+  assert.deepEqual(deliveredSessionIds([]), [])
+  assert.deepEqual(deliveredSessionIds(undefined), [])
+})
+
+/* ------------------------------------------------------------------ */
+/* pinning                                                             */
+/* ------------------------------------------------------------------ */
+
+test('pins a model and a permission onto a Session', async () => {
+  const calls = []
+  const session = { id: 's1' }
+  const ctx = ctxWith({
+    sessionController: { selectModel: async selection => { calls.push(selection) } },
+    sessions: { get: id => (id === 's1' ? session : undefined) },
+    permissionPresets: { set: (target, preset) => { calls.push({ target, preset }) } },
+  })
+  const applied = await applyTaskPin(ctx, 's1', {
+    model: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' },
+    permission: 'read-only',
+  })
+  assert.deepEqual(applied, { appliedModel: true, appliedPermission: true, notes: [] })
+  assert.deepEqual(calls[0], { sessionId: 's1', provider: 'deepseek', model: 'chat', reasoningEffort: 'high' })
+  assert.equal(calls[1].target, session, 'the permission service takes the Session, not its id')
+  assert.equal(calls[1].preset, 'read-only')
+})
+
+test('leaves a Session alone when nothing is pinned', async () => {
+  const ctx = ctxWith({
+    sessionController: { selectModel: async () => { throw new Error('should not be called') } },
+    permissionPresets: { set: () => { throw new Error('should not be called') } },
+  })
+  assert.deepEqual(await applyTaskPin(ctx, 's1', {}), { appliedModel: false, appliedPermission: false, notes: [] })
+})
+
+test('reports every half-applied pin as a note instead of throwing', async () => {
+  const applied = await applyTaskPin(ctxWith(), 's1', {
+    model: { provider: 'deepseek', model: 'chat' },
+    permission: 'read-only',
+  })
+  assert.deepEqual(applied, {
+    appliedModel: false,
+    appliedPermission: false,
+    notes: ['this Host cannot pin a model to a Session', 'this Host has no permission presets'],
+  })
+})
+
+test('a refused model or permission is a note, not a crash', async () => {
+  const ctx = ctxWith({
+    sessionController: { selectModel: async () => { throw new Error('route unknown') } },
+    sessions: { get: () => ({}) },
+    permissionPresets: { set: () => { throw new Error('preset locked') } },
+  })
+  const applied = await applyTaskPin(ctx, 's1', { model: { provider: 'deepseek', model: 'ghost' }, permission: 'yolo' })
+  assert.equal(applied.appliedModel, false)
+  assert.equal(applied.appliedPermission, false)
+  assert.match(applied.notes[0], /model deepseek\/ghost was refused: route unknown/)
+  assert.match(applied.notes[1], /permission yolo was refused: preset locked/)
+})
+
+test('an unreachable Session cannot take a permission', async () => {
+  const ctx = ctxWith({ permissionPresets: { set: () => { throw new Error('should not be called') } } })
+  const applied = await applyTaskPin(ctx, 's1', { permission: 'read-only' })
+  assert.deepEqual(applied, {
+    appliedModel: false,
+    appliedPermission: false,
+    notes: ['the Session could not be reached to set its permission'],
+  })
+})
+
+test('asks the Host to resolve a Session it has not published yet', async () => {
+  const session = { id: 's1' }
+  let resolved = 0
+  let written = 0
+  const ctx = ctxWith({
+    sessions: { get: () => (resolved > 0 ? session : undefined) },
+    sessionController: { resolveAgent: async () => { resolved += 1 } },
+    permissionPresets: { set: () => { written += 1 } },
+  })
+  const applied = await applyTaskPin(ctx, 's1', { permission: 'read-only' })
+  assert.deepEqual(applied, { appliedModel: false, appliedPermission: true, notes: [] })
+  assert.equal(resolved, 1, 'resolving is what opening the Session in the UI does')
+  assert.equal(written, 1)
+})
+
+/* ------------------------------------------------------------------ */
+/* the Session a pinned task will run in                               */
+/* ------------------------------------------------------------------ */
+
+test('creates the Session a pinned task will run in', async () => {
+  const created = []
+  const ctx = ctxWith({
+    sessionController: {
+      create: async request => {
+        created.push(request)
+        return { sessionId: 'new-session' }
+      },
+      selectModel: async () => {},
+    },
+    sessions: { get: () => ({}) },
+    permissionPresets: { set: () => {} },
+  })
+  const prepared = await prepareTaskSession(ctx, {
+    cwd: 'O:\\work',
+    agentPreset: 'default',
+    model: { provider: 'deepseek', model: 'chat' },
+    permission: 'read-only',
+  })
+  assert.deepEqual(created, [{ cwd: 'O:\\work', agentPreset: 'default' }], 'the Host only names cwd and agentPreset')
+  assert.deepEqual(prepared, { sessionId: 'new-session', appliedModel: true, appliedPermission: true, notes: [] })
+})
+
+test('omits a blank cwd or preset instead of sending empty strings', async () => {
+  const created = []
+  const ctx = ctxWith({
+    sessionController: {
+      create: async request => {
+        created.push(request)
+        return { sessionId: 's2' }
+      },
+    },
+  })
+  await prepareTaskSession(ctx, { cwd: '', agentPreset: '' })
+  assert.deepEqual(created, [{}])
+})
+
+test('a Host with no session controller cannot pre-create anything', async () => {
+  assert.deepEqual(await prepareTaskSession(ctxWith(), {}), {
+    sessionId: null,
+    appliedModel: false,
+    appliedPermission: false,
+    notes: ['this Host has no session controller'],
+  })
+})
+
+test('a failed or empty Session creation is a note, never a thrown batch', async () => {
+  const broken = ctxWith({ sessionController: { create: async () => { throw new Error('no quota') } } })
+  const failed = await prepareTaskSession(broken, {})
+  assert.equal(failed.sessionId, null)
+  assert.match(failed.notes[0], /the Session could not be created: no quota/)
+
+  const empty = ctxWith({ sessionController: { create: async () => ({}) } })
+  const nothing = await prepareTaskSession(empty, {})
+  assert.equal(nothing.sessionId, null)
+  assert.deepEqual(nothing.notes, ['the Host created no Session'])
+})
+
+test('a pin the Host refuses still leaves a usable Session', async () => {
+  const ctx = ctxWith({ sessionController: { create: async () => ({ sessionId: 's9' }) } })
+  const prepared = await prepareTaskSession(ctx, { model: { provider: 'deepseek', model: 'chat' } })
+  assert.equal(prepared.sessionId, 's9', 'the task text is still worth running on the Host defaults')
+  assert.equal(prepared.appliedModel, false)
+  assert.deepEqual(prepared.notes, ['this Host cannot pin a model to a Session'])
+})

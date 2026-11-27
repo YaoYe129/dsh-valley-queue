@@ -53,6 +53,7 @@
     "locale",
     "docs",
     "README.md",
+    "README.en.md",
     "LICENSE",
     "icon.svg"
   ],

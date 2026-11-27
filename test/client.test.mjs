@@ -205,7 +205,7 @@ globalThis.setInterval = () => 0
 async function mount(options = {}) {
   const calls = []
   const opened = []
-  const storage = new Map()
+  const storage = options.storage ?? new Map()
   const state = { cursor: 0, refCursor: 0, slots: {}, refs: {}, callbacks: {}, mounted: new Set(), effects: [], rerender: false }
 
   const respond = options.respond ?? (() => PAYLOAD)
@@ -254,7 +254,7 @@ async function mount(options = {}) {
 
   const registered = []
   const ctx = {
-    locale: { getLocale: () => 'zh-CN' },
+    locale: { getLocale: () => options.locale ?? 'zh-CN' },
     effect: effect => { effect(); return () => {} },
     get: name => (name === 'uiWorkspace' ? { openSession: id => opened.push(id) } : undefined),
     inject: (_name, callback) => callback(),
@@ -718,4 +718,31 @@ test('errors from the host become readable text', async () => {
   await page.settle()
   assert.match(await pageText(page), /队列已排满/, 'the error code is mapped to copy')
   assert.doesNotMatch(await pageText(page), /undefined/, 'never to undefined')
+})
+
+/* ------------------------------------------------------------------ */
+/* currency: the locale decides until the reader does                  */
+/* ------------------------------------------------------------------ */
+
+test('an English host prices in dollars without being asked', async () => {
+  const page = await mount({ locale: 'en-US' })
+  assert.match(page.text(), /\$7\.96/, 'the price band reads in USD')
+  assert.match(page.text(), /\/\$10\.00/, 'and the budget it is measured against')
+  assert.doesNotMatch(page.text(), /¥/, 'no stray yuan sign')
+})
+
+test('the currency toggle is written down and survives a reload', async () => {
+  const storage = new Map()
+  const page = await mount({ storage })
+  assert.match(page.text(), /¥57\.31/, 'a Chinese host opens on CNY')
+  await page.act(() => byAria(page.tree, '切换为 USD').props.onClick({}))
+  assert.equal(storage.get('vq-currency'), 'usd', 'the choice is stored')
+  const reloaded = await mount({ storage })
+  assert.match(reloaded.text(), /\$7\.96/, 'and a reload keeps it')
+})
+
+test('an explicit yuan choice beats an English host', async () => {
+  const storage = new Map([['vq-currency', 'cny']])
+  const page = await mount({ locale: 'en-US', storage })
+  assert.match(page.text(), /¥57\.31/, 'the stored choice wins over the locale')
 })

@@ -13,7 +13,7 @@
         maxPerWindow: 0
         maxQueued: 40
         maxTasksPerDay: 0
-        dailyBudgetUsd: 10
+        dailyBudgetUsd: 0
         defaultModel: ''
         defaultPermission: ''
         windowEndReminder: true
