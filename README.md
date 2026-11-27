@@ -1,5 +1,9 @@
 # 谷价队列（dsh-valley-queue）
 
+[![CI](https://github.com/YaoYe129/dsh-valley-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/YaoYe129/dsh-valley-queue/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-valley-queue.svg)](https://www.npmjs.com/package/dsh-valley-queue)
+[![license](https://img.shields.io/npm/l/dsh-valley-queue.svg)](LICENSE)
+
 提前把任务排进队列，让它们在模型**谷价（错峰低价）时段**自动执行，每个任务在一个全新的会话里跑。
 
 ![任务停在价格曲线上方，逐个落进平价的谷价时段并在这里执行](docs/preview.svg)
@@ -161,3 +165,13 @@
 ## 卸载
 
 在 Plugin Manager 里停用或移除 `dsh-valley-queue` 即可。已排队的定时任务不会自动删除：它们仍是普通定时任务，可在「Automation tasks」页清理，或用 `schedule_edit` 删除。
+
+## 开发与测试
+
+- 仓库结构、本地调试与发布步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- `npm test` 跑 205 个测试（Node 20 / 22 / 24 均可），`npm run pack:check` 预览真正会发布到 npm 的文件；插件详情页与打包契约（图标、640×300 预览图、单图详情页、locale 元数据、配置表齐全）由 `test/package.test.mjs` 守住，改坏了会让测试失败而不是让插件页变空白。
+- 版本变更见 [CHANGELOG.md](CHANGELOG.md)；安全问题的私下报告方式见 [SECURITY.md](SECURITY.md)。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

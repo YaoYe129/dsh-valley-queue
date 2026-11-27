@@ -1,5 +1,9 @@
 # Valley queue (dsh-valley-queue)
 
+[![CI](https://github.com/YaoYe129/dsh-valley-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/YaoYe129/dsh-valley-queue/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-valley-queue.svg)](https://www.npmjs.com/package/dsh-valley-queue)
+[![license](https://img.shields.io/npm/l/dsh-valley-queue.svg)](LICENSE)
+
 Queue tasks ahead of time and let them run themselves inside the model's **off-peak (cheap) price window**, each one in a fresh session.
 
 ![Tasks waiting above a price curve, dropping one by one into the flat off-peak stretch where they run](docs/preview.svg)
@@ -160,3 +164,13 @@ To switch providers or hours, change only `windows` and `timeZone` — for examp
 ## Uninstall
 
 Disable or remove `dsh-valley-queue` in Plugin Manager. Queued scheduled tasks are not deleted: they are ordinary scheduled tasks, so clean them up on the **Automation tasks** page or with `schedule_edit`.
+
+## Development
+
+- Layout, the local dev loop and the release steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
+- `npm test` runs 205 tests on Node 20, 22 and 24; `npm run pack:check` previews what npm would actually publish. The plugin-page and packaging contract (icon, 640×300 preview, one-image detail page, locale metadata, a fully documented configuration table) is enforced by `test/package.test.mjs`, so a broken card fails a test instead of shipping blank.
+- Release history is in [CHANGELOG.md](CHANGELOG.md); security reports go through [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

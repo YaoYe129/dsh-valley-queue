@@ -3,7 +3,7 @@ import { register } from 'node:module'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
-register('./loader-hooks.mjs', import.meta.url)
+register('../test-support/loader-hooks.mjs', import.meta.url)
 
 const { apply, testing } = await import('../index.js')
 

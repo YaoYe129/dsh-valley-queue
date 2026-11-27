@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation, configuration and usage
+    url: https://github.com/YaoYe129/dsh-valley-queue#readme
+    about: The README covers installing, every configuration field, the tools and the sidebar panel.
+  - name: Questions and ideas
+    url: https://github.com/YaoYe129/dsh-valley-queue/discussions
+    about: Ask how something works, or suggest a change, without opening an issue.

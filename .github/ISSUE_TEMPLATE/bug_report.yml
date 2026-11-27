@@ -1,0 +1,69 @@
+name: Bug report
+description: The queue, the sidebar panel or one of the valley_* tools does not behave as the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. The versions below matter:
+        the plugin talks to a specific DSH API, and most surprises come from a
+        mismatch there. Errors and panel messages may be in Chinese; paste them as-is.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what did you get instead?
+      placeholder: |
+        1. Asked the model to queue three tasks for the next valley window
+        2. Expected the third one to land at 01:10
+        3. It landed at 01:05, on top of the second task
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Tool results, panel messages, Host or browser console output.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH version
+      description: Shown in the app's About box, or from the `dsh` version output.
+      placeholder: 0.2.2-rc.5
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: 0.12.0
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did you hit it?
+      multiple: true
+      options:
+        - Chat tools (valley_*)
+        - Sidebar panel
+        - Scheduled delivery
+        - Installation or loading
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node.js version
+      placeholder: Windows 11, Node 24.15.0
+  - type: checkboxes
+    id: context
+    attributes:
+      label: Context
+      options:
+        - label: dsh-cost-meter is installed and enabled
+        - label: The problem also happens after disabling and re-enabling the plugin
+        - label: The problem also happens in an empty session

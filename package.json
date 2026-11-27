@@ -34,8 +34,9 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "test": "node --test \"src/*.test.js\" \"test/*.test.mjs\"",
-    "pack:check": "npm pack --dry-run"
+    "test": "node --test",
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm test && npm run pack:check"
   },
   "exports": {
     ".": "./index.js",
@@ -49,9 +50,11 @@
     "client.js",
     "src",
     "test",
+    "test-support",
     "cordis.patch.yml",
     "locale",
     "docs",
+    "CHANGELOG.md",
     "README.md",
     "README.en.md",
     "LICENSE",
