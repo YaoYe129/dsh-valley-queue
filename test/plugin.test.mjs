@@ -614,7 +614,8 @@ test('valley_queue previews where the next task would start', async () => {
   assert.equal(result.nextSlot.windowStartLocal.endsWith('(Asia/Shanghai)'), true)
 })
 
-test('valley_pause and valley_resume flip the armed state of queued tasks', async () => {
+test('valley_pause and valley_resume flip the armed state of queued tasks', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))
   const { tools, scheduled, updated } = harness({})
   scheduled.push(
     { id: 'q1', title: '【谷价】alpha', status: 'active', scheduledAt: '2026-11-17T16:30:00.000Z', updatedAt: '2026-11-17T00:00:00.000Z', target: { kind: 'new', create: {} } },
@@ -639,7 +640,8 @@ test('valley_pause and valley_resume flip the armed state of queued tasks', asyn
   assert.equal(invalid.code, 'invalid_input')
 })
 
-test('valley_resume moves a task whose seat was taken while it slept', async () => {
+test('valley_resume moves a task whose seat was taken while it slept', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))
   const { tools, scheduled, updated } = harness({})
   scheduled.push(
     { id: 'q1', title: '【谷价】sleepy', status: 'paused', scheduledAt: '2027-03-01T16:30:00.000Z', updatedAt: '2027-02-01T00:00:00.000Z', target: { kind: 'new', create: {} } },
@@ -660,13 +662,19 @@ test('valley_resume moves a task whose seat was taken while it slept', async () 
   })
 })
 
-test('valley_resume keeps the original seat when it is still free', async () => {
+test('valley_resume keeps the original seat when it is still free', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2027-03-01T12:00:00Z'))
   const { tools, scheduled, updated } = harness({})
   scheduled.push({
     id: 'q1', title: '【谷价】sleepy', status: 'paused', scheduledAt: '2027-03-01T16:35:00.000Z', updatedAt: '2027-02-01T00:00:00.000Z', target: { kind: 'new', create: {} },
   })
 
   const resumed = await tools.get('valley_resume').execute({ ids: ['q1'] })
+  assert.deepEqual(resumed.changed, ['q1'])
+  assert.deepEqual(resumed.moved, [])
+  assert.deepEqual(updated[0].patch, { active: true })
+})
+
 test('a pending reservation on a later Host page still counts toward capacity', async () => {
   const { ctx, tools, created } = harness({ windows: openFromNow(10, 120), maxQueued: 1, maxPerWindow: 1 })
   const at = (await tools.get('valley_window').execute({})).nextValley.startUtc
@@ -680,11 +688,6 @@ test('a pending reservation on a later Host page still counts toward capacity', 
   assert.equal((await tools.get('valley_preview').execute({ count: 1 })).admissionRefused.code, 'queue_full')
   assert.equal((await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'new' }] }, { agent })).code, 'queue_full')
   assert.equal(created.length, 0)
-})
-
-  assert.deepEqual(resumed.changed, ['q1'])
-  assert.deepEqual(resumed.moved, [])
-  assert.deepEqual(updated[0].patch, { active: true })
 })
 
 test('sequential and simultaneous calls share active window reservations with the panel', async () => {
