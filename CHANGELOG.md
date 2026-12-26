@@ -6,8 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Click a swatch in the panel header to switch between Island (the default),
+  Aurora and Sunset. The panel remembers your choice in `localStorage` under
+  `vq-palette`, independently of light or dark mode and display currency.
+  With local storage disabled, the choice lasts for the current session.
+
 ### Changed
 
+- The gradient summary shows the off-peak window and countdown, the estimated
+  start time for a new task, remaining capacity and today’s budget. Expand
+  **Price tiers and spending** for the 24-hour chart, average task cost, budget
+  estimate and seven-day spending history.
+- Click a task title or its arrow to see details. **Slot preview** remains in
+  the list footer.
 - The panel reads on a cadence that follows the queue instead of one fixed 15 seconds: every
   4 seconds while a task is running, every 5 seconds in the last 90 seconds before a window
   turns over, and every 15 seconds when nothing is happening. A failed read falls back to the

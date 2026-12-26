@@ -914,6 +914,92 @@ test('the session button hands the host the bare session id', async () => {
   assert.deepEqual(page.opened, ['session-abc'])
 })
 
+function assertPalette(page, selected, locale = 'zh') {
+  const labels = locale === 'en'
+    ? { island: 'Island', aurora: 'Aurora', sunset: 'Sunset' }
+    : { island: '海岛', aurora: '极光', sunset: '晚霞' }
+  assert.equal(page.tree.props['data-palette'], selected)
+  const buttons = nodes(page.tree).filter(node => node.type === 'button')
+  for (const [value, label] of Object.entries(labels)) {
+    const matches = buttons.filter(button => textOf(button).trim() === label)
+    assert.equal(matches.length, 1, `expected one palette button for ${label}`)
+    assert.equal(typeof matches[0].props.onClick, 'function')
+    assert.equal(String(matches[0].props['aria-pressed']), String(value === selected), label)
+  }
+}
+
+test('the palette starts on Island and follows the saved choice across locales', async () => {
+  const page = await mount()
+  assertPalette(page, 'island')
+  await page.act(() => clickable(page.tree, '极光'))
+  assertPalette(page, 'aurora')
+  assert.equal(page.storage.get('vq-palette'), 'aurora')
+
+  const english = await mount({ storage: page.storage, locale: 'en-US' })
+  assertPalette(english, 'aurora', 'en')
+  await english.act(() => clickable(english.tree, 'Sunset'))
+  assertPalette(english, 'sunset', 'en')
+  assert.equal(page.storage.get('vq-palette'), 'sunset')
+})
+
+test('an unknown palette falls back to Island independently of theme and currency', async () => {
+  const storage = new Map([['vq-palette', 'unknown'], ['vq-theme', 'light'], ['vq-currency', 'usd']])
+  const page = await mount({ storage })
+  assertPalette(page, 'island')
+  await page.act(() => clickable(page.tree, '晚霞'))
+  assertPalette(page, 'sunset')
+  assert.equal(page.tree.props['data-theme'], 'light')
+  assert.match(page.text(), /\$7\.96/)
+  assert.equal(storage.get('vq-theme'), 'light')
+  assert.equal(storage.get('vq-currency'), 'usd')
+
+  await page.act(() => byAria(page.tree, '切换到深色主题').props.onClick({}))
+  await page.act(() => byAria(page.tree, '切换为 CNY').props.onClick({}))
+  assertPalette(page, 'sunset')
+  assert.equal(storage.get('vq-palette'), 'sunset')
+  const reloaded = await mount({ storage })
+  assertPalette(reloaded, 'sunset')
+  assert.equal(reloaded.tree.props['data-theme'], 'dark')
+  assert.match(reloaded.text(), /¥57\.31/)
+  await reloaded.act(() => clickable(reloaded.tree, '海岛'))
+  assertPalette(reloaded, 'island')
+})
+
+test('the palette can still change when local storage is blocked', async () => {
+  const blocked = () => { throw new Error('Storage is unavailable') }
+  const page = await mount({ storage: { has: blocked, set: blocked } })
+  assertPalette(page, 'island')
+  await page.act(() => clickable(page.tree, '极光'))
+  assertPalette(page, 'aurora')
+})
+
+test('switching palettes keeps the draft and expanded task without touching the host', async () => {
+  const page = await mount()
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await page.act(() => budgetInput(page).onInput({ target: { value: '123.45' } }))
+  const requests = page.calls.length
+  await page.act(() => clickable(page.tree, '晚霞'))
+  assertPalette(page, 'sunset')
+  assert.equal(budgetInput(page).value, '123.45')
+  assert.match(page.text(), /整理本周进展/)
+  assert.equal(page.calls.length, requests)
+})
+
+test('the compact summary keeps slot time separate from the window and preserves usable fallback hours', async () => {
+  const window = { ...PAYLOAD.window, hoursOrigin: 'fallback' }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
+  const hero = nodes(page.tree).find(el => el.props.className === 'vq-hero')
+  assert.match(textOf(hero), /00:30 – 08:30/)
+  assert.match(textOf(hero), /现在加入，预计开始 今天 12:00/)
+  assert.match(page.text(), /峰价表不可用，暂用插件配置/)
+  assert.doesNotMatch(page.text(), /没有谷价时段可排/)
+  const details = nodes(page.tree).find(el => el.type === 'details')
+  assert.match(textOf(details), /价段与花费/)
+  assert.match(textOf(details), /今日价段分布/)
+  assert.match(textOf(details), /近 7 日花费/)
+})
+
 test('the theme toggle persists and the refresh spins then toasts', async () => {
   const page = await mount()
   assert.equal(page.storage.get('vq-theme'), 'dark', 'dark is the default and is written on mount')

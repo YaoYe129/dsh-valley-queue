@@ -1,12 +1,9 @@
 /**
  * Valley-queue client half: a sidebar row plus a "谷价队列" page.
  *
- * The page is a single-file dashboard — no build step, no UI framework, no icon
- * library. Every colour comes from a CSS variable so the dark and the light
- * theme stay exact mirrors of each other; every time, money and count is set in
- * the mono face with `tabular-nums` so a ticking countdown does not shift the
- * layout around it. Design tokens come from the host theme; the DOM order is
- * hero → price band → budget → tabs → queue rows.
+ * The page uses the host's React, inline icons and tabular figures so a ticking
+ * countdown does not shift the layout. Palette and light/dark preferences are independent and
+ * scoped to the queue panel, including its dialogs.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-valley-queue',
@@ -38,6 +35,8 @@ window.__ModuleLoader__.load({
     const SPIN_TURN_MS = 700
     const STYLE_ID = 'dsh-valley-queue-styles'
     const THEME_KEY = 'vq-theme'
+    const PALETTE_KEY = 'vq-palette'
+    const PALETTES = ['island', 'aurora', 'sunset']
     const CURRENCY_KEY = 'vq-currency'
     const DAY_MS = 86_400_000
     const CNY_PER_USD = 7.2
@@ -54,6 +53,10 @@ window.__ModuleLoader__.load({
         live: '自动刷新 · 最长 15 秒',
         toLight: '切换到浅色主题',
         toDark: '切换到深色主题',
+        palette: '面板配色',
+        colors: { island: '海岛', aurora: '极光', sunset: '晚霞' },
+        insights: '价段与花费',
+        slotLabel: '现在加入，预计开始',
         toUSD: '切换为 USD',
         toCNY: '切换为 CNY',
         refresh: '刷新',
@@ -67,7 +70,6 @@ window.__ModuleLoader__.load({
         outside: '峰价 · 等待中',
         opened: '窗口已开启',
         nextWindow: '下一个谷价窗口',
-        currentWindow: '',
         toStart: '距窗口开启',
         remaining: '窗口剩余',
         duration: (hours, start, end) => `窗口时长 ${hours} 小时（${start}–${end}）`,
@@ -335,6 +337,10 @@ window.__ModuleLoader__.load({
         live: 'Auto refresh · 15s max',
         toLight: 'Switch to light theme',
         toDark: 'Switch to dark theme',
+        palette: 'Panel colors',
+        colors: { island: 'Island', aurora: 'Aurora', sunset: 'Sunset' },
+        insights: 'Price tiers and spending',
+        slotLabel: 'Start if added now',
         toUSD: 'Switch to USD',
         toCNY: 'Switch to CNY',
         refresh: 'Refresh',
@@ -348,7 +354,6 @@ window.__ModuleLoader__.load({
         outside: 'Peak · waiting',
         opened: 'Window is open',
         nextWindow: 'Next off-peak window',
-        currentWindow: '',
         toStart: 'Starts in',
         remaining: 'Window left',
         duration: (hours, start, end) => `${hours}h window (${start}–${end})`,
@@ -375,7 +380,7 @@ window.__ModuleLoader__.load({
         noWindows: 'The peak table marks every hour as peak — there is no off-peak slot to queue into',
         lastRepair: (when, moved) => `Last repair: ${when}, moved ${moved}`,
 
-        statRoom: 'Seats left this window',
+        statRoom: 'Seats left',
         statQueued: 'Queued now',
         statCost: 'Avg. recent cost',
         unitTask: '',
@@ -604,112 +609,110 @@ window.__ModuleLoader__.load({
         },
       },
     }
-/**
-     * Every rule below is scoped to `.vq-page` and every colour is a variable, so
-     * the two themes differ only in the token block. §3 of the brief.
-     */
+    // Scoped to the queue. The swatches reuse the same color stops as the panel.
     const STYLES = `
+@property --vq-a{syntax:"<color>";inherits:true;initial-value:transparent}
+@property --vq-b{syntax:"<color>";inherits:true;initial-value:transparent}
+@property --vq-c{syntax:"<color>";inherits:true;initial-value:transparent}
+@property --vq-d{syntax:"<color>";inherits:true;initial-value:transparent}
+@property --vq-e{syntax:"<color>";inherits:true;initial-value:transparent}
+.vq-page[data-palette="island"],.vq-palette[data-palette="island"]{
+  --vq-a:#809dff;--vq-b:#4dc9f1;--vq-c:#5de4bc;--vq-d:#c3e776;--vq-e:#ffca68;
+  --action:linear-gradient(110deg,#9db8ff,#7edbf5 48%,#9aefba);
+  --bg:#131c21;--ink:#edf9fa;--ink-2:#bfdbdf;--ink-3:#a2bec4;--link:#8de6e4;--vq-glint:#d4fff3;
+}
+.vq-page[data-theme="light"][data-palette="island"],.vq-page[data-theme="light"] .vq-palette[data-palette="island"]{
+  --vq-a:#4476fa;--vq-b:#09afd8;--vq-c:#0cc398;--vq-d:#aed843;--vq-e:#ffb639;
+  --action:linear-gradient(110deg,#3a4eb1,#096e9e 48%,#017860);
+  --bg:#feffff;--ink:#152d37;--ink-2:#395763;--ink-3:#536b73;--link:#006676;
+}
+.vq-page[data-palette="aurora"],.vq-palette[data-palette="aurora"]{
+  --vq-a:#40deb9;--vq-b:#779dff;--vq-c:#b090ff;--vq-d:#ff92b5;--vq-e:#ffbb72;
+  --action:linear-gradient(110deg,#7ad9ff,#96acff 48%,#ddb2ff);
+  --bg:#161820;--ink:#f3f5fc;--ink-2:#c6cce0;--ink-3:#aab4cf;--link:#aec4ff;--vq-glint:#b1cbff;
+}
+.vq-page[data-theme="light"][data-palette="aurora"],.vq-page[data-theme="light"] .vq-palette[data-palette="aurora"]{
+  --vq-a:#19c7b1;--vq-b:#4385fa;--vq-c:#915df3;--vq-d:#fb80af;--vq-e:#ffb35d;
+  --action:linear-gradient(110deg,#1368c3,#4c50c9 48%,#9940b6);
+  --bg:#fff;--ink:#1b2337;--ink-2:#465269;--ink-3:#5b677e;--link:#364ead;
+}
+.vq-page[data-palette="sunset"],.vq-palette[data-palette="sunset"]{
+  --vq-a:#9d96ff;--vq-b:#e282fa;--vq-c:#ff829f;--vq-d:#ffa766;--vq-e:#ffda7f;
+  --action:linear-gradient(110deg,#c9acff,#ff9dc2 48%,#ffbf8a);
+  --bg:#1e1921;--ink:#fff1ed;--ink-2:#e1cad9;--ink-3:#c5aebc;--link:#ffaccb;--vq-glint:#ffe4dc;
+}
+.vq-page[data-theme="light"][data-palette="sunset"],.vq-page[data-theme="light"] .vq-palette[data-palette="sunset"]{
+  --vq-a:#7669fb;--vq-b:#c14cc4;--vq-c:#f3517b;--vq-d:#ff8a34;--vq-e:#ffca40;
+  --action:linear-gradient(110deg,#7041b4,#b32f71 48%,#bf461c);
+  --bg:#fffefd;--ink:#302339;--ink-2:#5d4758;--ink-3:#705d6b;--link:#963463;
+}
 .vq-page{
-  /* §3 type + spacing tokens */
   --font-sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --r-card:16px; --r-md:10px; --r-sm:7px;
-  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px; --sp-7:48px;
-  --ease:cubic-bezier(.4,0,.2,1);
-
-  /* §3 dark theme — the default */
-  --bg:#0A0C0E;
-  --bg-grad:radial-gradient(820px 420px at 14% -12%, rgba(240,180,89,.075), transparent 68%);
-  --panel:#101316;
-  --panel-hi:#15191D;
-  --panel-hover:#191E23;
-  --line:rgba(255,255,255,.07);
-  --line-2:rgba(255,255,255,.13);
-  --track:rgba(255,255,255,.07);
-  --ink:#E8ECF1;
-  --ink-2:#9BA4AE;
-  --ink-3:#7B848E;
-  --amber:#F0B459;
-  --amber-soft:rgba(240,180,89,.13);
-  --amber-line:rgba(240,180,89,.26);
-  --mint:#5BC9A3;
-  --mint-soft:rgba(91,201,163,.13);
-  --mint-line:rgba(91,201,163,.26);
-  --red:#E4665D;
-  --red-soft:rgba(228,102,93,.13);
-  --bar-valley:rgba(91,201,163,.32);
-  --bar-peak:rgba(228,102,93,.30);
-  --btn-primary-bg:#EDEFF2;
-  --btn-primary-ink:#0B0D0F;
-  --shadow:0 12px 34px -14px rgba(0,0,0,.85), 0 1px 0 rgba(255,255,255,.035) inset;
-  --shadow-pop:0 24px 60px -20px rgba(0,0,0,.9);
-
-  position:relative; height:100%; overflow:auto; background:var(--bg); color:var(--ink);
-  font-family:var(--font-sans); font-size:13px; line-height:1.5;
+  --font-mono:var(--font-sans);
+  --r-card:15px;--r-md:10px;--r-sm:7px;
+  --ease:cubic-bezier(.18,.84,.25,1);
+  --spectrum:linear-gradient(102deg,var(--vq-a),var(--vq-b) 32%,var(--vq-c) 59%,var(--vq-d) 86%,var(--vq-e));
+  --glass:rgba(18,21,33,.84);--panel:var(--bg);
+  --panel-hi:color-mix(in srgb,var(--ink) 4%,var(--bg));
+  --panel-hover:color-mix(in srgb,var(--ink) 7%,transparent);
+  --line:color-mix(in srgb,var(--ink) 9%,transparent);
+  --line-2:color-mix(in srgb,var(--ink) 17%,transparent);
+  --track:color-mix(in srgb,var(--bg) 80%,var(--vq-b));
+  --amber:#ffd499;--amber-dot:#ffb561;--mint:#81ecc1;--mint-dot:#70e5be;--red:#ff9c9e;
+  --red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+  --bar-valley:#48c6ae;--bar-peak:#d58775;
+  --btn-primary-ink:#172034;--shadow-pop:0 24px 60px -20px rgba(0,0,0,.8);
+  position:relative;height:100%;overflow:auto;color-scheme:dark;background:var(--bg);color:var(--ink);
+  font-family:var(--font-sans);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;
+  transition:background-color .23s,color .23s,--vq-a .33s,--vq-b .33s,--vq-c .33s,--vq-d .33s,--vq-e .33s;
 }
 .vq-page[data-theme="light"]{
-  --bg:#F5F4F1;
-  --bg-grad:radial-gradient(820px 420px at 14% -12%, rgba(156,95,23,.09), transparent 68%);
-  --panel:#FFFFFF;
-  --panel-hi:#FAF9F6;
-  --panel-hover:#F2F1ED;
-  --line:rgba(18,21,24,.09);
-  --line-2:rgba(18,21,24,.16);
-  --track:rgba(18,21,24,.08);
-  --ink:#15191D;
-  --ink-2:#5A636D;
-  --ink-3:#6B747E;
-  --amber:#9C5F17;
-  --amber-soft:rgba(156,95,23,.09);
-  --amber-line:rgba(156,95,23,.22);
-  --mint:#18826A;
-  --mint-soft:rgba(24,130,106,.09);
-  --mint-line:rgba(24,130,106,.22);
-  --red:#BF4038;
-  --red-soft:rgba(191,64,56,.09);
-  --bar-valley:rgba(24,130,106,.30);
-  --bar-peak:rgba(191,64,56,.24);
-  --btn-primary-bg:#15191D;
-  --btn-primary-ink:#FFFFFF;
-  --shadow:0 10px 28px -20px rgba(18,21,24,.5), 0 1px 2px rgba(18,21,24,.04);
-  --shadow-pop:0 30px 70px -24px rgba(18,21,24,.35);
+  color-scheme:light;--glass:rgba(255,255,255,.8);--vq-glint:#fff;
+  --amber:#734817;--amber-dot:#e8932b;--mint:#08654e;--mint-dot:#079977;--red:#b43838;
+  --bar-valley:#27a894;--bar-peak:#e18d7a;
+  --btn-primary-ink:#fff;--shadow-pop:0 30px 70px -24px rgba(18,21,24,.35);
 }
 .vq-page *{box-sizing:border-box}
-.vq-page :focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:6px}
-.vq-page .vq-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-.vq-glow{position:absolute;inset:0;pointer-events:none;background:var(--bg-grad);z-index:0}
-/* The panel is rendered inside the host's centre column, so its own width — not
-   the window's — decides every responsive rule below. Container queries make
-   that explicit; the viewport @media blocks further down only cover small
-   windows and the host's sidebar-drawer mode. */
-.vq-app{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:36px 32px 64px;
-  container:vqapp/inline-size}
+.vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px}
+.vq-page .vq-num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.vq-app{position:relative;max-width:1180px;margin:0 auto;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
 
-/* ---- header (§4.1) ---- */
-.vq-topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding-bottom:26px;flex-wrap:wrap}
-.vq-topbar > div:first-child{min-width:0;flex:1 1 240px}
-.vq-h1{margin:0;font-size:26px;font-weight:600;letter-spacing:-.022em;line-height:1.15}
-.vq-sub{margin:8px 0 0;font-size:13px;color:var(--ink-2);max-width:620px}
-.vq-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
-.vq-live{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;
-  border:1px solid var(--line);color:var(--ink-3);font-size:11.5px;white-space:nowrap}
-.vq-dot{width:6px;height:6px;border-radius:50%;background:var(--mint);flex:none}
-.vq-live .vq-dot{animation:vqPulse 2.4s var(--ease) infinite}
-@keyframes vqPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}
+/* Header and palette picker */
+.vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:21px;flex-wrap:wrap}
+.vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.022em;line-height:1.25}
+.vq-mark{flex:none;transition:transform .32s var(--ease)}
+.vq-h1:hover .vq-mark{transform:rotate(-12deg)}
+.vq-palettes,.vq-actions,.vq-live,.vq-palette{display:flex;align-items:center}
+.vq-palettes{gap:4px;flex-wrap:wrap}
+.vq-palette{gap:8px;padding:6px 10px;border:1px solid transparent;background:none;color:var(--ink-2);
+  font:inherit;font-size:12.5px;border-radius:10px;min-height:36px;cursor:pointer;transition:background-color .18s,transform .18s var(--ease)}
+.vq-palette span{width:29px;height:14px;border-radius:12px;transition:transform .24s var(--ease);
+  background:linear-gradient(110deg,var(--vq-a),var(--vq-b),var(--vq-c),var(--vq-d),var(--vq-e))}
+.vq-palette:hover span{transform:scale(1.06)}
+.vq-palette:hover,.vq-palette[aria-pressed="true"]{background:var(--panel-hi);color:var(--ink)}
+.vq-palette[aria-pressed="true"]{font-weight:600;border-color:var(--line-2)}
+.vq-palette[aria-pressed="true"] span{box-shadow:0 0 0 2px var(--panel-hi),0 0 0 3px var(--ink-3)}
+.vq-actions{gap:4px;margin-left:auto;flex-wrap:wrap}
+.vq-live{gap:7px;margin-right:8px;color:var(--ink-3);font-size:12px}
+.vq-dot{width:7px;height:7px;border-radius:50%;background:var(--mint-dot);flex:none}
 .vq-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;
   border-radius:var(--r-md);border:1px solid var(--line-2);background:transparent;color:var(--ink);
   font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;
-  transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease)}
-.vq-btn:hover{background:var(--panel-hi)}
+  transition:background-position .36s var(--ease),background-color .16s,color .16s,transform .13s var(--ease),box-shadow .18s}
+.vq-btn:hover{background-color:var(--panel-hi)}
 .vq-btn:disabled{opacity:.5;cursor:default}
-.vq-btn--primary{background:var(--btn-primary-bg);border-color:var(--btn-primary-bg);color:var(--btn-primary-ink)}
-.vq-btn--primary:hover{filter:brightness(1.06);background:var(--btn-primary-bg)}
+.vq-btn--primary{background:var(--action) 32% 50% / 130% 100%;padding-inline:15px;font-weight:600;
+  border:0;color:var(--btn-primary-ink);box-shadow:0 3px 10px -3px color-mix(in srgb,var(--vq-b) 35%,transparent)}
+.vq-btn--primary:hover{background-position:95% 50%;box-shadow:0 4px 14px -3px color-mix(in srgb,var(--vq-b) 45%,transparent)}
+.vq-btn--primary:hover svg{animation:vqTip .33s var(--ease)}
+@keyframes vqTip{0%,100%{transform:none}45%{transform:rotate(-13deg) scale(1.14)}}
 .vq-btn--ghost{border-color:transparent;color:var(--ink-2)}
-.vq-btn--ghost:hover{color:var(--ink)}
-.vq-btn--icon{width:36px;padding:0;border-color:transparent;color:var(--ink-2)}
-.vq-btn--icon:hover{color:var(--ink)}
-.vq-btn svg{width:15px;height:15px;flex:none}
+.vq-btn--ghost:hover{color:var(--link)}
+.vq-btn--icon{width:34px;padding:0;border-color:transparent;color:var(--ink-2)}
+.vq-btn--icon:hover{color:var(--ink);background-color:var(--panel-hover)}
+.vq-btn svg{width:16px;height:16px;flex:none}
+.vq-page button:enabled:active{transform:scale(.965)}
 /* Infinite on purpose: the icon has to keep turning for however long the read
    takes, and the panel stops it on a whole turn so the arrow never snaps back. */
 .vq-spin{animation:vqSpin .7s linear infinite}
@@ -718,32 +721,64 @@ window.__ModuleLoader__.load({
 .vq-msg{margin:0 0 16px;font-size:12.5px;color:var(--ink-2);display:flex;align-items:center;gap:6px}
 .vq-msg[data-tone="error"]{color:var(--red)}
 
-/* ---- grid (§4) ---- */
-.vq-grid{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:16px}
-.vq-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow)}
+/* One continuous wash under the window, next available slot and budget. */
+.vq-grid{
+  position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,2.09fr) minmax(0,1.38fr);
+  padding:20px 0 23px;border-radius:var(--r-card);box-shadow:inset 0 0 0 1px var(--line);
+  --stat-ink:color-mix(in srgb,var(--ink) 45%,var(--ink-2));
+}
+.vq-grid::before{
+  content:"";position:absolute;inset:0;z-index:-2;opacity:.78;
+  background:
+    radial-gradient(ellipse 28% 122% at 4% 102%,color-mix(in srgb,var(--vq-a) 31%,transparent),transparent),
+    radial-gradient(ellipse 30% 130% at 24% 115%,color-mix(in srgb,var(--vq-b) 43%,transparent),transparent),
+    radial-gradient(ellipse 36% 144% at 51% -35%,color-mix(in srgb,var(--vq-c) 28%,transparent),transparent),
+    radial-gradient(ellipse 25% 135% at 80% 113%,color-mix(in srgb,var(--vq-d) 27%,transparent),transparent),
+    radial-gradient(ellipse 18% 138% at 99% 0%,color-mix(in srgb,var(--vq-e) 43%,transparent),transparent),
+    linear-gradient(var(--glass),var(--glass)),var(--spectrum);
+}
+.vq-grid .vq-waves{width:110%;max-width:none;height:94%;position:absolute;bottom:-6%;left:-5%;z-index:-1;
+  pointer-events:none;opacity:.56;transform-origin:bottom;transition:transform .7s var(--ease);
+  mask-image:linear-gradient(transparent 36%,rgba(0,0,0,.56) 65%,#000 94%)}
+.vq-grid:hover .vq-waves{transform:translateX(2.5%) scaleY(1.1)}
+.vq-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.09fr);align-self:stretch}
+.vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
+  font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
+.vq-stat+.vq-stat,.vq-budget{border-left:1px solid var(--line-2)}
+.vq-stat-title,.vq-pill{font-size:13px;line-height:20px}
+.vq-pill{display:flex;align-items:center;gap:9px;font-weight:550}
+.vq-pill .vq-dot{margin-left:3px;box-shadow:0 0 0 4px color-mix(in srgb,currentColor 12%,transparent)}
+.vq-pill--amber{color:var(--amber)}
+.vq-pill--amber .vq-dot{background:var(--amber-dot)}
+.vq-pill--mint{color:var(--mint)}
+.vq-stat-value{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:clamp(17px,2.2cqw,22px);line-height:1.25;
+  font-weight:630;letter-spacing:-.02em;color:var(--ink)}
+.vq-stat-value svg{color:var(--link);flex:none}
+.vq-budget-head,.vq-meta{display:flex;align-items:center;gap:9px}
+.vq-budget-head .vq-btn{margin:-6px -8px -6px auto;width:32px;height:32px}
+.vq-money{align-items:baseline}
+.vq-money strong{font-weight:630}
+.vq-money .vq-total{font-size:13px;font-weight:450;color:var(--stat-ink);letter-spacing:0}
+.vq-meta{flex-wrap:wrap;row-gap:2px}
+.vq-bar{flex:1;min-width:32px;height:7px;border-radius:7px;background:var(--track);overflow:hidden}
+.vq-bar i{display:block;height:100%;border-radius:7px;background:var(--spectrum);transition:width .5s var(--ease);
+  transform-origin:left;animation:vqFill .45s var(--ease)}
+@keyframes vqFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.vq-budget-edit{display:grid;gap:8px;padding:12px;margin-top:6px;background:var(--panel);border-radius:var(--r-md);animation:vqRowIn .2s var(--ease)}
+.vq-budget-edit-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vq-budget-edit-hint{flex:1 1 120px;font-size:11.5px;color:var(--ink-3);line-height:1.45}
 
-/* ---- hero (§4.2) ---- */
-.vq-hero{padding:22px 24px 20px;min-width:0}
-.vq-hero-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.vq-pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;
-  font-size:11.5px;font-weight:500;white-space:nowrap;border:1px solid transparent}
-.vq-pill .vq-dot{width:5px;height:5px}
-.vq-pill--amber{background:var(--amber-soft);color:var(--amber);border-color:var(--amber-line)}
-.vq-pill--amber .vq-dot{background:var(--amber);animation:vqPulse 2.4s var(--ease) infinite}
-.vq-pill--mint{background:var(--mint-soft);color:var(--mint);border-color:var(--mint-line)}
-.vq-pill--mint .vq-dot{background:var(--mint)}
-.vq-hero-date{font-size:12px;color:var(--ink-3);white-space:nowrap}
-.vq-hero-main{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-top:16px}
-.vq-eyebrow{font-size:11.5px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3)}
-.vq-next-time{margin:6px 0 0;font-size:56px;font-weight:600;letter-spacing:-.045em;line-height:1;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-.vq-next-time small{font-size:13px;font-weight:400;letter-spacing:0;color:var(--ink-3)}
-.vq-countdown{text-align:right;flex:none}
-.vq-countdown .vq-k{font-size:11.5px;color:var(--ink-3)}
-.vq-countdown .vq-v{font-size:22px;font-weight:600;color:var(--amber);font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.25}
-.vq-countdown .vq-v.is-open{color:var(--mint)}
-.vq-countdown .vq-n{font-size:11.5px;color:var(--ink-3);max-width:230px;margin-left:auto}
-
-.vq-band-block{margin-top:20px}
+.vq-insights{font-size:12px;color:var(--ink-2);margin:4px 0 8px}
+.vq-insights summary{display:flex;align-items:center;gap:7px;min-height:38px;padding:6px 6px;cursor:pointer;list-style:none}
+.vq-insights summary::-webkit-details-marker{display:none}
+.vq-insights summary:hover{color:var(--link)}
+.vq-insights .vq-chev{flex:none;transition:transform .23s var(--ease)}
+.vq-insights[open] .vq-chev{transform:rotate(90deg)}
+.vq-warning{color:var(--amber);flex:1}
+.vq-hero-date{margin-left:auto;color:var(--ink-3)}
+.vq-charts{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px;border-radius:14px;
+  border:1px solid var(--line);padding:18px;margin-bottom:18px;animation:vqRowIn .25s var(--ease)}
+.vq-hero-stats{display:flex;flex-wrap:wrap;gap:6px 20px;padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
 /* 20px leaves room for the "现在 HH:MM" marker label that is painted in the gap
    above the band; with 9px it landed on top of this row's text at narrow widths. */
 .vq-band-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;flex-wrap:wrap}
@@ -781,85 +816,69 @@ window.__ModuleLoader__.load({
 .vq-spec[data-tone="warn"]{color:var(--amber)}
 .vq-spec .vq-warn{display:block;color:var(--amber)}
 
-.vq-hero-stats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
-.vq-hs{padding-right:14px}
-.vq-hs + .vq-hs{padding-left:16px;border-left:1px solid var(--line)}
-.vq-hs .vq-k{display:block;font-size:11.5px;color:var(--ink-3)}
-.vq-hs .vq-v{margin-top:5px;font-size:15px;font-weight:600;font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-.vq-hs .vq-unit{margin-left:3px;font-size:11.5px;font-weight:400;color:var(--ink-3);font-family:var(--font-sans);letter-spacing:0}
-/* ---- budget card (§4.3) ---- */
-.vq-budget{padding:22px 22px 20px;display:flex;flex-direction:column;min-width:0}
-.vq-budget-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.vq-budget .vq-title{font-size:11.5px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-2)}
-.vq-budget .vq-today{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
-.vq-money{margin-top:12px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
-.vq-money .vq-used{font-size:30px;font-weight:600;font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.04em;line-height:1.1}
-.vq-money .vq-total{font-size:13px;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink-3)}
-.vq-bar{position:relative;height:6px;border-radius:999px;background:var(--track);margin-top:14px;overflow:hidden}
-.vq-bar i{display:block;height:100%;border-radius:999px;background:var(--amber);transition:width .5s var(--ease)}
-.vq-budget .vq-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:11.5px;color:var(--ink-3)}
-.vq-budget-edit{display:flex;flex-direction:column;gap:12px;padding:0 0 14px}
-.vq-budget-edit-foot{display:flex;align-items:center;gap:10px;margin-top:2px}
-.vq-budget-edit-hint{flex:1;font-size:11.5px;color:var(--ink-3);line-height:1.45}
-.vq-estimate{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.vq-estimate{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-bottom:12px}
 .vq-estimate .vq-src{font-size:11.5px;color:var(--ink-3);line-height:1.5}
-.vq-estimate .vq-v{margin-top:7px;font-size:19px;font-weight:600;letter-spacing:-.01em}
-.vq-estimate .vq-v em{font-style:normal;font-size:22px;font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--mint);letter-spacing:-.02em}
-.vq-estimate .vq-n{margin-top:6px;font-size:11.5px;color:var(--ink-3)}
-.vq-spark{margin-top:auto;padding-top:18px}
+.vq-estimate .vq-v{font-size:13px;font-weight:550}
+.vq-estimate .vq-v em{font-style:normal;font-size:17px;color:var(--mint)}
+.vq-estimate .vq-n{font-size:11.5px;color:var(--ink-3)}
 .vq-spark-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--ink-3)}
 .vq-spark-bars{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;align-items:end;height:44px;margin-top:8px}
 .vq-sb{position:relative;border-radius:3px;background:var(--track);min-height:3px}
-.vq-sb[data-today="true"]{background:var(--amber)}
+.vq-sb[data-today="true"]{background:linear-gradient(160deg,var(--vq-b),var(--vq-c))}
 .vq-spark-days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:6px;
   font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10px;color:var(--ink-3);text-align:center}
 
 /* ---- queue card (§4.4) ---- */
-.vq-queue{margin-top:16px;overflow:hidden}
-.vq-queue-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;flex-wrap:wrap}
-.vq-queue-title{display:flex;align-items:center;gap:10px;min-width:0}
-.vq-queue-title h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
-.vq-queue-title .vq-addmore{flex:none;height:26px;padding:0 10px;font-size:12px;border-radius:7px}
-.vq-badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;
-  background:var(--panel-hi);border:1px solid var(--line);color:var(--ink-3);
-  font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px}
-.vq-tabs{display:flex;gap:2px;padding:3px;border-radius:var(--r-md);background:var(--panel-hi);border:1px solid var(--line)}
-.vq-tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:7px;
-  border:1px solid transparent;background:transparent;color:var(--ink-2);font-family:inherit;font-size:12.5px;cursor:pointer;
-  transition:background .16s var(--ease),color .16s var(--ease)}
-.vq-tab:hover{color:var(--ink)}
-.vq-tab[aria-selected="true"]{background:var(--panel);border-color:var(--line);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18)}
-.vq-tab .vq-c{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink-3)}
-
+.vq-queue-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;flex-wrap:wrap;border-bottom:1px solid var(--line-2)}
+.vq-queue-title{display:flex;align-items:center;gap:10px;min-width:0;order:1}
+.vq-queue-title h2{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em}
+.vq-queue-title .vq-addmore{flex:none;height:30px;padding:0 8px;font-size:12px;border-radius:7px;color:var(--link)}
+.vq-badge{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;
+  background:var(--panel-hi);border:1px solid var(--line);color:var(--ink-3);font-size:11px}
+.vq-tabs{position:relative;display:grid;grid-template-columns:repeat(3,1fr);align-items:stretch;min-height:44px}
+.vq-tabs::after{content:"";position:absolute;left:0;bottom:-1px;height:3px;border-radius:3px;
+  width:33.33333%;transform:translateX(calc(100% * var(--vq-tab)));background:var(--spectrum);
+  transition:transform .24s var(--ease);pointer-events:none}
+.vq-tab{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:0;padding:0 12px;background:transparent;color:var(--ink-2);font-family:inherit;font-size:14px;cursor:pointer;
+  transition:color .16s var(--ease)}
+.vq-tab:hover{color:var(--link)}
+.vq-tab[aria-selected="true"]{color:var(--ink);font-weight:650}
+.vq-tab .vq-c{font-size:12px;color:var(--ink-3)}
+.vq-tab[aria-selected="true"] .vq-c{color:var(--link)}
 .vq-table{min-width:0}
-/* The action track must fit three icon+text links. They measure 175px in zh
-   (详情/暂停/移除) but up to 224px in en (Details/Resume/Remove), so 176px let the
-   buttons paint over the 花费 cell. 232px covers both locales. */
-.vq-trow{display:grid;grid-template-columns:minmax(0,1fr) 92px 128px 110px 232px;gap:14px;align-items:center;
-  padding:13px 22px;border-top:1px solid var(--line)}
-.vq-thead{padding-top:9px;padding-bottom:9px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)}
+.vq-trow{display:grid;grid-template-columns:minmax(0,2fr) minmax(112px,1fr) minmax(76px,.85fr) minmax(95px,.8fr) 176px;
+  gap:12px;align-items:center;padding:9px 12px;min-height:53px;border-top:1px solid var(--line)}
+.vq-thead{min-height:40px;font-size:12px;color:var(--ink-3);border-top:0}
 .vq-thead > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vq-tbody .vq-trow:hover{background:var(--panel-hi)}
-.vq-tbody .vq-trow.is-open{background:var(--panel-hi)}
-.vq-trow.vq-new{animation:vqRowIn .3s var(--ease)}
-@keyframes vqRowIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-.vq-task{display:flex;align-items:center;gap:10px;min-width:0}
-.vq-task-main{min-width:0}
-.vq-tname{font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vq-tid{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink-3);margin-top:1px;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vq-cell{font-size:12.5px;color:var(--ink-2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vq-cell.vq-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
-.vq-cell.vq-right{text-align:right}
-.vq-cell.vq-muted{color:var(--ink-3)}
-.vq-tag{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:6px;
-  font-size:11.5px;white-space:nowrap;border:1px solid transparent}
-.vq-tag .vq-dot{width:5px;height:5px}
-.vq-tag--mint{background:var(--mint-soft);color:var(--mint);border-color:var(--mint-line)}
-.vq-tag--mint .vq-dot{background:var(--mint)}
-.vq-tag--amber{background:var(--amber-soft);color:var(--amber);border-color:var(--amber-line)}
-.vq-tag--amber .vq-dot{background:var(--amber)}
-.vq-tag--muted{background:var(--panel-hi);color:var(--ink-3);border-color:var(--line-2)}
+.vq-tbody .vq-trow{isolation:isolate;position:relative;transition:background-color .14s,border-color .14s,border-radius .16s}
+.vq-tbody .vq-trow:not(.is-open):hover{background:var(--panel-hi);border-radius:9px}
+.vq-tbody .vq-trow.is-open,.vq-trow.is-open+.vq-trow{border-top-color:transparent}
+.vq-tbody .vq-trow::before,.vq-tbody .vq-trow::after{content:"";position:absolute;pointer-events:none;opacity:0;z-index:-1;
+  transition:opacity .19s,transform .24s var(--ease)}
+.vq-tbody .vq-trow::before{left:0;top:6px;bottom:6px;width:4px;border-radius:4px;transform:scaleY(.2);
+  background:linear-gradient(180deg,var(--vq-a),var(--vq-b) 30%,var(--vq-c) 60%,var(--vq-d) 88%,var(--vq-e))}
+.vq-tbody .vq-trow::after{inset:0;border-radius:11px;transform-origin:left;transform:scaleX(.98);background:var(--spectrum)}
+.vq-tbody .vq-trow.is-open::before{transform:none;opacity:1}
+.vq-tbody .vq-trow.is-open::after{transform:none;opacity:.095}
+.vq-trow.vq-new,.vq-detail{animation:vqRowIn .25s var(--ease)}
+@keyframes vqRowIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+.vq-task{display:flex;align-items:center;gap:9px;min-width:0;border:0;padding:4px 0;min-height:33px;text-align:left;
+  background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+.vq-task .vq-chev{flex:none;color:var(--ink-3);transition:transform .23s var(--ease),color .15s}
+.vq-task[aria-expanded="true"] .vq-chev{transform:rotate(90deg);color:var(--link)}
+.vq-task:hover{color:var(--link)}
+.vq-tname,.vq-tid{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vq-tname{font-size:14px;font-weight:550}
+.vq-tid{color:var(--ink-3);font-size:11px;flex:none;max-width:24%}
+.vq-cell{font-size:13px;color:var(--ink-2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vq-k-time{white-space:normal;overflow-wrap:anywhere}
+.vq-right{text-align:right}
+.vq-tag{display:inline-flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap;animation:vqRowIn .23s var(--ease)}
+.vq-tag--mint{color:var(--mint)}
+.vq-tag--amber{color:var(--amber)}
+.vq-tag--amber .vq-dot{background:var(--amber-dot)}
+.vq-tag--muted{color:var(--ink-3)}
 .vq-tag--muted .vq-dot{background:var(--ink-3)}
 /* Wrapping is a last-resort guard: a longer locale string wraps onto a second line
    instead of painting over the neighbouring cell. */
@@ -867,15 +886,13 @@ window.__ModuleLoader__.load({
 .vq-link{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:6px;border:0;
   background:transparent;color:var(--ink-2);font-family:inherit;font-size:12px;cursor:pointer;
   transition:background .14s var(--ease),color .14s var(--ease);white-space:nowrap}
-.vq-link:hover{color:var(--ink);background:var(--panel-hi)}
+.vq-link:hover{color:var(--ink);background:var(--panel-hover)}
 .vq-link--danger:hover{color:var(--red);background:var(--red-soft)}
-.vq-link svg{width:13px;height:13px;flex:none}
-.vq-link--chev svg{transition:transform .2s var(--ease)}
-.vq-link--chev[aria-expanded="true"] svg{transform:rotate(90deg)}
-
-.vq-detail{grid-column:1/-1;padding:0 0 16px;border-top:1px solid var(--line);margin-top:2px}
-.vq-detail-prompt{margin:14px 0 0;padding:12px 14px;border-radius:var(--r-md);background:var(--panel);
-  border:1px solid var(--line);font-size:12.5px;line-height:1.65;color:var(--ink-2);white-space:pre-wrap;word-break:break-word}
+.vq-link svg{width:15px;height:15px;flex:none}
+.vq-link.vq-resume,.vq-detail-actions .vq-btn--ghost{color:var(--link)}
+.vq-row-actions .vq-link:not(.vq-link--danger) svg{animation:vqTip .31s var(--ease)}
+.vq-detail{grid-column:1/-1;min-width:0;padding:0 6px 5px 25px}
+.vq-detail-prompt{margin:0;font-size:13px;line-height:1.65;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .vq-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 18px;margin-top:12px}
 .vq-meta-item{min-width:0}
 .vq-meta-item .vq-k{display:block;font-size:11px;color:var(--ink-3);letter-spacing:.04em}
@@ -904,9 +921,9 @@ window.__ModuleLoader__.load({
 .vq-empty p{margin:0 auto;font-size:12.5px;color:var(--ink-3);max-width:36ch;line-height:1.6}
 .vq-empty .vq-btn{margin-top:18px}
 
-.vq-queue-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 22px;
-  border-top:1px solid var(--line);background:var(--panel-hi);font-size:11.5px;color:var(--ink-3);flex-wrap:wrap}
-.vq-foot-side{display:flex;align-items:center;gap:12px;min-width:0}
+.vq-queue-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 6px;
+  border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-3);flex-wrap:wrap}
+.vq-foot-side{display:flex;align-items:center;gap:6px 12px;min-width:0;flex-wrap:wrap}
 .vq-queue-foot .vq-ok{display:inline-flex;align-items:center;gap:6px;color:var(--mint);white-space:nowrap}
 .vq-queue-foot .vq-sync{font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .vq-foot-tools{display:flex;align-items:center;gap:2px;margin-right:4px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
@@ -946,15 +963,15 @@ window.__ModuleLoader__.load({
 /* The list a <select> drops down is drawn by the platform, not by this stylesheet,
    so the tokens only reach it through the color-scheme property: without one the
    list stays light, and a dark theme's near-white option labels vanish into it. */
-.vq-select{color-scheme:dark}
-[data-theme="light"] .vq-select{color-scheme:light}
+.vq-select{color-scheme:inherit}
 /* Chromium draws an <optgroup> label bold and italic by default, which reads as
    emphasis on a name that is only a heading. The block states the provider once;
    it should not look like the thing the user is picking. */
 .vq-select optgroup{font-style:normal;font-weight:600;color:var(--ink-3)}
 .vq-select option{font-weight:400;color:var(--ink)}
 .vq-textarea{min-height:84px;resize:vertical;line-height:1.6}
-.vq-input:focus,.vq-textarea:focus,.vq-select:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+.vq-input:focus,.vq-textarea:focus,.vq-select:focus{outline:none;border-color:var(--link);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 14%,transparent)}
 .vq-field.vq-invalid .vq-input,.vq-field.vq-invalid .vq-textarea{border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
 .vq-err{font-size:11.5px;color:var(--red);margin-top:6px}
 /* There is only one way a task can run, so the dialog states it as a fact
@@ -1002,103 +1019,104 @@ window.__ModuleLoader__.load({
 .vq-hint{margin:10px 22px 14px;font-size:11.5px;color:var(--ink-3);line-height:1.6}
 .vq-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
-/* ---- responsive (§6) ---- */
-@media (max-width:1024px){
-  .vq-grid{grid-template-columns:minmax(0,1fr)}
-  .vq-budget{padding:20px}
-  .vq-spark{margin-top:18px}
-}
-@media (max-width:720px){
-  .vq-app{padding:24px 16px 48px}
-  .vq-h1{font-size:22px}
-  .vq-hero-main{flex-direction:column;align-items:flex-start;gap:14px;margin-top:14px}
-  .vq-next-time{font-size:44px}
-  .vq-countdown{text-align:left}
-  .vq-countdown .vq-n{margin-left:0}
-  .vq-hero{padding:18px 16px 16px}
-  .vq-hero-stats{grid-template-columns:repeat(2,1fr);row-gap:14px}
-  .vq-hs:nth-child(3){grid-column:1/-1;border-left:0;padding-left:0;padding-top:12px;border-top:1px solid var(--line)}
-  .vq-queue-head{padding:16px 16px}
-  .vq-queue-foot{padding:12px 16px}
-  .vq-foot-side{flex-wrap:wrap;gap:6px 12px}
-  .vq-foot-tools{flex-wrap:nowrap;justify-content:flex-start;margin-right:0}
-  .vq-strip{padding:12px 16px}
-  .vq-table .vq-thead{display:none}
-  .vq-trow{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"task task actions" "status time actions";gap:6px 10px;padding:12px 16px}
-  .vq-trow > .vq-task{grid-area:task}
-  .vq-trow > .vq-cell.vq-k-status{grid-area:status;display:flex;align-items:center;gap:8px;justify-self:start}
-  .vq-trow > .vq-cell.vq-k-time{grid-area:time;justify-self:start}
-  .vq-trow > .vq-cell.vq-k-cost{display:none}
-  .vq-trow > .vq-row-actions{grid-area:actions;align-self:center}
-  .vq-trow > .vq-detail{grid-column:1/-1}
-  .vq-band-labels span:nth-child(2),.vq-band-labels span:nth-child(4){display:none}
-  .vq-dialog-foot .vq-left{display:none}
-  .vq-dialog-foot .vq-right{width:100%;justify-content:flex-end}
-  .vq-foot-hint{display:none}
-}
-@media (max-width:520px){
+/* Measure the host panel, which can be much narrower than the viewport. */
+@container vqapp (max-width:960px){
   .vq-live{display:none}
-  .vq-actions{width:100%;justify-content:flex-end}
-  .vq-hs .vq-v{font-size:14px}
-  .vq-tabs{width:100%;justify-content:space-between}
-  .vq-dialog-body,.vq-dialog-head{padding-left:18px;padding-right:18px}
-  .vq-dialog-foot{padding:16px 18px 18px}
+  .vq-topbar{gap:12px}
+  .vq-stat{padding-inline:16px}
+  .vq-trow{gap:9px;grid-template-columns:minmax(0,1.8fr) minmax(100px,1fr) 80px 97px 162px}
+  .vq-row-actions .vq-link{padding:0 5px}
+  .vq-tid{display:none}
 }
-
-/* ---- container responsive (§6b) ----
-   The panel renders inside the host's centre column, which is often much narrower
-   than the window (sidebar 264–420px, right panel up to 45% of the width), so the
-   viewport media queries above cannot be relied on to fire. These queries measure
-   the panel itself and therefore describe what the user actually sees. They come
-   last so that equal-specificity rules here win over the media blocks. */
-@container vqapp (max-width:860px){
-  .vq-grid{grid-template-columns:minmax(0,1fr)}
-  .vq-budget{padding:20px}
-  .vq-spark{margin-top:18px}
-  .vq-trow{grid-template-columns:minmax(0,1fr) 92px 128px 232px}
-  .vq-trow > .vq-cell.vq-k-cost{display:none}
-  .vq-thead > span:nth-child(4){display:none}
+@container vqapp (max-width:760px){
+  .vq-palettes{order:2;width:100%}
+  .vq-h1{font-size:21px}
+  .vq-topbar{padding-bottom:14px}
+  .vq-trow{grid-template-columns:minmax(0,1fr) 102px 76px 156px}
+  .vq-trow > .vq-cell.vq-k-cost,.vq-thead > span:nth-child(4){display:none}
+  .vq-stat-title,.vq-pill{font-size:12px}
+  .vq-meta{gap:5px}
+  .vq-charts{grid-template-columns:minmax(0,1fr)}
 }
 @container vqapp (max-width:660px){
-  .vq-h1{font-size:22px}
-  .vq-hero-main{flex-direction:column;align-items:flex-start;gap:14px;margin-top:14px}
-  .vq-next-time{font-size:44px}
-  .vq-countdown{text-align:left}
-  .vq-countdown .vq-n{margin-left:0}
-  .vq-hero{padding:18px 16px 16px}
-  .vq-hero-stats{grid-template-columns:repeat(2,1fr);row-gap:14px}
-  .vq-hs:nth-child(3){grid-column:1/-1;border-left:0;padding-left:0;padding-top:12px;border-top:1px solid var(--line)}
-  .vq-queue-head{padding:16px 16px}
-  .vq-queue-foot{padding:12px 16px}
-  .vq-foot-side{flex-wrap:wrap;gap:6px 12px}
-  .vq-foot-tools{flex-wrap:nowrap;justify-content:flex-start;margin-right:0}
-  .vq-strip{padding:12px 16px}
-  .vq-tabs{width:100%;justify-content:space-between}
-  .vq-live{display:none}
-  .vq-band-labels span:nth-child(2),.vq-band-labels span:nth-child(4){display:none}
-  .vq-dialog-foot .vq-left{display:none}
-  .vq-dialog-foot .vq-right{width:100%;justify-content:flex-end}
+  .vq-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px 0}
+  .vq-grid .vq-waves{height:65%;bottom:-3%}
+  .vq-stat{gap:4px}
+  .vq-budget{border-left:none;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:auto 1fr}
+  .vq-money{justify-content:flex-end}
+  .vq-budget-head .vq-btn{margin-left:0}
+  .vq-budget-edit,.vq-meta{grid-column:1/-1}
+  .vq-meta{gap:10px}
+  .vq-hero-date{font-size:11px}
+  .vq-queue-title h2,.vq-queue-title .vq-badge{display:none}
+  .vq-charts{gap:14px;padding:12px}
+  .vq-tabs .vq-tab{font-size:13px;padding:0 7px}
+  .vq-foot-tools{justify-content:flex-start}
+  .vq-strip{padding:12px}
   .vq-foot-hint{display:none}
 }
-@container vqapp (max-width:620px){
+@container vqapp (max-width:600px){
   .vq-table .vq-thead{display:none}
-  .vq-trow{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"task task actions" "status time actions";gap:6px 10px;padding:12px 16px}
-  .vq-trow > .vq-task{grid-area:task}
-  .vq-trow > .vq-cell.vq-k-status{grid-area:status;display:flex;align-items:center;gap:8px;justify-self:start}
-  .vq-trow > .vq-cell.vq-k-time{grid-area:time;justify-self:start}
-  .vq-trow > .vq-row-actions{grid-area:actions;align-self:center}
-  .vq-trow > .vq-detail{grid-column:1/-1}
+  .vq-trow{grid-template-columns:minmax(0,max-content) auto auto;grid-template-areas:"task task actions" "time status actions";
+    gap:4px 9px;padding:10px}
+  .vq-trow > .vq-row-actions{justify-self:end}
+  .vq-trow > .vq-task{grid-area:task;min-height:26px}
+  .vq-trow > .vq-k-status{grid-area:status;min-width:max-content}
+  .vq-trow > .vq-k-time{grid-area:time;padding-left:24px;font-size:12px}
+  .vq-trow > .vq-row-actions{grid-area:actions}
+  .vq-trow .vq-detail{padding:8px 6px 6px 24px}
+  .vq-band-labels span:nth-child(2),.vq-band-labels span:nth-child(4){display:none}
+  .vq-queue-title .vq-addmore{font-size:0;gap:0}
+  .vq-queue-title .vq-addmore svg{width:18px;height:18px}
+  .vq-queue-title{gap:0}
 }
-/* Below ~460px of panel the three labelled links would squeeze the title to a few
-   characters, so they become icon-only (the label stays as the accessible name and
-   as the title tooltip). */
-@container vqapp (max-width:460px){
-  .vq-trow > .vq-row-actions .vq-link{font-size:0;gap:0;padding:0 7px}
-  .vq-trow > .vq-row-actions .vq-link svg{width:15px;height:15px}
+@container vqapp (max-width:480px){
+  .vq-topbar{gap:9px 6px}
+  .vq-h1{font-size:18px;gap:6px}
+  .vq-mark{width:23px;height:23px}
+  .vq-actions{gap:0}
+  .vq-actions .vq-btn--icon{width:29px}
+  .vq-actions .vq-btn--primary{margin-left:3px;padding-inline:9px;font-size:12px;gap:3px}
+  .vq-stat{padding-inline:11px;font-size:11.5px}
+  .vq-stat-title,.vq-pill{font-size:11.5px}
+  .vq-stat-value{font-size:15px;gap:4px}
+  .vq-stat-value svg{width:15px}
+  .vq-money .vq-total{font-size:12px}
+  .vq-palette{gap:6px;font-size:12px;padding-inline:8px}
+  .vq-palette span{width:24px;height:13px}
+  .vq-trow > .vq-row-actions .vq-link:has(svg){font-size:0;gap:0;padding:0 8px;min-height:34px}
+  .vq-trow > .vq-row-actions .vq-link svg{width:16px;height:16px}
+  .vq-row-actions{max-width:96px}
+  .vq-trow > .vq-k-time{padding-left:4px}
+  .vq-trow{grid-template-columns:fit-content(40%) minmax(0,1fr) auto}
+  .vq-tabs .vq-tab{font-size:12px;padding:0 4px;gap:4px}
+  .vq-insights summary{flex-wrap:wrap}
+  .vq-warning{order:1;flex-basis:100%}
+  .vq-tname{font-size:13px}
+}
+@container vqapp (max-width:350px){
+  .vq-h1{font-size:16px;gap:4px}
+  .vq-mark{width:20px;height:20px}
+  .vq-actions .vq-btn--primary{padding-inline:7px}
+  .vq-actions .vq-btn--primary svg,.vq-stat-unit{display:none}
+  .vq-stat{padding-inline:9px}
+  .vq-trow{gap:5px}
+  .vq-trow > .vq-row-actions .vq-link:has(svg){padding:0 6px}
+}
+@media(max-width:540px){
+  .vq-dialog-body,.vq-dialog-head{padding-left:16px;padding-right:16px}
+  .vq-dialog-foot{padding:16px}
+  .vq-dialog-foot .vq-left{display:none}
+  .vq-dialog-foot .vq-right{width:100%;justify-content:flex-end}
+  .vq-overlay{padding:12px}
+}
+@media(pointer:coarse){
+  .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link{min-height:42px}
 }
 @media (prefers-reduced-motion:reduce){
-  .vq-page *, .vq-page *::before, .vq-page *::after,
+  .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+  .vq-grid:hover .vq-waves,.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active{transform:none}
 }
 `
 /** Inject the stylesheet once; returns a disposer for plugin unload. */
@@ -1106,6 +1124,7 @@ window.__ModuleLoader__.load({
       if (typeof document === 'undefined' || !document) return () => {}
       if (document.getElementById(STYLE_ID)) return () => {}
       const style = document.createElement('style')
+      style.id = STYLE_ID
       style.setAttribute('data-dsh-plugin', PANEL_ID)
       style.textContent = STYLES
       document.head.appendChild(style)
@@ -1518,7 +1537,7 @@ window.__ModuleLoader__.load({
       const status = props.status
       const tone = status === 'ended' ? 'mint' : status === 'paused' ? 'muted' : 'amber'
       const label = status === 'ended' ? props.t.statusEnded : status === 'paused' ? props.t.statusPaused : props.t.statusActive
-      return h('span', { className: `vq-tag vq-tag--${tone}` }, h('span', { className: 'vq-dot' }), label)
+      return h('span', { key: status, className: `vq-tag vq-tag--${tone}` }, h('span', { className: 'vq-dot' }), label)
     }
 
     function Field(props) {
@@ -1802,14 +1821,46 @@ window.__ModuleLoader__.load({
           h('span', null, '18:00'), h('span', null, '24:00')),
         spec
           ? h('p', { className: 'vq-spec', 'data-tone': degraded ? 'warn' : undefined },
-            t.specLine(spec, sourceText(t, info)),
-            degraded ? h('span', { className: 'vq-warn' }, t.noWindows) : null)
+            t.specLine(spec, sourceText(t, info)))
           : h('p', { className: 'vq-spec', 'data-tone': 'warn' }, t.noWindows),
       )
     }
 
+    function PanelMark() {
+      return h('svg', { className: 'vq-mark', viewBox: '0 0 32 32', width: 28, height: 28, 'aria-hidden': 'true' },
+        h('defs', null, h('linearGradient', { id: 'vq-moon-fill', x1: 0, y1: 0, x2: .9, y2: 1 },
+          h('stop', { stopColor: 'var(--vq-a)' }),
+          h('stop', { offset: .5, stopColor: 'var(--vq-b)' }),
+          h('stop', { offset: 1, stopColor: 'var(--vq-c)' }))),
+        h('path', {
+          fill: 'url(#vq-moon-fill)',
+          d: 'M15.7 3.2A13.1 13.1 0 1 0 29 20.6c.2-.8-.6-1.2-1.2-.8A11.2 11.2 0 0 1 16.5 4.5c.3-.7 0-1.4-.8-1.3Z',
+        }),
+        h('path', { fill: 'var(--vq-d)', d: 'M24 1c.9 4.9 1.7 5.9 6.3 7-4.6 1-5.4 2-6.3 7-.9-5-1.7-6-6.2-7C22.3 6.9 23.1 5.9 24 1Z' }),
+        h('circle', { cx: 17.6, cy: 15, r: 1.35, fill: 'var(--vq-c)' }))
+    }
+
+    function Waves() {
+      const crest = 'M-80 95C65 168 166 28 316 87S490 134 619 77S874 170 1080 34'
+      return h('svg', {
+        className: 'vq-waves', viewBox: '0 0 1000 120', preserveAspectRatio: 'none', 'aria-hidden': 'true',
+      },
+        h('defs', null, h('linearGradient', { id: 'vq-tide' },
+          ['a', 'b', 'c', 'd', 'e'].map((key, i) => h('stop', {
+            key, offset: [0, .32, .61, .89, 1][i], stopColor: 'var(--vq-' + key + ')',
+          })))),
+        h('g', { fill: 'url(#vq-tide)' },
+          h('path', { d: 'M-80 68C59 22 143 161 278 89S481 135 588 92S768 64 871 85Q987 111 1080 17V136H-80Z', opacity: .15 }),
+          h('path', { d: crest + 'V136H-80Z', opacity: .24 }),
+          h('path', { d: 'M-80 128C101 134 192 30 362 109S601 49 755 99S959 77 1080 45V145H-80Z', opacity: .2 })),
+        h('g', { fill: 'none', stroke: 'var(--vq-glint)' },
+          h('path', { d: crest, opacity: .8 }),
+          h('path', { d: crest, transform: 'translate(20 6)', opacity: .5 }),
+          h('path', { d: crest, transform: 'translate(38 12)', opacity: .26 })))
+    }
+
     function WindowHero(props) {
-      const { t, info, items, room, budget, estimate, nowMs, syncedMs, curSymbol, currency } = props
+      const { t, info, room, nextSlotWhen, nowMs, syncedMs } = props
       const now = parseLocal(info?.nowLocal)
       const current = info?.currentValley ?? null
       const next = info?.nextValley ?? null
@@ -1848,52 +1899,23 @@ window.__ModuleLoader__.load({
           ? (endMs === null || localMs === null ? null : Math.max(0, endMs - localMs))
           : (toStartMs === null || localMs === null ? null : Math.max(0, toStartMs - localMs))
 
-      const eyebrow = inside ? t.currentWindow : t.nextWindow
-      const headline = inside ? t.opened : clockText(parseLocal(next?.startLocal))
-      const countdownLabel = inside ? t.remaining : t.toStart
-      const windowStart = parseLocal(inside ? current?.startLocal : next?.startLocal)
-      const windowEnd = parseLocal(inside ? current?.endsAtLocal : next?.endsAtLocal)
-      const hoursText = windowStart && windowEnd
-        ? (() => {
-          const hours = Math.round(((clockMs(windowEnd) - clockMs(windowStart)) % DAY_MS) / 3_600_000)
-          return t.duration(Math.max(1, hours), clockText(windowStart), clockText(windowEnd))
-        })()
-        : ''
-
-      const today = now ? t.dateLine(t.weekdayNames[new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay()], now.mo, now.d) : ''
-      const activeCount = (Array.isArray(items) ? items : []).filter(item => item?.status === 'active').length
-      // What recent runs actually cost, measured from the Host's ledger. No
-      // measured run means no number: a hero stat is not worth inventing one for.
-      const measured = Number(estimate?.costUsd)
-      const perTask = Number.isFinite(measured) && measured > 0
-        ? t.estimateCost(money(measured, currency), curSymbol)
-        : '—'
-
-      const stats = [
-        { key: 'room', label: t.statRoom, value: room === null ? '—' : String(room), unit: t.unitTask },
-        { key: 'queued', label: t.statQueued, value: String(activeCount), unit: t.unitTask },
-        { key: 'cost', label: t.statCost, value: perTask, unit: '' },
-      ]
-
-      return h('section', { className: 'vq-card vq-hero', 'aria-labelledby': 'vq-hero-title' },
-        h('div', { className: 'vq-hero-top' },
+      const start = parseLocal(inside ? current?.startLocal : next?.startLocal)
+      const end = parseLocal(inside ? current?.endsAtLocal : next?.endsAtLocal)
+      const range = start && end
+        ? clockText(start) + ' – ' + clockText(end)
+        : start ? clockText(start) : inside ? t.opened : '—'
+      const nextTime = slotText(t, nextSlotWhen, info?.nowLocal)
+      const countdown = remainMs === null ? '--:--:--' : countdownText(remainMs)
+      return h('section', { className: 'vq-hero', 'aria-label': inside ? t.opened : t.nextWindow },
+        h('div', { className: 'vq-stat' },
           h(Pill, { tone: inside ? 'mint' : 'amber' }, inside ? t.inside : t.outside),
-          h('span', { className: 'vq-hero-date' }, today)),
-        h('div', { className: 'vq-hero-main' },
-          h('div', null,
-            h('span', { className: 'vq-eyebrow', id: 'vq-hero-title' }, eyebrow),
-            h('p', { className: 'vq-next-time' }, headline)),
-          h('div', { className: 'vq-countdown' },
-            h('div', { className: 'vq-k' }, countdownLabel),
-            h('div', { className: `vq-v${inside ? ' is-open' : ''}` },
-              remainMs === null ? '--:--:--' : countdownText(remainMs)),
-            hoursText ? h('div', { className: 'vq-n' }, hoursText) : null)),
-        h(PriceBand, { t, info, nowMs, syncedMs }),
-        h('div', { className: 'vq-hero-stats' },
-          stats.map(stat => h('div', { key: stat.key, className: 'vq-hs' },
-            h('span', { className: 'vq-k' }, stat.label),
-            h('div', { className: 'vq-v' }, stat.value, stat.unit ? h('span', { className: 'vq-unit' }, stat.unit) : null)))),
-      )
+          h('strong', { className: 'vq-stat-value' }, range),
+          h('span', { className: 'vq-countdown' }, inside ? t.remaining : t.toStart, ' ', h('span', { className: 'vq-num' }, countdown))),
+        h('div', { className: 'vq-stat' },
+          h('span', { className: 'vq-stat-title' }, t.slotLabel),
+          h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
+          h('span', null, t.statRoom, ' ', room === null ? '—' : String(room),
+            h('span', { className: 'vq-stat-unit' }, t.unitTask))))
     }
 
     /* ------------------------------------------------------------------ */
@@ -1901,8 +1923,7 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ */
 
     function BudgetCard(props) {
-      const { t, budget, items, onBudgetSaved, onToast, curSymbol, currency } = props
-      const windowCap = Number(props.windowCap) || 0
+      const { t, budget, onBudgetSaved, onToast, curSymbol, currency } = props
       // The policy survives a failed ledger read. Missing spend is not zero.
       const spent = hostNumber(budget?.spentTodayUsd)
       const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)
@@ -1910,15 +1931,10 @@ window.__ModuleLoader__.load({
       const measured = hasBudget && spent !== null
       const pct = measured ? Math.min(100, Math.max(0, Math.round((spent / daily) * 100))) : null
       const remaining = measured ? hostNumber(budget.remainingUsd) ?? Math.max(0, daily - spent) : null
-      const samples = hostNumber(budget?.runSamples ?? props.estimate?.samples)
-      const affordable = hostNumber(budget?.affordableTasks)
-      const averageCost = hostNumber(budget?.averageRunCostUsd ?? props.estimate?.costUsd)
-      // `averageRunCostUsd` is measured from real finished runs. Zero samples
-      // means nothing has finished yet, so there is no average to show at all.
-      const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
-      const days = dailySpend(items, props.nowLocal)
-      const weekTotal = days.reduce((sum, day) => sum + day.total, 0)
-      const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
+      const bar = measured ? h('div', {
+        className: 'vq-bar', role: 'progressbar',
+        'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': t.usedPct(pct),
+      }, h('i', { style: { width: pct + '%' } })) : null
       // A display currency change must not reinterpret an amount being edited.
       const [draft, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
@@ -1953,18 +1969,22 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h('section', { className: 'vq-card vq-budget', 'aria-label': t.budgetTitle },
+      return h('section', { className: 'vq-budget vq-stat', 'aria-label': t.budgetTitle },
         h('div', { className: 'vq-budget-head' },
-          h('span', { className: 'vq-title' }, t.budgetTitle),
-          h('span', { className: 'vq-today' }, t.budgetResetDaily),
+          h('span', { className: 'vq-stat-title' }, t.budgetTitle),
           h('button', {
-            className: 'vq-btn vq-btn--icon',
-            onClick: editing ? cancelEdit : openEdit,
-            disabled: saving,
+            type: 'button', className: 'vq-btn vq-btn--icon', onClick: editing ? cancelEdit : openEdit,
+            disabled: saving, 'aria-expanded': editing,
             'aria-label': editing ? t.cancel : t.budgetEdit,
             title: editing ? t.cancel : t.budgetEdit,
-            style: { width: '28px', height: '28px', marginLeft: 'auto' },
-          }, editing ? h(IconClose, { size: 14 }) : h(IconSliders, { size: 14 }))),
+          }, editing ? h(IconClose, { size: 15 }) : h(IconSliders, { size: 15 }))),
+        h('div', { className: 'vq-money vq-stat-value' },
+          h('strong', null, spent === null ? '—' : curSymbol + money(spent, currency)),
+          h('span', { className: 'vq-total' }, hasBudget ? '/' + curSymbol + money(daily, currency) : t.noBudget)),
+        h('div', { className: 'vq-meta' },
+          measured ? h('span', null, t.usedPct(pct)) : hasBudget ? t.budgetUnreadable : t.budgetResetDaily,
+          bar,
+          remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))),
         editing
           ? h('div', { className: 'vq-budget-edit' },
               h('div', { className: 'vq-field' },
@@ -1978,49 +1998,72 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'vq-budget-edit-hint' }, t.budgetEditHint),
                 h('button', { className: 'vq-btn vq-btn--primary', onClick: saveBudget, disabled: saving || !draft.valid, style: { height: '32px', fontSize: '12.5px' } }, saving ? t.working : t.budgetEditSave)))
           : null,
-        h('div', { className: 'vq-money' },
-          h('span', { className: 'vq-used' }, spent === null ? '—' : `${curSymbol}${money(spent, currency)}`),
-          h('span', { className: 'vq-total' }, hasBudget ? `/${curSymbol}${money(daily, currency)}` : t.noBudget)),
-        measured
-          ? h('div', {
-            className: 'vq-bar',
-            role: 'progressbar',
-            'aria-valuenow': pct,
-            'aria-valuemin': 0,
-            'aria-valuemax': 100,
-            'aria-label': t.usedPct(pct),
-          }, h('i', { style: { width: `${pct}%` } }))
-          : null,
-        h('div', { className: 'vq-meta' },
-          hasBudget ? h('span', null, measured ? t.usedPct(pct) : t.budgetUnreadable) : null,
-          remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))),
-        (hasAverage || measured) && h('div', { className: 'vq-estimate' },
-          // Every number here is measured from runs that actually finished. With
-          // no such run the block says so instead of dividing by a guess, which
-          // is also why the affordable count disappears rather than reading 0.
-          h('div', { className: 'vq-src' }, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
-          hasAverage && measured && affordable !== null
-            ? h('div', { className: 'vq-v' },
-              h('span', null, t.affordablePre, h('em', null, String(Math.max(0, affordable))), t.affordableSuf))
-            : null,
-          hasAverage
-            ? h('div', { className: 'vq-n' }, t.footnote(money(averageCost, currency), windowCap || '—', curSymbol))
-            : null),
-        h('div', { className: 'vq-spark' },
-          h('div', { className: 'vq-spark-head' },
-            h('span', null, t.spendTitle),
-            h('span', null, t.spendTotal(money(weekTotal, currency), curSymbol))),
-          h('div', { className: 'vq-spark-bars' },
-            days.map(day => h('span', {
-              key: day.key,
-              className: 'vq-sb',
-              'data-today': day.isToday ? 'true' : undefined,
-              style: { height: `${peak > 0 ? Math.max(6, (day.total / peak) * 100) : 6}%` },
-              title: `${curSymbol}${money(day.total, currency)}`,
-            }))),
-          h('div', { className: 'vq-spark-days' },
-            days.map(day => h('span', { key: day.key }, String(day.dayOfMonth))))),
       )
+    }
+
+    // Keep the two charts and their sources available below the compact summary.
+    function UsageDetails(props) {
+      const { t, budget, info, items, currency, curSymbol, windowCap } = props
+      const now = parseLocal(info?.nowLocal)
+      const today = now ? t.dateLine(t.weekdayNames[new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay()], now.mo, now.d) : ''
+      const period = info?.insideValley ? info.currentValley : info?.nextValley
+      const start = parseLocal(period?.startLocal)
+      const end = parseLocal(period?.endsAtLocal)
+      const hours = start && end ? (clockMs(end) - clockMs(start)) / 3_600_000 : 0
+      const measured = (hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)) > 0 &&
+        hostNumber(budget?.spentTodayUsd) !== null
+      const samples = hostNumber(budget?.runSamples ?? props.estimate?.samples)
+      const affordable = hostNumber(budget?.affordableTasks)
+      const averageCost = hostNumber(budget?.averageRunCostUsd ?? props.estimate?.costUsd)
+      // `averageRunCostUsd` is measured from real finished runs. Zero samples
+      // means nothing has finished yet, so there is no average to show at all.
+      const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
+      const days = dailySpend(items, info?.nowLocal)
+      const weekTotal = days.reduce((sum, day) => sum + day.total, 0)
+      const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
+      const missing = Array.isArray(info?.windows) && !info.windows.length
+      const warning = missing ? t.noWindows : info?.hoursOrigin === 'fallback' ? t.sourceUnavailable : ''
+      return h('details', { className: 'vq-insights' },
+        h('summary', null,
+          h(IconChevron, { className: 'vq-chev', size: 15 }), t.insights,
+          warning ? h('span', { className: 'vq-warning' }, warning) : null,
+          h('span', { className: 'vq-hero-date' }, today)),
+        h('div', { className: 'vq-charts' },
+          h('div', null,
+            h(PriceBand, { t, info, nowMs: props.nowMs, syncedMs: props.syncedMs }),
+            h('div', { className: 'vq-hero-stats' },
+              hours > 0 ? h('span', null, t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end))) : null,
+              h('span', null, t.statQueued, ' ', String(props.activeCount), t.unitTask),
+              h('span', null, t.statCost, ' ', props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol)),
+              h('span', null, t.budgetResetDaily))),
+          h('div', null,
+            (hasAverage || measured) && h('div', { className: 'vq-estimate' },
+              // Every number here is measured from runs that actually finished. With
+              // no such run the block says so instead of dividing by a guess, which
+              // is also why the affordable count disappears rather than reading 0.
+              h('div', { className: 'vq-src' }, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
+              hasAverage && measured && affordable !== null
+                ? h('div', { className: 'vq-v' },
+                  h('span', null, t.affordablePre, h('em', null, String(Math.max(0, affordable))), t.affordableSuf))
+                : null,
+              hasAverage
+                ? h('div', { className: 'vq-n' }, t.footnote(money(averageCost, currency), windowCap || '—', curSymbol))
+                : null),
+            h('div', { className: 'vq-spark' },
+              h('div', { className: 'vq-spark-head' },
+                h('span', null, t.spendTitle),
+                h('span', null, t.spendTotal(money(weekTotal, currency), curSymbol))),
+              h('div', { className: 'vq-spark-bars' },
+                days.map(day => h('span', {
+                  key: day.key,
+                  className: 'vq-sb',
+                  'data-today': day.isToday ? 'true' : undefined,
+                  style: { height: `${peak > 0 ? Math.max(6, (day.total / peak) * 100) : 6}%` },
+                  title: `${curSymbol}${money(day.total, currency)}`,
+                }))),
+              h('div', { className: 'vq-spark-days' },
+                days.map(day => h('span', { key: day.key }, String(day.dayOfMonth))))),
+          )))
     }
 /* ------------------------------------------------------------------ */
     /* §4.4 queue card — table, rows, groups                               */
@@ -2078,17 +2121,12 @@ window.__ModuleLoader__.load({
         actions.push(h(LinkButton, { key: 'confirm', tone: 'danger', onClick: props.onConfirmCancel }, ended ? t.confirmDelete : t.confirmRemove))
         actions.push(h(LinkButton, { key: 'back', onClick: props.onAskCancelBack }, t.back))
       } else {
-        actions.push(h(LinkButton, {
-          key: 'detail',
-          icon: IconChevron,
-          className: 'vq-link--chev',
-          'aria-expanded': expanded ? 'true' : 'false',
-          onClick: props.onToggle,
-        }, expanded ? t.detailHide : t.detail))
         if (!ended) {
           actions.push(h(LinkButton, {
             key: 'flip',
             icon: paused ? IconPlay : IconPause,
+            className: paused ? 'vq-resume' : 'vq-pause',
+            'aria-label': paused ? t.resume : t.pause,
             onClick: paused ? props.onResume : props.onPause,
           }, paused ? t.resume : t.pause))
         }
@@ -2096,6 +2134,7 @@ window.__ModuleLoader__.load({
           key: 'cancel',
           tone: 'danger',
           icon: IconTrash,
+          'aria-label': ended ? t.del : t.remove,
           onClick: props.onAskCancel,
         }, ended ? t.del : t.remove))
       }
@@ -2104,12 +2143,15 @@ window.__ModuleLoader__.load({
         className: `vq-trow${expanded ? ' is-open' : ''}${props.isNew ? ' vq-new' : ''}`,
         'data-id': item?.id ?? '',
       },
-        h('div', { className: 'vq-task' },
-          h('div', { className: 'vq-task-main' },
-            h('div', { className: 'vq-tname' }, title),
-            h('div', { className: 'vq-tid' }, shortTaskId(item?.id) || '—'))),
-        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status })),
+        h('button', {
+          type: 'button', className: 'vq-task', 'aria-expanded': expanded,
+          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title,
+          title, onClick: props.onToggle,
+        }, h(IconChevron, { className: 'vq-chev' }),
+        h('span', { className: 'vq-tname' }, title),
+        h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
         h('div', { className: 'vq-cell vq-mono vq-k-time' }, when),
+        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status })),
         h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, actions),
         expanded
@@ -2226,11 +2268,13 @@ window.__ModuleLoader__.load({
               ? h(Button, {
                 variant: 'ghost',
                 className: 'vq-addmore',
+                'aria-label': t.addMore,
+                title: t.addMore,
                 icon: IconPlus,
                 onClick: props.onAdd,
               }, t.addMore)
               : null),
-          h('div', { className: 'vq-tabs', role: 'tablist' },
+          h('div', { className: 'vq-tabs', role: 'tablist', style: { '--vq-tab': tabs.findIndex(entry => entry.key === tab) } },
             tabs.map(entry => h('button', {
               key: entry.key,
               type: 'button',
@@ -2242,8 +2286,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'vq-table', role: 'table' },
           h('div', { className: 'vq-trow vq-thead', role: 'row' },
             h('span', { role: 'columnheader' }, t.colTask),
-            h('span', { role: 'columnheader' }, t.colStatus),
             h('span', { role: 'columnheader' }, t.colTime),
+            h('span', { role: 'columnheader' }, t.colStatus),
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colCost),
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colActions)),
           showEmpty
@@ -2490,6 +2534,16 @@ window.__ModuleLoader__.load({
     /* §5 page — state, polling, and the two halves of the DOM             */
     /* ------------------------------------------------------------------ */
 
+    function readPalette() {
+      try {
+        const stored = window.localStorage?.getItem(PALETTE_KEY)
+        if (PALETTES.includes(stored)) return stored
+      } catch {
+        /* Preferences can be disabled in the host webview. */
+      }
+      return 'island'
+    }
+
     function readTheme() {
       try {
         const stored = window.localStorage?.getItem(THEME_KEY)
@@ -2499,9 +2553,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function rememberTheme(theme) {
+    function rememberPreference(key, value) {
       try {
-        window.localStorage?.setItem(THEME_KEY, theme)
+        window.localStorage?.setItem(key, value)
       } catch {
         /* a host that blocks storage still gets a usable toggle */
       }
@@ -2523,14 +2577,6 @@ window.__ModuleLoader__.load({
       }
       const locale = String(ctx?.locale?.getLocale?.() ?? 'zh-CN').toLowerCase()
       return locale.startsWith('en') ? 'usd' : 'cny'
-    }
-
-    function rememberCurrency(currency) {
-      try {
-        window.localStorage?.setItem(CURRENCY_KEY, currency)
-      } catch {
-        /* the toggle still works for this visit */
-      }
     }
 
     /**
@@ -2589,6 +2635,7 @@ window.__ModuleLoader__.load({
       const [catalogPaint, setCatalogPaint] = useState(0)
 
       const [theme, setTheme] = useState(readTheme)
+      const [palette, setPalette] = useState(readPalette)
       const [currency, setCurrency] = useState(() => readCurrency(ctx))
       const [formOpen, setFormOpen] = useState(false)
       const [title, setTitle] = useState('')
@@ -2749,34 +2796,26 @@ window.__ModuleLoader__.load({
          firing into a panel that is already gone. */
       useEffect(() => () => clearTimeout(spinTimer.current), [])
 
-      useEffect(() => {
-        try {
-          document.documentElement?.setAttribute('data-theme', theme)
-        } catch {
-          /* the page container carries the theme either way */
-        }
-        rememberTheme(theme)
-      }, [theme])
+      useEffect(() => { rememberPreference(THEME_KEY, theme) }, [])
 
       /* -- actions ---------------------------------------------------- */
 
-      /* The theme is applied on the spot rather than in an effect: the switch
-         has to survive a reload even if nothing else re-renders (§5). */
+      // Persist explicit choices immediately, even if the panel is closed in the same tick.
       const toggleTheme = () => {
         const next = theme === 'dark' ? 'light' : 'dark'
         setTheme(next)
-        rememberTheme(next)
-        try {
-          document.documentElement?.setAttribute('data-theme', next)
-        } catch {
-          /* the page container carries the theme either way */
-        }
+        rememberPreference(THEME_KEY, next)
+      }
+
+      const choosePalette = value => {
+        setPalette(value)
+        rememberPreference(PALETTE_KEY, value)
       }
 
       const toggleCurrency = () => {
         const next = currency === 'cny' ? 'usd' : 'cny'
         setCurrency(next)
-        rememberCurrency(next)
+        rememberPreference(CURRENCY_KEY, next)
       }
 
       const fail = (failure, fallback) => {
@@ -3155,9 +3194,12 @@ window.__ModuleLoader__.load({
       /* -- render ----------------------------------------------------- */
 
       const header = h('header', { className: 'vq-topbar' },
-        h('div', null,
-          h('h1', { className: 'vq-h1' }, t.title),
-          h('p', { className: 'vq-sub' }, t.subtitle)),
+        h('h1', { className: 'vq-h1', title: t.subtitle }, h(PanelMark), t.title),
+        h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
+          PALETTES.map(value => h('button', {
+            key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
+            'aria-pressed': palette === value, onClick: () => choosePalette(value),
+          }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
         h('div', { className: 'vq-actions' },
           h('span', { className: 'vq-live' }, h('span', { className: 'vq-dot' }), t.live),
           h('button', {
@@ -3205,18 +3247,23 @@ window.__ModuleLoader__.load({
       return h('div', {
         className: 'vq-page',
         'data-theme': theme,
+        'data-palette': palette,
         'aria-busy': busy ? 'true' : 'false',
       },
-        h('div', { className: 'vq-glow', 'aria-hidden': 'true' }),
         h('div', { className: 'vq-app' },
           header,
           message,
           h('div', { className: 'vq-grid' },
-            h(WindowHero, { t, info, items, room, budget, estimate: node?.estimate ?? null, nowMs, syncedMs, curSymbol, currency }),
+            h(Waves),
+            h(WindowHero, { t, info, room, nowMs, syncedMs, nextSlotWhen }),
             h(BudgetCard, {
-              t, budget, items, nowLocal, windowCap, dailyBudgetUsd: policy?.dailyBudgetUsd, estimate: node?.estimate,
+              t, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
               onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
             })),
+          h(UsageDetails, {
+            t, info, items, activeCount, perTask, budget, windowCap, dailyBudgetUsd: policy?.dailyBudgetUsd,
+            estimate: node?.estimate, nowMs, syncedMs, curSymbol, currency,
+          }),
           h(QueueTable, {
             t,
             items,
