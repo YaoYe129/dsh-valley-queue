@@ -1,4 +1,4 @@
-# Valley Queue
+# <img src="icon.svg" width="38" height="38" alt="" align="top"> Valley Queue
 
 [中文](README.md) · [Configuration](#configuration) · [Chat tools](#chat-tools) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 

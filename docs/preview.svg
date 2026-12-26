@@ -2,10 +2,46 @@
   <!-- panel -->
   <rect x="32" y="28" width="576" height="244" rx="20" fill="#7C8FBE" fill-opacity="0.08" stroke="#7C8FBE" stroke-opacity="0.32" stroke-width="1.5"/>
 
-  <!-- night marker: crescent and two stars -->
-  <path d="M304 50a15 15 0 1 0 0 30 12 12 0 1 1 0-30Z" fill="#21A98F" fill-opacity="0.85"/>
-  <circle cx="278" cy="56" r="2.6" fill="#21A98F" fill-opacity="0.55"/>
-  <circle cx="331" cy="62" r="2" fill="#21A98F" fill-opacity="0.45"/>
+  <!-- The same standalone mark as the plugin catalog. -->
+  <g transform="translate(268 46) scale(.5625)">
+    <defs>
+      <linearGradient id="vq-preview-plate" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#193a53"/>
+        <stop offset="0.52" stop-color="#10263c"/>
+        <stop offset="1" stop-color="#07172a"/>
+      </linearGradient>
+      <linearGradient id="vq-preview-ridge" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#9b9cff"/>
+        <stop offset="0.37" stop-color="#53c5ff"/>
+        <stop offset="1" stop-color="#2056b9"/>
+      </linearGradient>
+      <linearGradient id="vq-preview-tide" x1=".2" y1="1" x2=".85" y2="0">
+        <stop offset="0" stop-color="#3e7cff"/>
+        <stop offset="0.35" stop-color="#23cddd"/>
+        <stop offset="0.72" stop-color="#54edb8"/>
+        <stop offset="1" stop-color="#ccf887"/>
+      </linearGradient>
+      <linearGradient id="vq-preview-ripple" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#5e89ff"/>
+        <stop offset="0.42" stop-color="#35baf6"/>
+        <stop offset="0.75" stop-color="#36e0d2"/>
+        <stop offset="1" stop-color="#8af0c4"/>
+      </linearGradient>
+      <linearGradient id="vq-preview-moon" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fff19a"/>
+        <stop offset="1" stop-color="#ffa841"/>
+      </linearGradient>
+    </defs>
+    <rect width="128" height="128" rx="31" fill="url(#vq-preview-plate)"/>
+    <rect x=".6" y=".6" width="126.8" height="126.8" rx="30.4" fill="none" stroke="#c1f2ff" stroke-opacity=".13" stroke-width="1.2"/>
+    <g transform="translate(16 19)">
+      <path d="M3 22C0.5 17.2 3.5 13.8 8.7 15C24 18.5 26.7 33 40.3 38.8C41.7 39.4 41.7 40.7 40.3 41.2C31.1 44.5 25.7 48.6 22.4 54.3C21.8 55.4 20.4 55.4 19.8 54.3Z" fill="url(#vq-preview-ridge)"/>
+      <path d="M26.7 67C18.2 51 46.4 48.1 62.6 36.6C73.8 28.7 77.1 17.7 87.5 15.2C92.5 14 95.5 17.2 93 22L81.7 43.5C74 58.2 45.6 56 34.3 73.7C33.4 75.1 31.9 75 31.2 73.7Z" fill="url(#vq-preview-tide)"/>
+      <path d="M38 81.1C42.7 69.7 59.4 67.1 71 60.7C72.3 60 73.2 60.9 72.6 62.1L62.5 81.1C58 89.8 46 91.8 38.9 84.5Q37.3 82.9 38 81.1Z" fill="url(#vq-preview-ripple)"/>
+      <path d="M44.6 5.3A15.4 15.4 0 1 0 62.6 25.4C63.3 23.5 62.1 22.6 60.5 22.9A12.3 12.3 0 0 1 46.6 7.5C47 6 46 5 44.6 5.3Z" fill="url(#vq-preview-moon)"/>
+      <path d="M59.4 4.7C60.5 8.9 61.6 10.5 65.5 11.5Q66.7 12 65.5 12.4C61.6 13.5 60.5 15.1 59.4 19Q59 20 58.6 19C57.8 15 56 13.6 52.2 12.4Q51 12 52.2 11.5C56 10.6 57.7 8.7 58.6 4.7Q59 3.7 59.4 4.7Z" fill="#ffe490"/>
+    </g>
+  </g>
 
   <!-- baseline -->
   <path d="M56 232H584" stroke="#8C9AB4" stroke-opacity="0.5" stroke-width="2" stroke-linecap="round"/>

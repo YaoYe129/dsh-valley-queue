@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Use the same moon and wave mark for the plugin icon, themed panel and monochrome sidebar.
+
 ## [0.13.0] - 2026-12-26
 
 ### Upgrade notes

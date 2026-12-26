@@ -1,4 +1,4 @@
-# 谷价队列
+# <img src="icon.svg" width="38" height="38" alt="" align="top"> 谷价队列
 
 [English](README.en.md) · [配置](#配置) · [对话工具](#对话工具) · [更新记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 

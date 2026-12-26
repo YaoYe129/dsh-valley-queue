@@ -5,6 +5,7 @@
  * the requests it sends (谷价队列-重构Agent指令 §8).
  */
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 /* ------------------------------------------------------------------ */
@@ -318,6 +319,7 @@ async function mount(options = {}) {
 
   const settle = () => new Promise(resolve => realSetTimeout(resolve, 12))
   const host = {
+    sidebarIcon: registered[0].component,
     state,
     calls,
     opened,
@@ -449,6 +451,29 @@ test('a truncated initial response retains the queue and offers a fresh retry', 
   await page.act(() => clickable(page.tree, '重试'))
   assert.doesNotMatch(page.text(), /同步失败/)
   assert.match(page.text(), /¥14\.69/)
+})
+
+test('the catalog, panel and sidebar share the same mark at different sizes', async () => {
+  const page = await mount()
+  const header = nodes(page.tree).find(node => node.props.className === 'vq-mark')
+  const sidebar = page.sidebarIcon({ size: 24 })
+  const compact = page.sidebarIcon({ size: 16 })
+  const paths = svg => nodes(svg).filter(node => node.type === 'path').map(node => node.props.d)
+  const icon = await readFile(new URL('../icon.svg', import.meta.url), 'utf8')
+  const silhouette = [...icon.matchAll(/<path\b[^>]*\sd="([^"]+)"/g)].map(match => match[1])
+
+  assert.ok(header)
+  assert.equal(header.props['aria-hidden'], 'true')
+  assert.equal(sidebar.props.fill, 'currentColor')
+  assert.equal(compact.props.width, 16)
+  assert.equal(compact.props.height, 16)
+  assert.deepEqual(paths(header), silhouette)
+  assert.deepEqual(paths(sidebar), silhouette)
+  assert.deepEqual(paths(compact), silhouette.slice(0, -1), 'omit the star at small sizes')
+  const gradients = nodes(header).filter(node => node.type === 'linearGradient')
+  for (const { props } of gradients) {
+    assert.ok(nodes(header).some(node => node.props.fill === 'url(#' + props.id + ')'))
+  }
 })
 
 test('renders the hero, the band, the budget and the queue', async () => {

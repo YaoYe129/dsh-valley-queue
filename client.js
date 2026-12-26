@@ -729,7 +729,8 @@ window.__ModuleLoader__.load({
 .vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:21px;flex-wrap:wrap}
 .vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.022em;line-height:1.25}
 .vq-mark{flex:none;transition:transform .32s var(--ease)}
-.vq-h1:hover .vq-mark{transform:rotate(-12deg)}
+.vq-page[data-theme="light"] .vq-mark{filter:brightness(.82) saturate(1.14)}
+.vq-h1:hover .vq-mark{transform:translateY(-1px) scale(1.05)}
 .vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
 .vq-palettes{gap:4px;flex-wrap:wrap}
 .vq-palette{gap:8px;padding:6px 10px;border:1px solid transparent;background:none;color:var(--ink-2);
@@ -2186,18 +2187,41 @@ window.__ModuleLoader__.load({
     }
 
 
+    // The catalog, page and sidebar share this silhouette. The client is
+    // loaded as one script, so the inline marks must not fetch icon.svg.
+    const VALLEY_MARK = {
+      ridge: 'M3 22C0.5 17.2 3.5 13.8 8.7 15C24 18.5 26.7 33 40.3 38.8C41.7 39.4 41.7 40.7 40.3 41.2C31.1 44.5 25.7 48.6 22.4 54.3C21.8 55.4 20.4 55.4 19.8 54.3Z',
+      tide: 'M26.7 67C18.2 51 46.4 48.1 62.6 36.6C73.8 28.7 77.1 17.7 87.5 15.2C92.5 14 95.5 17.2 93 22L81.7 43.5C74 58.2 45.6 56 34.3 73.7C33.4 75.1 31.9 75 31.2 73.7Z',
+      ripple: 'M38 81.1C42.7 69.7 59.4 67.1 71 60.7C72.3 60 73.2 60.9 72.6 62.1L62.5 81.1C58 89.8 46 91.8 38.9 84.5Q37.3 82.9 38 81.1Z',
+      moon: 'M44.6 5.3A15.4 15.4 0 1 0 62.6 25.4C63.3 23.5 62.1 22.6 60.5 22.9A12.3 12.3 0 0 1 46.6 7.5C47 6 46 5 44.6 5.3Z',
+      star: 'M59.4 4.7C60.5 8.9 61.6 10.5 65.5 11.5Q66.7 12 65.5 12.4C61.6 13.5 60.5 15.1 59.4 19Q59 20 58.6 19C57.8 15 56 13.6 52.2 12.4Q51 12 52.2 11.5C56 10.6 57.7 8.7 58.6 4.7Q59 3.7 59.4 4.7Z',
+    }
+
+    let nextMark = 0
+
     function PanelMark() {
-      return h('svg', { className: 'vq-mark', viewBox: '0 0 32 32', width: 28, height: 28, 'aria-hidden': 'true' },
-        h('defs', null, h('linearGradient', { id: 'vq-moon-fill', x1: 0, y1: 0, x2: .9, y2: 1 },
-          h('stop', { stopColor: 'var(--vq-a)' }),
-          h('stop', { offset: .5, stopColor: 'var(--vq-b)' }),
-          h('stop', { offset: 1, stopColor: 'var(--vq-c)' }))),
-        h('path', {
-          fill: 'url(#vq-moon-fill)',
-          d: 'M15.7 3.2A13.1 13.1 0 1 0 29 20.6c.2-.8-.6-1.2-1.2-.8A11.2 11.2 0 0 1 16.5 4.5c.3-.7 0-1.4-.8-1.3Z',
-        }),
-        h('path', { fill: 'var(--vq-d)', d: 'M24 1c.9 4.9 1.7 5.9 6.3 7-4.6 1-5.4 2-6.3 7-.9-5-1.7-6-6.2-7C22.3 6.9 23.1 5.9 24 1Z' }),
-        h('circle', { cx: 17.6, cy: 15, r: 1.35, fill: 'var(--vq-c)' }))
+      const instance = useRef(null)
+      if (!instance.current) instance.current = 'vq-mark-' + ++nextMark
+      const id = instance.current
+      return h('svg', {
+        className: 'vq-mark', viewBox: '0 0 96 96', width: 28, height: 28,
+        'aria-hidden': 'true', focusable: 'false', stroke: 'none',
+      },
+        h('defs', null,
+          h('linearGradient', { id: id + '-ridge', x1: 0, y1: 0, x2: 1, y2: 1 },
+            h('stop', { stopColor: 'var(--vq-a)' }),
+            h('stop', { offset: .55, stopColor: 'var(--vq-b)' }),
+            h('stop', { offset: 1, stopColor: 'var(--vq-a)' })),
+          h('linearGradient', { id: id + '-tide', x1: .2, y1: 1, x2: .85, y2: 0 },
+            h('stop', { stopColor: 'var(--vq-a)' }),
+            h('stop', { offset: .35, stopColor: 'var(--vq-b)' }),
+            h('stop', { offset: .72, stopColor: 'var(--vq-c)' }),
+            h('stop', { offset: 1, stopColor: 'var(--vq-d)' }))),
+        h('path', { d: VALLEY_MARK.ridge, fill: 'url(#' + id + '-ridge)' }),
+        h('path', { d: VALLEY_MARK.tide, fill: 'url(#' + id + '-tide)' }),
+        h('path', { d: VALLEY_MARK.ripple, fill: 'var(--vq-b)' }),
+        h('path', { d: VALLEY_MARK.moon, fill: 'var(--vq-e)' }),
+        h('path', { d: VALLEY_MARK.star, fill: 'var(--vq-e)' }))
     }
 
     function Waves({ id = 'vq-tide' }) {
@@ -3084,13 +3108,14 @@ window.__ModuleLoader__.load({
     function ValleyIcon(props) {
       const size = props?.size ?? 24
       return h('svg', {
-        viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
-        'aria-hidden': 'true', focusable: 'false',
+        viewBox: '0 0 96 96', width: size, height: size,
+        fill: 'currentColor', stroke: 'none', 'aria-hidden': 'true', focusable: 'false',
       },
-        h('path', { d: 'M20.2 14.2A8.2 8.2 0 0 1 9.8 3.8 8.2 8.2 0 1 0 20.2 14.2Z' }),
-        h('path', { d: 'M6.4 18.6h4.2M12.6 18.6h1.8M16.2 18.6h1.4' }),
-      )
+        h('path', { d: VALLEY_MARK.ridge }),
+        h('path', { d: VALLEY_MARK.tide }),
+        h('path', { d: VALLEY_MARK.ripple }),
+        h('path', { d: VALLEY_MARK.moon }),
+        size >= 20 && h('path', { d: VALLEY_MARK.star }))
     }
 
     function ValleyQueuePage(props) {
