@@ -1,6 +1,6 @@
 # <img src="icon.svg" width="38" height="38" alt="" align="top"> Valley Queue
 
-[中文](README.md) · [Configuration](#configuration) · [Chat tools](#chat-tools) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[中文](README.md) · [Configuration](#configuration) · [Chat tools](#chat-tools) · [Report a bug](#report-a-bug) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Preview the schedule, choose a workspace and execution identity, then open the target session to check the result.
 
@@ -18,13 +18,13 @@ Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0`. The sidebar is inc
 dsh-valley-queue
 ```
 
-If your registry does not yet list the release, paste the following archive URL into the same field.
+The package name installs the current stable release. Use `dsh-valley-queue@0.14.1` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
 
 ```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.13.0/dsh-valley-queue-0.13.0.tgz
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.14.1/dsh-valley-queue-0.14.1.tgz
 ```
 
-You can also download `dsh-valley-queue-0.13.0.tgz` to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
+You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
 
 **Use the CLI** — This installs into the web profile. Replace `web` with your profile name if needed.
 
@@ -40,7 +40,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-0.14.1.tgz"
 ```
 
 </details>
@@ -67,7 +67,7 @@ You can also ask in chat.
 
 ## Appearance
 
-Island is the default. Use the swatches to switch to Aurora or Sunset. The palette, light or dark mode and display currency are stored separately on this device. The gallery uses illustrative tasks and spending.
+Island is the default. Its coast changes from sunlight to moonlight as you switch modes. Select Aurora for northern lights over snow peaks or try dark Sunset for a sun setting behind the hills. The dashboard and task dialog share the scene. The palette, light or dark mode and display currency are stored separately on this device. The gallery uses illustrative tasks and spending.
 
 <details>
 <summary>All six combinations</summary>
@@ -90,6 +90,14 @@ The panel uses same-origin loopback routes under `/api/valley-queue/`. A regular
 `POST enqueue`, `preview`, `repair`, `budget`, `retask`, `pause`, `resume` and `cancel` share their implementation with the corresponding tools. The `workspace` and `pick-directory` routes rely on host services.
 
 </details>
+
+## Report a bug
+
+Select **Report a bug** at the top of the panel to open GitHub. The link works even if the queue fails to load. If installation fails or the panel will not open, [go directly to the issue form](https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml).
+
+The panel only fills in the plugin version. Sign in to GitHub and include your Harness version, the steps you took, what you expected and what happened. You can write in English or Chinese. Your report becomes public when you submit it on GitHub. Redact credentials, account details, local paths and task content from screenshots or logs.
+
+Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for questions and ideas. [Report security vulnerabilities privately](https://github.com/YaoYe129/dsh-valley-queue/security/advisories/new).
 
 ## Scheduling and spending
 

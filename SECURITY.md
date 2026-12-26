@@ -6,6 +6,7 @@ Fixes land on `main`. Use the latest release available for your DSH version.
 
 | Version | Supported |
 | --- | --- |
+| 0.14.x | Yes |
 | 0.13.x | Yes |
 | 0.12.x | Yes |
 | < 0.12 | No |
@@ -41,7 +42,9 @@ maintainer a reasonable window to ship a fix before publishing details.
 - The sidebar panel talks to the Host over same-origin, loopback-only endpoints under
   `/api/valley-queue/*`. Requests from a remote address or marked cross-site are rejected
   with `403`.
-- The plugin holds no credentials and makes no outbound network calls of its own. Anything
+- The plugin holds no credentials and makes no outbound network calls of its own. Selecting
+  **Report a bug** opens GitHub in your browser. The link contains a form name and plugin
+  version. The panel does not attach logs, workspace paths, prompts or session data. Anything
   a task does (web access, shell commands) is the session doing it, governed by DSH's own
   permission model.
 - `dsh-cost-meter` is optional. When it is installed, the plugin reads the peak sheet and

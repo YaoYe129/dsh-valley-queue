@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Installation, configuration and usage
+  - name: 安装与使用 / Setup and usage
     url: https://github.com/YaoYe129/dsh-valley-queue#readme
-    about: The README covers installing, every configuration field, the tools and the sidebar panel.
-  - name: Questions and ideas
+    about: 查看安装、配置和面板操作说明。Read the guide to installation, settings and the panel.
+  - name: 提问与建议 / Questions and ideas
     url: https://github.com/YaoYe129/dsh-valley-queue/discussions
-    about: Ask how something works, or suggest a change, without opening an issue.
+    about: 在讨论区提问或分享改进建议。Ask a question or suggest an improvement in Discussions.
+  - name: 私密报告安全漏洞 / Report a vulnerability privately
+    url: https://github.com/YaoYe129/dsh-valley-queue/security/advisories/new
+    about: 安全漏洞请通过此入口私下报告。Use this private form for security issues.

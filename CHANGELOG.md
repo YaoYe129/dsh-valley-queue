@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-26
+
+### Added
+
+- The panel toolbar opens the GitHub bug report form even when the queue fails
+  to load. The link fills in only the plugin version. The form and issue chooser
+  now include Chinese and English instructions.
+
+### Changed
+
+- Island shows a palm-lined shore with sun or moonlight. Aurora brings soft
+  northern lights over snowy peaks. Both scenes adapt to light and dark modes
+  in the dashboard and task dialog.
+- Dark Sunset uses cooler surfaces, layered hills and softer price and spending
+  charts. Light Sunset keeps its original colors and waves.
+- The toolbar keeps the feedback link visible in narrow panels. Existing palette,
+  theme and currency choices carry over from 0.13.0.
+
 ## [0.13.0] - 2026-12-26
 
 ### Upgrade notes
@@ -99,5 +117,6 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1
 [0.13.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.13.0

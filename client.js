@@ -13,6 +13,8 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useRef, useState } = React
 
     const API = '/api/valley-queue'
+    // Static by design. The host may be offline, and queue data is private.
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.14.1'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -54,6 +56,8 @@ window.__ModuleLoader__.load({
         toDark: '切换到深色主题',
         palette: '面板配色',
         colors: { island: '海岛', aurora: '极光', sunset: '晚霞' },
+        report: '反馈问题',
+        reportHint: '在新窗口打开 GitHub 公开表单，仅预填插件版本',
         insights: '价段与花费',
         slotLabel: '现在加入，预计开始',
         toUSD: '切换为 USD',
@@ -353,6 +357,8 @@ window.__ModuleLoader__.load({
         toDark: 'Switch to dark theme',
         palette: 'Panel colors',
         colors: { island: 'Island', aurora: 'Aurora', sunset: 'Sunset' },
+        report: 'Report a bug',
+        reportHint: 'Open the public GitHub form in a new window with only the plugin version filled in',
         insights: 'Price tiers and spending',
         slotLabel: 'Start if added now',
         toUSD: 'Switch to USD',
@@ -671,10 +677,15 @@ window.__ModuleLoader__.load({
   --ink:#1b2337;--ink-2:#404c65;--ink-3:#525f77;--link:#3547a5;--vq-glint:#fff;
 }
 .vq-page[data-palette="sunset"],.vq-palette[data-palette="sunset"]{
-  --vq-a:#9d96ff;--vq-b:#e282fa;--vq-c:#ff829f;--vq-d:#ffa766;--vq-e:#ffda7f;
-  --action:linear-gradient(110deg,#c9acff,#ff9dc2 48%,#ffbf8a);
-  --bg:#201820;--panel:#281f29;--menu:#362835;--accent:#ffadd0;--accent-alt:#ffca99;
-  --ink:#fff1ed;--ink-2:#ecd1de;--ink-3:#cfaec0;--link:#ffb0cd;--vq-glint:#ffe4dc;
+  --vq-a:#869fe0;--vq-b:#b2a1d8;--vq-c:#e393a4;--vq-d:#f5a17e;--vq-e:#fbd093;
+  --action:linear-gradient(110deg,#ee9aa0,#ffb08d 56%,#f8c38f);
+  --bg:#161821;--panel:#20232f;--menu:#2b2e3d;--accent:#f8b598;--accent-alt:#c7b4eb;
+  --ink:#f0eff3;--ink-2:#cccedc;--ink-3:#a7acc3;--link:#ffba98;--vq-glint:#ffe4dc;
+}
+.vq-page[data-theme="dark"][data-palette="sunset"]{
+  --amber:#efc58f;--amber-dot:#e9af71;--mint:#93d6c6;--mint-dot:#81caba;--red:#ff9b9f;
+  --btn-primary-ink:#35212b;--track:#36394d;--selected:#41333a;
+  --panel-hi:#282b39;--panel-hover:#c6bbec13;
 }
 .vq-page[data-theme="light"][data-palette="sunset"],.vq-page[data-theme="light"] .vq-palette[data-palette="sunset"]{
   --vq-a:#7669fb;--vq-b:#c14cc4;--vq-c:#f3517b;--vq-d:#ff8a34;--vq-e:#ffca40;
@@ -731,7 +742,8 @@ window.__ModuleLoader__.load({
 .vq-mark{flex:none;transition:transform .32s var(--ease)}
 .vq-page[data-theme="light"] .vq-mark{filter:brightness(.82) saturate(1.14)}
 .vq-h1:hover .vq-mark{transform:translateY(-1px) scale(1.05)}
-.vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
+.vq-options,.vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
+.vq-options{flex:1;justify-content:space-between;gap:12px}
 .vq-palettes{gap:4px;flex-wrap:wrap}
 .vq-palette{gap:8px;padding:6px 10px;border:1px solid transparent;background:none;color:var(--ink-2);
   font:inherit;font-size:12.5px;border-radius:10px;min-height:36px;cursor:pointer;transition:transform .18s var(--ease)}
@@ -756,6 +768,9 @@ window.__ModuleLoader__.load({
 @keyframes vqTip{0%,100%{transform:none}45%{transform:rotate(-13deg) scale(1.14)}}
 .vq-btn--ghost{border-color:transparent;color:var(--ink-2)}
 .vq-btn--ghost:hover{color:var(--link)}
+.vq-page .vq-report{font-size:12.5px;white-space:nowrap;text-decoration:none;padding:0 9px}
+.vq-report svg{transition:transform .18s var(--ease)}
+.vq-report:hover svg{transform:translateY(-1px)}
 .vq-btn--icon{width:34px;padding:0;border-color:transparent;color:var(--ink-2)}
 .vq-btn--icon:hover{color:var(--ink);background-color:var(--panel-hover)}
 .vq-btn svg{width:16px;height:16px;flex:none}
@@ -788,6 +803,61 @@ window.__ModuleLoader__.load({
   pointer-events:none;opacity:.56;transform-origin:bottom;transition:transform .7s var(--ease);
   mask-image:linear-gradient(transparent 36%,rgba(0,0,0,.56) 65%,#000 94%)}
 .vq-grid:hover .vq-waves{transform:translateX(2.5%) scaleY(1.1)}
+
+/* Share a horizon below the numbers. Stretch the coastlines, not the trees or sky objects. */
+:is(.vq-grid,.vq-dialog-head):has(>.vq-scene){padding-bottom:39px}
+:is(.vq-grid,.vq-dialog-head):has(>.vq-scene)::before{content:none}
+.vq-scene{--art:42px;position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.vq-scene svg{display:block;position:absolute;bottom:0;left:0;width:100%;max-width:none;height:var(--art)}
+.vq-dialog-head .vq-land{animation:vqDawn .55s var(--ease)}
+@keyframes vqDawn{from{transform:translateY(6px);opacity:.5}to{transform:none;opacity:1}}
+
+.vq-scene[data-scene="island"]{
+  --water:#1a5b70;--foam:#8ce8e4;--coast:#20505c;--palm:#0b313e;--sand:#346871;--glint:#ffe7ae;
+  background:
+    radial-gradient(ellipse 19% var(--art) at 68% 94%,#eec58969,transparent 88%),
+    radial-gradient(ellipse 70% calc(2 * var(--art)) at 26% 106%,#3abbb6b8,transparent),
+    linear-gradient(121deg,#192e47,#163c47 54%,#1c3740)}
+.vq-page[data-theme="light"] .vq-scene[data-scene="island"]{
+  --water:#68ced5;--foam:#e0fffa;--coast:#6bbac4;--palm:#147778;--sand:#f8d295;--glint:#ffb33e;
+  background:
+    radial-gradient(ellipse 26% calc(2 * var(--art)) at 68% 96%,#ffefc6 4%,transparent 84%),
+    radial-gradient(ellipse 72% 125% at 10% 112%,#78dcdd94,transparent),
+    linear-gradient(120deg,#d5ebff,#dcf7f4 57%,#c1f1df)}
+.vq-scene .vq-palms,.vq-scene .vq-moonlight{width:auto;left:24%;transform:translateX(-50%)}
+.vq-scene .vq-moonlight{left:68%}
+.vq-scene .vq-sun,.vq-page[data-theme="light"] .vq-crescent{display:none}
+.vq-page[data-theme="light"] .vq-sun{display:block}
+.vq-ripples{transition:transform 1.2s var(--ease)}
+.vq-grid:hover .vq-ripples{transform:translateX(1.5%)}
+
+.vq-scene[data-scene="aurora"]{
+  --range:#3d4b78;--ridge:#2a335b;--rock:#1b2545;--ice:#bacdee;--stars:#d3fff9;
+  --polar:#4ceac9;--violet:#a888ff;--blue:#65b7fd;
+  background:
+    radial-gradient(ellipse 42% calc(2 * var(--art)) at 26% 117%,#118f9d9c,transparent),
+    radial-gradient(ellipse 52% calc(2 * var(--art)) at 77% 118%,#9958d9a8,transparent),
+    linear-gradient(120deg,#162a44,#252650 52%,#32264d)}
+.vq-page[data-theme="light"] .vq-scene[data-scene="aurora"]{
+  --range:#a5b6e2;--ridge:#8c9bd2;--rock:#6879ad;--ice:#f8fbff;--stars:#fff;
+  --polar:#14c7ad;--violet:#a473f4;--blue:#5c94ef;
+  background:
+    radial-gradient(ellipse 48% calc(2 * var(--art)) at 22% 108%,#6ce4dc99,transparent),
+    radial-gradient(ellipse 52% calc(2 * var(--art)) at 78% 118%,#dbaaffb5,transparent),
+    linear-gradient(120deg,#d8f4f9,#e1e7ff 52%,#f2e6ff)}
+.vq-scene .vq-lights{height:calc(var(--art) * 1.55);width:108%;left:-4%;
+  mask-image:linear-gradient(transparent,#0002 20%,#000 64%),repeating-linear-gradient(104deg,#000d,#000 4px,#000e 10px,#000 19px);
+  mask-composite:intersect;transform-origin:bottom;transition:transform 1.4s var(--ease)}
+.vq-grid:hover .vq-lights{transform:translateX(-2%) scaleY(1.08)}
+
+.vq-scene[data-scene="sunset"]{--glow:42px;
+  background:
+    radial-gradient(ellipse 19% var(--glow) at 57% 100%,#ffc078,#f58a65ad 48%,transparent),
+    radial-gradient(ellipse 48% calc(2 * var(--glow)) at 57% 111%,#dd6f65,#b75e798c 53%,transparent),
+    linear-gradient(164deg,#252f4b 2%,#363558 45%,#50364d 85%,#442f45)}
+.vq-scene[data-scene="sunset"]::before{content:"";position:absolute;left:57%;bottom:6px;transform:translateX(-50%);width:25px;height:25px;
+  border-radius:50%;background:linear-gradient(#ffe2af,#ffb278);box-shadow:0 0 calc(var(--glow) * .6) 4px #ff946b68}
+.vq-scene[data-scene="sunset"] svg{height:46px}
 .vq-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.09fr);align-self:stretch}
 .vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
   font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
@@ -844,6 +914,9 @@ window.__ModuleLoader__.load({
   --peak-ramp:repeating-linear-gradient(125deg,transparent 0 4px,#fff4 4px 6px),linear-gradient(120deg,#ec9578,#f7bd74)}
 .vq-page[data-theme="light"] .vq-band-block{
   --peak-ramp:repeating-linear-gradient(125deg,transparent 0 4px,#fff5 4px 6px),linear-gradient(120deg,#d86746,#ec973f)}
+.vq-page[data-theme="dark"][data-palette="sunset"] .vq-band-block{
+  --valley-ramp:linear-gradient(90deg,var(--vq-a),var(--vq-b));
+  --peak-ramp:repeating-linear-gradient(125deg,transparent 0 5px,#ffddbd42 5px 7px),linear-gradient(110deg,#ae6862,#bd795d)}
 .vq-legend,.vq-legend span{display:inline-flex;align-items:center;gap:6px}
 .vq-legend{gap:14px;font-size:11.5px}
 .vq-swatch{width:17px;height:8px;border-radius:3px;background:var(--valley-ramp)}
@@ -901,6 +974,8 @@ window.__ModuleLoader__.load({
   background:linear-gradient(170deg,var(--vq-c),var(--vq-b) 52%,var(--vq-a));transition:height .32s var(--ease)}
 .vq-insights[open] .vq-sb{animation:vqBar .42s var(--ease)}
 .vq-day[data-today] .vq-sb{background:linear-gradient(170deg,var(--vq-e),var(--vq-d),var(--vq-c))}
+.vq-page[data-theme="dark"][data-palette="sunset"] .vq-day:not([data-today]) .vq-sb{
+  background:linear-gradient(165deg,#b2a0cc,#767fb4)}
 @keyframes vqBar{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 .vq-spend-stats{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:11.5px}
 .vq-spend-stats dd{margin:0;font-size:18px;line-height:1.35;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
@@ -1240,8 +1315,10 @@ window.__ModuleLoader__.load({
   .vq-row-actions .vq-link{padding:0 5px}
   .vq-tid{display:none}
 }
+@container vqapp (max-width:840px){
+  .vq-options{order:2;flex-basis:100%}
+}
 @container vqapp (max-width:760px){
-  .vq-palettes{order:2;width:100%}
   .vq-h1{font-size:21px}
   .vq-topbar{padding-bottom:14px}
   .vq-trow{grid-template-columns:minmax(0,1fr) 102px 76px 156px}
@@ -1313,6 +1390,8 @@ window.__ModuleLoader__.load({
   .vq-money .vq-total{font-size:12px}
   .vq-palette{gap:6px;font-size:12px;padding-inline:8px}
   .vq-palette span{width:24px;height:13px}
+  .vq-options{gap:5px}
+  .vq-page .vq-report{padding-inline:5px;font-size:12px;gap:4px}
   .vq-trow > .vq-row-actions .vq-link:has(svg){font-size:0;gap:0;padding:0 8px;min-height:34px}
   .vq-trow > .vq-row-actions .vq-link svg{width:16px;height:16px}
   .vq-row-actions{max-width:96px}
@@ -1322,6 +1401,11 @@ window.__ModuleLoader__.load({
   .vq-insights > summary .vq-warning{order:1;flex-basis:100%}
   .vq-tname{font-size:13px}
 }
+@container vqapp (max-width:390px){
+  .vq-palette{gap:4px;padding-inline:5px}
+  .vq-palette span{width:18px;height:12px}
+  .vq-palettes{gap:2px}
+}
 @container vqapp (max-width:350px){
   .vq-h1{font-size:16px;gap:4px}
   .vq-mark{width:20px;height:20px}
@@ -1330,6 +1414,12 @@ window.__ModuleLoader__.load({
   .vq-stat{padding-inline:9px}
   .vq-trow{gap:5px}
   .vq-trow > .vq-row-actions .vq-link:has(svg){padding:0 6px}
+}
+@container vqapp (max-width:330px){
+  .vq-palette{padding-inline:4px}
+  .vq-palette span{width:12px}
+  .vq-page .vq-report{padding-inline:3px}
+  .vq-report svg{display:none}
 }
 @media(max-width:540px){
   .vq-overlay{padding:10px}
@@ -1358,6 +1448,10 @@ window.__ModuleLoader__.load({
 @media(max-height:590px){
   .vq-overlay{padding-block:8px}
   .vq-dialog-head{padding-block:11px}
+  .vq-dialog-head:has(>.vq-scene){padding-bottom:23px}
+  .vq-dialog-head .vq-scene{--art:24px;--glow:21px}
+  .vq-dialog-head .vq-scene[data-scene="sunset"] svg{height:24px}
+  .vq-dialog-head .vq-scene::before{width:14px;height:14px;bottom:3px}
   .vq-dialog-head p{position:absolute;clip:rect(0,0,0,0)}
   .vq-dialog-close{top:7px}
   .vq-plan{margin-top:9px}
@@ -1370,13 +1464,13 @@ window.__ModuleLoader__.load({
   .vq-dialog-foot{position:sticky;bottom:0}
 }
 @media(pointer:coarse){
-  .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link{min-height:42px}
+  .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link,.vq-page .vq-report{min-height:42px}
 }
 @media (prefers-reduced-motion:reduce){
   .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
-  .vq-grid:hover .vq-waves,.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
-  .vq-dialog-foot .vq-btn--primary:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph{transform:none}
+  .vq-grid:hover :is(.vq-waves,.vq-ripples,.vq-lights),.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
+  .vq-dialog-foot .vq-btn--primary:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph,.vq-report:hover svg{transform:none}
   .vq-choice .vq-select::picker(select){animation:none!important}
 }
 `
@@ -1779,6 +1873,10 @@ window.__ModuleLoader__.load({
       'M20 4.5V9h-4.5',
     ])
     const IconPlus = icon(['M12 5.5v13M5.5 12h13'])
+    const IconReport = icon([
+      'M6.5 4h11A3.5 3.5 0 0 1 21 7.5v6a3.5 3.5 0 0 1-3.5 3.5H11l-5.5 4v-4A3.5 3.5 0 0 1 3 13.5v-6A3.5 3.5 0 0 1 6.5 4Z',
+      'M7.5 9h9m-9 3.5h5.5',
+    ])
     const IconFolder = icon(['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18'])
     const IconLayers = icon(['m12 3 10 5-10 5L2 8l10-5ZM2.5 12l9.5 5 9.5-5M2.5 16l9.5 5 9.5-5'])
     const IconModel = icon(['m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5'])
@@ -2224,6 +2322,64 @@ window.__ModuleLoader__.load({
         h('path', { d: VALLEY_MARK.star, fill: 'var(--vq-e)' }))
     }
 
+    function scenery(kind, ...layers) {
+      return h('div', { className: 'vq-scene', 'data-scene': kind, 'aria-hidden': 'true' }, ...layers)
+    }
+
+    function Island() {
+      const palm = transform => h('g', { transform },
+        h('path', { d: 'M-1.4 0Q-.4-11-5-21L-4-21Q1-13 1.5 0Z' }),
+        h('path', { d: 'M-4-20Q-11-24-18-19Q-14-26-6-23Q-11-29-17-27Q-9-31-4-24Q-5-29 0-31Q-3-27-2-23Q4-28 10-24Q3-24-1-21Q6-22 9-15Q4-20-3-20Q0-17-1-12L-5-20Q-10-18-13-12Q-13-18-4-20Z' }))
+      return scenery('island',
+        h('svg', { className: 'vq-land', viewBox: '0 0 1000 42', preserveAspectRatio: 'none', focusable: 'false' },
+          h('path', { fill: 'var(--coast)', d: 'M0 13Q20 11 53 21T122 29L138 32H0ZM328 32Q362 30 386 24T440 27L512 32ZM770 32Q803 30 842 21T906 17Q948 19 966 12L1000 7V32Z' }),
+          h('path', { fill: 'var(--water)', d: 'M0 30H1000V42H0Z' }),
+          h('path', { fill: 'var(--foam)', opacity: .16, d: 'M0 30H1000V33Q932 37 838 34T681 36Q561 32 435 36T210 34Q137 34 0 37Z' }),
+          h('path', { className: 'vq-ripples', stroke: 'var(--foam)', strokeLinecap: 'round', opacity: .42,
+            d: 'M-30 31H117m207 0h72m42 0h154m124 0h74m20 0h212M19 35h34m8 0h11m58 1h48m187-1h51m71-1h64m12 0h24m158 3h51m48-2h80m8 0h15M87 39h46m167-1h17m120 1h37m82 0h75m276 0h55' })),
+        h('svg', { className: 'vq-palms', viewBox: '0 0 106 42', focusable: 'false' },
+          h('g', { fill: 'var(--palm)' }, palm('translate(47 34)'), palm('translate(58 33) scale(-.68 .68)'),
+            h('path', { d: 'M5 37Q25 36 34 32Q41 29 48 31Q57 29 66 32Q74 35 102 37Z' })),
+          h('path', { fill: 'var(--sand)', d: 'M0 37Q33 35 49 34Q70 34 106 37Q53 39 0 37' })),
+        h('svg', { className: 'vq-moonlight', viewBox: '0 0 90 42', fill: 'var(--glint)', focusable: 'false' },
+          h('circle', { className: 'vq-sun', cx: 45, cy: 17, r: 10 }),
+          h('path', { className: 'vq-crescent', d: 'M47 6a10 10 0 1 0 8 14A9 9 0 0 1 47 6ZM26 14l.8 2.3L29 17l-2.2.7L26 20l-.8-2.3L23 17l2.2-.7ZM62 6l.6 1.5L64 8l-1.4.5L62 10l-.6-1.5L60 8l1.4-.5Z' }),
+          h('path', { stroke: 'var(--glint)', opacity: .85, strokeLinecap: 'round', d: 'M27 30.5h35M35 33h22M37 35.5h14M45 38h7M41 40h4' })))
+    }
+
+    function Aurora({ id = 'vq-north' }) {
+      const light = 'url(#' + id + ')'
+      const arc = 'M-30 43C148 66 248 12 381 39C426 48 374 54 454 50S571 17 712 36S813 65 938 35Q978 25 1030 32'
+      const fold = 'M-30 22C111 29 47 45 140 45S236 13 358 27S486 56 588 42S645 17 768 28S888 64 1030 22'
+      return scenery('aurora',
+        h('svg', { className: 'vq-lights', viewBox: '0 0 1000 65', preserveAspectRatio: 'none', focusable: 'false' },
+          h('defs', null, h('linearGradient', { id },
+            ['blue', 'polar', 'blue', 'violet', 'polar'].map((color, i) => h('stop', {
+              key: i, offset: [0, .23, .49, .74, 1][i], stopColor: 'var(--' + color + ')',
+            })))),
+          h('path', { fill: light, d: arc + 'V0H-30Z', opacity: .45 }),
+          h('path', { fill: light, d: fold + 'V0H-30Z', opacity: .18 }),
+          h('path', { fill: 'none', stroke: light, strokeWidth: 7, opacity: .7, style: { filter: 'blur(4px)' }, d: arc }),
+          h('path', { fill: 'none', stroke: light, strokeWidth: 4, opacity: .53, style: { filter: 'blur(3px)' }, d: fold })),
+        h('svg', { className: 'vq-land', viewBox: '0 0 1000 42', preserveAspectRatio: 'none', focusable: 'false' },
+          h('path', { fill: 'var(--stars)', d: 'M81 16l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM391 7l1 4 3 1-3 1-1 4-1-4-3-1 3-1ZM615 17l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM869 6l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z' }),
+          h('path', { fill: 'var(--range)', d: 'M0 22L53 29L110 18L152 26L214 11L283 32L322 17L415 36L492 19L554 33L587 28L658 32L710 16L807 32L883 22L917 28L1000 10V42H0Z' }),
+          h('path', { fill: 'var(--ridge)', d: 'M0 30L78 35L126 28L157 30L243 10L307 26L348 23L449 38L545 25L620 35L677 29L721 32L796 12L860 31L923 19L1000 34V42H0Z' }),
+          h('path', { fill: 'var(--ice)', opacity: .9, d: 'M183 24L243 10L280 19L252 16L265 22L239 15L224 21L225 17ZM725 31L796 12L835 24L805 19L811 24L793 17L770 26L773 21ZM881 27L923 19L950 25L920 22L912 26L913 23Z' }),
+          h('path', { fill: 'var(--rock)', d: 'M0 30L62 36L150 31L187 36L243 15L223 32L266 29L315 37L378 31L482 39L551 33L603 39L693 30L731 35L796 16L785 30L828 27L875 36L947 28L1000 23V42H0Z' })))
+    }
+
+    function Dusk() {
+      return scenery('sunset',
+        h('svg', { className: 'vq-land', viewBox: '0 0 1000 46', preserveAspectRatio: 'none', focusable: 'false' },
+          h('path', { fill: '#614665', opacity: .62,
+            d: 'M0 27Q49 12 103 16T224 21Q297 7 365 17T482 25Q511 26 550 33T628 27Q656 17 706 23T825 12Q892 3 1000 24V46H0Z' }),
+          h('path', { fill: '#3c3b5c', opacity: .87,
+            d: 'M0 9Q66 11 118 25T225 29Q287 22 344 28T459 33Q503 31 560 39L608 36Q674 23 713 26T794 22Q865 9 925 19T1000 20V46H0Z' }),
+          h('path', { fill: '#282c46',
+            d: 'M0 20C86 25 83 15 170 28S309 30 386 37S473 35 552 41Q631 43 693 34T801 32C901 37 911 10 1000 11V46H0Z' })))
+    }
+
     function Waves({ id = 'vq-tide' }) {
       const crest = 'M-80 95C65 168 166 28 316 87S490 134 619 77S874 170 1080 34'
       return h('svg', {
@@ -2379,7 +2535,7 @@ window.__ModuleLoader__.load({
           bar,
           remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))))
       return h('div', null,
-        h('div', { className: 'vq-grid' }, h(Waves), h(WindowHero, props), budgetCard),
+        h('div', { className: 'vq-grid' }, h(props.backdrop), h(WindowHero, props), budgetCard),
         editing ? h('section', {
           id: 'vq-budget-edit', className: 'vq-editor vq-budget-edit', 'aria-label': t.budgetEdit,
           onKeyDown: event => { if (!saving) onEscape(event, cancelEdit) },
@@ -2884,7 +3040,7 @@ window.__ModuleLoader__.load({
           'aria-describedby': 'vq-dialog-sub',
         },
           h('header', { className: 'vq-dialog-head' },
-            h(Waves, { id: 'vq-dialog-tide' }),
+            h(props.backdrop, { id: 'vq-dialog-tide' }),
             h('h2', { id: 'vq-dialog-title' }, h(IconQueue, { size: 21 }), t.dialogTitle),
             h('p', { id: 'vq-dialog-sub' }, props.queueFull ? t.errors.queue_full : props.nextSlotText ? t.dialogSub : t.nextSlotLineNone),
             h('dl', { className: 'vq-plan' },
@@ -3737,13 +3893,19 @@ window.__ModuleLoader__.load({
 
       /* -- render ----------------------------------------------------- */
 
+      const backdrop = { island: Island, aurora: Aurora, sunset: theme === 'dark' ? Dusk : Waves }[palette]
       const header = h('header', { className: 'vq-topbar' },
         h('h1', { className: 'vq-h1', title: t.subtitle }, h(PanelMark), t.title),
-        h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
-          PALETTES.map(value => h('button', {
-            key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
-            'aria-pressed': palette === value, onClick: () => choosePalette(value),
-          }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
+        h('div', { className: 'vq-options' },
+          h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
+            PALETTES.map(value => h('button', {
+              key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
+              'aria-pressed': palette === value, onClick: () => choosePalette(value),
+            }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
+          h('a', {
+            className: 'vq-btn vq-btn--ghost vq-report', href: REPORT_URL,
+            target: '_blank', rel: 'noopener noreferrer', title: t.reportHint,
+          }, h(IconReport), t.report)),
         h('div', { className: 'vq-actions' },
           h('button', {
             type: 'button',
@@ -3801,6 +3963,7 @@ window.__ModuleLoader__.load({
           syncWarning,
           message,
           payload ? h(QueueSummary, {
+            backdrop,
             t, info, room, roomLabel, nowMs: displayNow, syncedMs, nextSlotWhen, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
             pendingCosts: payload.pendingCosts,
             onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
@@ -3869,6 +4032,7 @@ window.__ModuleLoader__.load({
             onAdd: openForm,
           })),
         h(AddDialog, {
+          backdrop,
           open: formOpen,
           t,
           title,

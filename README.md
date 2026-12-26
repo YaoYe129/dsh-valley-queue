@@ -1,6 +1,6 @@
 # <img src="icon.svg" width="38" height="38" alt="" align="top"> 谷价队列
 
-[English](README.en.md) · [配置](#配置) · [对话工具](#对话工具) · [更新记录](CHANGELOG.md) · [MIT 许可](LICENSE)
+[English](README.en.md) · [配置](#配置) · [对话工具](#对话工具) · [反馈问题](#反馈问题) · [更新记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 
 把适合稍后处理的任务交给 DeepSeek Harness（DSH）。插件按谷价时间寻找空位，错开启动，每项任务使用独立会话。你可以提前看排期、选择工作区和执行身份，投递后从队列打开对应会话。
 
@@ -18,13 +18,13 @@
 dsh-valley-queue
 ```
 
-如果安装源还没有同步该版本，可以将下面的发行包地址直接填入同一栏。
+包名会安装当前正式版。要固定版本，可填 `dsh-valley-queue@0.14.1`。若安装源尚未同步，将下面的发行包地址粘贴到同一栏。
 
 ```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.13.0/dsh-valley-queue-0.13.0.tgz
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.14.1/dsh-valley-queue-0.14.1.tgz
 ```
 
-也可以把 `dsh-valley-queue-0.13.0.tgz` 下载到运行 Harness 的电脑上，填写文件的绝对路径，无需解压。要试用主分支代码，填入 `git+https://github.com/YaoYe129/dsh-valley-queue.git`。
+也可以从 [GitHub 发行页](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1)下载安装包，填写文件的绝对路径，无需解压。要试用主分支代码，填入 `git+https://github.com/YaoYe129/dsh-valley-queue.git`。
 
 **使用命令行**　以下命令安装到 Web 配置。若使用自定义配置，请将 `web` 改为对应名称。
 
@@ -40,7 +40,7 @@ dsh plugin --profile web add dsh-valley-queue
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-0.14.1.tgz"
 ```
 
 </details>
@@ -67,7 +67,7 @@ dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
 
 ## 界面
 
-海岛是默认配色。点击顶部色样可改为极光或晚霞。明暗模式、配色和显示货币分别保存在本机。下图均采用虚拟任务及示例账单。
+海岛是默认配色，浅色显示日光海岸，深色显示月下椰林。点击顶部色样可改为极光或晚霞。极光在雪峰上方铺开光带，晚霞深色在山间留下一轮落日。主面板和「加入任务」弹窗会一起切换。明暗模式、配色和显示货币分别保存在本机。下图均采用虚拟任务及示例账单。
 
 <details>
 <summary>展开三种配色的深色和浅色预览</summary>
@@ -90,6 +90,14 @@ dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
 `POST enqueue`、`preview`、`repair`、`budget`、`retask`、`pause`、`resume` 和 `cancel` 与对应工具共用执行逻辑。`workspace` 和 `pick-directory` 依赖宿主提供工作区和目录选择服务。
 
 </details>
+
+## 反馈问题
+
+点击面板顶部的「反馈问题」打开 GitHub 表单。队列读取失败时入口仍可用。如果插件无法安装或面板打不开，可以直接[填写问题表单](https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml)。
+
+从面板打开时，链接只预填插件版本。登录 GitHub 后，用中文或英文写明 Harness 版本、操作步骤、预期结果和实际结果。只有你在 GitHub 上提交后才会公开。请先从截图和日志中移除密钥、账号、路径和任务内容。
+
+[使用疑问和改进建议](https://github.com/YaoYe129/dsh-valley-queue/discussions)可以发到讨论区。安全漏洞请[私下报告](https://github.com/YaoYe129/dsh-valley-queue/security/advisories/new)。
 
 ## 排期与费用
 

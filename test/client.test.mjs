@@ -476,6 +476,33 @@ test('the catalog, panel and sidebar share the same mark at different sizes', as
   }
 })
 
+test('the feedback link opens the bilingual GitHub form with only the installed plugin version', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const [locale, label] of [['zh-CN', '反馈问题'], ['en-US', 'Report a bug']]) {
+    const page = await mount({ locale })
+    const header = nodes(page.tree).find(node => node.props.className === 'vq-topbar')
+    const reports = nodes(header).filter(node => node.type === 'a' && textOf(node).includes(label))
+    assert.equal(reports.length, 1)
+    const { props } = reports[0]
+    assert.equal(props.href, pkg.bugs.url + '/new?template=bug_report.yml&plugin-version=' + encodeURIComponent(pkg.version))
+    assert.equal(props.target, '_blank')
+    assert.equal(props.rel, 'noopener noreferrer')
+    assert.match(props.title, /GitHub/)
+    assert.equal(props.onClick, undefined)
+    assert.ok(page.calls.every(call => call.url.startsWith('/api/valley-queue/')))
+  }
+})
+
+test('a user can still report a failed first read without sending the error to GitHub', async () => {
+  const page = await mount({ respond: () => { throw new Error('private workspace path') } })
+  assert.ok(nodes(page.tree).some(node => node.props.role === 'alert'))
+  const link = nodes(page.tree).find(node => node.type === 'a' && textOf(node).includes('反馈问题'))
+  assert.ok(link)
+  assert.equal(link.props['aria-disabled'], undefined)
+  assert.deepEqual([...new URL(link.props.href).searchParams.keys()], ['template', 'plugin-version'])
+  assert.doesNotMatch(decodeURIComponent(link.props.href), /private|workspace|path/i)
+})
+
 test('renders the hero, the band, the budget and the queue', async () => {
   const page = await mount()
   const text = page.text()
@@ -1399,6 +1426,43 @@ test('the palette starts on Island and follows the saved choice across locales',
   await english.act(() => clickable(english.tree, 'Sunset'))
   assertPalette(english, 'sunset', 'en')
   assert.equal(page.storage.get('vq-palette'), 'sunset')
+})
+
+test('the dashboard and add dialog share the selected scenery without duplicate gradient IDs', async () => {
+  const page = await mount({ storage: new Map([['vq-palette', 'sunset'], ['vq-theme', 'dark']]) })
+  const check = (kind, count) => {
+    const art = nodes(page.tree).filter(node => node.props['data-scene'] || node.props.className === 'vq-waves')
+    assert.equal(art.length, count)
+    const ids = []
+    for (const node of art) {
+      assert.equal(node.props['data-scene'] ?? 'waves', kind)
+      assert.equal(node.props['aria-hidden'], 'true')
+      for (const child of nodes(node)) {
+        if (child.props.id) ids.push(child.props.id)
+        assert.notEqual(child.type, 'image', 'the scenes do not load artwork from the network')
+      }
+    }
+    assert.equal(new Set(ids).size, ids.length)
+  }
+  check('sunset', 1)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  check('sunset', 2)
+  await page.act(() => clickable(page.tree, '切换到浅色主题'))
+  check('waves', 2)
+  const requests = page.calls.length
+  for (const [name, scene] of [['极光', 'aurora'], ['海岛', 'island']]) {
+    await page.act(() => clickable(page.tree, name))
+    check(scene, 2)
+    await page.act(() => clickable(page.tree, '切换到深色主题'))
+    check(scene, 2)
+    await page.act(() => clickable(page.tree, '切换到浅色主题'))
+    check(scene, 2)
+  }
+  await page.act(() => clickable(page.tree, '晚霞'))
+  check('waves', 2)
+  await page.act(() => clickable(page.tree, '切换到深色主题'))
+  check('sunset', 2)
+  assert.equal(page.calls.length, requests)
 })
 
 test('workspace and identity keep their values across all three palettes in both modes', async () => {

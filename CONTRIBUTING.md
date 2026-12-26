@@ -58,13 +58,15 @@ and all three palettes in light and dark mode after changing the panel.
 - Code, comments and commit messages in English. The panel's user-facing copy is Chinese,
   like the rest of the app; the plugin-page metadata ships both languages.
 - Behaviour changes update `README.md` and `README.en.md`, and user-visible changes get an
-  entry under `[Unreleased]` in `CHANGELOG.md`.
+  entry in the unreleased section of `CHANGELOG.md`.
 - The tools and the panel call the same executors. Do not add a second code path for the
   panel: reuse `valley_preview`, `valley_repair` and friends so limits, budgets and
   rollback behave identically in chat and in the UI.
 
 ## Releasing
-1. Update `package.json`, `CHANGELOG.md` and both README install examples.
+1. Update `package.json`, `CHANGELOG.md`, `SECURITY.md`, both README install examples
+   and the version in `client.js`'s `REPORT_URL`. Keep the `plugin-version` input ID in
+   `.github/ISSUE_TEMPLATE/bug_report.yml` stable for users of older releases.
 2. Run the CI matrix and `npm run pack:check`. Unpack the archive into an empty directory
    and rerun the tests there. Check the diff and make sure the repository URL is correct.
 3. Check that the release commit and intended tag agree. Never replace an existing

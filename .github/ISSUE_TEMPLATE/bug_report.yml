@@ -1,69 +1,70 @@
-name: Bug report
-description: The queue, the sidebar panel or one of the valley_* tools does not behave as the README says.
+name: 反馈问题 / Bug report
+description: 安装、面板、排期或投递异常。Report a problem with installation, the panel, scheduling or delivery.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a problem. The versions below matter:
-        the plugin talks to a specific DSH API, and most surprises come from a
-        mismatch there. Errors and panel messages may be in Chinese; paste them as-is.
+        **提交后内容将公开。** 请先遮住密钥、账号、本机路径和任务内容。安全漏洞请[私下报告](https://github.com/YaoYe129/dsh-valley-queue/security/advisories/new)。
+
+        **This report will be public.** Remove secrets, account details, paths and task content. [Report vulnerabilities privately](https://github.com/YaoYe129/dsh-valley-queue/security/advisories/new).
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened
-      description: What did you do, what did you expect, and what did you get instead?
+      label: 遇到了什么问题？ / What happened?
+      description: 请写下操作步骤、预期结果和实际结果。Include the steps, expected result and actual result.
       placeholder: |
-        1. Asked the model to queue three tasks for the next valley window
-        2. Expected the third one to land at 01:10
-        3. It landed at 01:05, on top of the second task
+        1. 我设置了 5 分钟间隔，加入了三项任务。
+        2. 预计第三项在 01:10 启动。
+        3. 列表里第二、三项都显示 01:05。
     validations:
       required: true
   - type: textarea
     id: output
     attributes:
-      label: Relevant output
-      description: Tool results, panel messages, Host or browser console output.
+      label: 报错信息（可选） / Error message (optional)
+      description: 只粘贴脱敏后的相关片段。Share only a redacted excerpt.
       render: text
     validations:
       required: false
   - type: input
     id: dsh-version
     attributes:
-      label: DSH version
-      description: Shown in the app's About box, or from the `dsh` version output.
-      placeholder: 0.2.2-rc.5
+      label: Harness 版本 / DSH version
+      description: 在「关于」页面查看。Look in the About dialog.
+      placeholder: 0.3.0-rc.5
     validations:
       required: true
   - type: input
     id: plugin-version
     attributes:
-      label: Plugin version
-      placeholder: 0.13.0
+      label: 谷价队列版本 / Plugin version
+      description: 请核对实际安装的版本，安装失败可写尝试安装的版本。Check the installed version or the version you tried to install.
+      placeholder: 0.14.1
     validations:
       required: true
   - type: dropdown
     id: surface
     attributes:
-      label: Where did you hit it?
+      label: 出现问题的位置 / Where did it happen?
       multiple: true
       options:
-        - Chat tools (valley_*)
-        - Sidebar panel
-        - Scheduled delivery
-        - Installation or loading
+        - 安装或加载 / Installation or loading
+        - 侧栏面板 / Sidebar panel
+        - 排期或投递 / Scheduling or delivery
+        - 对话工具 / Chat tools (valley_*)
     validations:
       required: true
   - type: input
     id: environment
     attributes:
-      label: OS and Node.js version
+      label: 操作系统与 Node.js 版本 / OS and Node.js version
       placeholder: Windows 11, Node 24.15.0
   - type: checkboxes
     id: context
     attributes:
-      label: Context
+      label: 补充情况（可选） / Additional context (optional)
       options:
-        - label: dsh-cost-meter is installed and enabled
-        - label: The problem also happens after disabling and re-enabling the plugin
-        - label: The problem also happens in an empty session
+        - label: 已启用 dsh-cost-meter / dsh-cost-meter is enabled
+        - label: 重新启用插件后问题依旧 / The problem persists after re-enabling the plugin
+        - label: 空白会话中也会出现 / The problem also occurs in an empty session
