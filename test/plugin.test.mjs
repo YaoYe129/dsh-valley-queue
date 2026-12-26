@@ -2121,7 +2121,7 @@ test('a schedule conflict leaves the current session untouched', async () => {
   const { ctx, task, controller, permissions, edit } = retaskFixture()
   ctx.schedule.edit = async request => {
     assert.equal(request.expectedUpdatedAt, 'v1')
-    return { code: 'edit_conflict' }
+    return { code: 'schedule_conflict' }
   }
   assert.equal((await edit()).code, 'edit_conflict')
   assert.deepEqual(controller.models, [])

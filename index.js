@@ -1734,7 +1734,8 @@ async function retaskPin(ctx, config, request) {
     const result = await ctx.schedule.edit(editRequest(task, patch))
     if (result?.code) {
       if (target) await discardSessions(ctx, [target.sessionId])
-      return { code: result.code === 'edit_conflict' ? 'edit_conflict' : 'schedule_failed', message: result.code, notes }
+      const conflict = result.code === 'edit_conflict' || result.code === 'schedule_conflict'
+      return { code: conflict ? 'edit_conflict' : 'schedule_failed', message: result.code, notes }
     }
     const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
     if (!saved) return uncertain
