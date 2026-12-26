@@ -69,9 +69,12 @@ and all three palettes in light and dark mode after changing the panel.
    and rerun the tests there. Check the diff and make sure the repository URL is correct.
 3. Check that the release commit and intended tag agree. Never replace an existing
    public tag or publish a local branch with unreviewed private history.
-4. A published GitHub Release starts the npm workflow. The maintainer needs to configure
-   authentication for the intended npm package before that step. Manual workflow
-   dispatch can also publish. A regular push to `main` runs CI only.
+4. Publish a GitHub Release for the matching version tag. The Publish workflow
+   tests that tag and attaches the npm archive and its SHA-256 file. It never
+   publishes to npm on a release event. Verify the archive before publishing it
+   from an authenticated terminal with `npm publish ./dsh-valley-queue-X.Y.Z.tgz --access public`.
+   Replace X.Y.Z with the tag version. Alternatively, dispatch Publish on that
+   version tag with npm authentication configured for the repository. Pick one method to avoid a duplicate publish.
 5. After release, compare `npm view dsh-valley-queue version --registry=https://registry.npmjs.org/`
    with the version in the public tag. Verify installation in a clean profile.
 6. For the community catalogue, use the public repository URL, the bilingual

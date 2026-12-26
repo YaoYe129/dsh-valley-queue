@@ -12,7 +12,30 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**From source** — Run the tests and build an archive in the repository root. Review the package before adding it to your web profile.
+**Install in Harness** — Open **Plugins → Add plugin**, paste the following into the package name field and click **Install**. Enable the plugin or reload the host when prompted.
+
+```text
+dsh-valley-queue
+```
+
+If your registry does not yet list the release, paste the following archive URL into the same field.
+
+```text
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.13.0/dsh-valley-queue-0.13.0.tgz
+```
+
+You can also download `dsh-valley-queue-0.13.0.tgz` to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
+
+**Use the CLI** — This installs into the web profile. Replace `web` with your profile name if needed.
+
+```sh
+dsh plugin --profile web add dsh-valley-queue
+```
+
+<details>
+<summary>Build and install from source</summary>
+
+Run these commands from the project root.
 
 ```sh
 npm test
@@ -20,7 +43,7 @@ npm pack
 dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
 ```
 
-**From npm** — Once the package is published, search for `dsh-valley-queue` under **Plugins → Add plugin**, or run `dsh plugin --profile web add dsh-valley-queue`. Substitute your profile name for `web` if needed. Reload DSH and enable the plugin.
+</details>
 
 The optional `dsh-cost-meter` provides pricing hours and billing data. If the price schedule is unavailable, the plugin uses the configured fallback, initially **00:30–08:30 in Asia/Shanghai**. Check the source and time zone in the pricing panel against your provider's pricing before scheduling work.
 

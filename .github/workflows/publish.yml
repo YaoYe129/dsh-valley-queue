@@ -1,18 +1,3 @@
-# Publishes the package to npm when a GitHub Release is published.
-#
-# Before the first run, add a repository secret named NPM_TOKEN holding an npm
-# granular access token for the account that owns the package (Settings → Secrets
-# and variables → Actions). The token needs "Read and write" package access and
-# must allow publishing without an interactive one-time password (turn on
-# "Bypass two-factor authentication" when generating it), otherwise this job stops
-# waiting for an OTP.
-#
-# `npm publish` authenticates with the token through NODE_AUTH_TOKEN, and
-# --provenance signs the tarball with this workflow's OIDC token, so the npm page
-# shows the exact commit and workflow run it was built from.
-#
-# Manual publishing (no secret configured) is documented in CONTRIBUTING.md.
-
 name: Publish
 
 on:
@@ -22,14 +7,70 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
-    name: Publish to npm
+  assets:
+    name: Attach the plugin to the GitHub Release
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Check out the repository
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version: 24
+
+      - name: Verify the version, test and pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          test "$GITHUB_REF_NAME" = "v$version"
+          npm test
+          archive="dsh-valley-queue-$version.tgz"
+          npm pack --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          sha256sum "$archive" > "$archive.sha256"
+          mkdir unpacked
+          tar -xzf "$archive" -C unpacked
+          cd unpacked/package
+          npm test
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Attach the verified archive and checksum
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for file in "$ARCHIVE" "$ARCHIVE.sha256"; do
+            if grep -Fxq "$file" <<< "$existing"; then
+              gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir previous
+              cmp "$file" "previous/$file"
+            else
+              gh release upload "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+
+  # Optional alternative to local npm publish. Select the existing release tag.
+  npm:
+    name: Publish the release archive to npm
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -41,10 +82,21 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      - name: Run the test suite
-        run: npm test
+      - name: Verify the tag and fetch its release archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          archive="dsh-valley-queue-$version.tgz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$archive" --pattern "$archive.sha256"
+          sha256sum "$archive" | cmp - "$archive.sha256"
+          tar -xOf "$archive" package/package.json | cmp - package.json
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
 
-      - name: Publish
-        run: npm publish --provenance --access public
+      - name: Publish the verified archive
+        run: npm publish "./$ARCHIVE" --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -12,7 +12,30 @@
 
 插件要求 Node.js 20 或更高版本，兼容的 DSH 版本范围为 `>=0.2.2-rc.5 <0.4.0-0`。运行宿主时还需满足该版本 DSH 的 Node.js 要求。侧栏面板随插件提供，无需单独构建前端。
 
-**从源码试用**　在项目根目录运行以下命令，检查测试结果后把生成的本地安装包添加到 Web 配置。
+**在 Harness 中安装**　打开「插件 → 添加插件」，将下面的内容粘贴到「包名」框，点击「安装」。按提示启用插件或重新加载宿主。
+
+```text
+dsh-valley-queue
+```
+
+如果安装源还没有同步该版本，可以将下面的发行包地址直接填入同一栏。
+
+```text
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.13.0/dsh-valley-queue-0.13.0.tgz
+```
+
+也可以把 `dsh-valley-queue-0.13.0.tgz` 下载到运行 Harness 的电脑上，填写文件的绝对路径，无需解压。要试用主分支代码，填入 `git+https://github.com/YaoYe129/dsh-valley-queue.git`。
+
+**使用命令行**　以下命令安装到 Web 配置。若使用自定义配置，请将 `web` 改为对应名称。
+
+```sh
+dsh plugin --profile web add dsh-valley-queue
+```
+
+<details>
+<summary>从源码打包安装</summary>
+
+在项目根目录运行以下命令。
 
 ```sh
 npm test
@@ -20,7 +43,7 @@ npm pack
 dsh plugin --profile web add "$PWD/dsh-valley-queue-0.13.0.tgz"
 ```
 
-**从 npm 安装**　包发布后，在 DSH 的「插件 → 添加插件」中搜索 `dsh-valley-queue`，或使用 `dsh plugin --profile web add dsh-valley-queue`。使用自定义配置时，将 `web` 改成对应名称。安装后重新加载宿主并启用插件。
+</details>
 
 可选的 `dsh-cost-meter` 提供价表和费用数据。插件默认读取它的峰价表，读取失败时使用配置里的备用时段，初始值为北京时间 **00:30–08:30**。首次使用请核对「价段与花费」中的来源和时区是否符合实际计费规则。
 

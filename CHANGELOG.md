@@ -6,10 +6,6 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Use the same moon and wave mark for the plugin icon, themed panel and monochrome sidebar.
-
 ## [0.13.0] - 2026-12-26
 
 ### Upgrade notes
@@ -31,9 +27,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Use the same moon and wave mark for the plugin icon, themed panel and monochrome sidebar.
 - Group pricing rules by day, show exact tier boundaries and distinguish missing
   receipts from confirmed zero spending on the seven-day chart.
-
 - Share schedule and billing reads, load independent services concurrently and
   stop planning once the requested slots have been found. Drafts survive partial
   updates, refreshes and theme changes.
@@ -67,9 +63,9 @@ All notable changes to this project are documented here. The format follows
 - Only archive a known unused prepared session after checking that no schedule
   still refers to it. Retain sessions after a reload when ownership is uncertain.
 
-## [0.12.0] - 2026-11-27
+## 0.12.0 - 2026-11-27
 
-First public release.
+Initial local distribution.
 
 ### Added
 
@@ -102,5 +98,4 @@ First public release.
   cannot show measured spend.
 
 [Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.13.0...HEAD
-[0.13.0]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.12.0...v0.13.0
-[0.12.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.12.0
+[0.13.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.13.0

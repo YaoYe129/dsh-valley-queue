@@ -120,6 +120,24 @@ test('the market preview keeps the 640×300 contract', async () => {
   )
 })
 
+test('the catalogue icon and screenshot paths are portable and ship with the package', async () => {
+  const gallery = JSON.parse(await read('screenshots.json'))
+  assert.ok(shipped('screenshots.json'))
+  assert.ok(Array.isArray(gallery) && gallery.length >= 1 && gallery.length <= 8)
+  assert.equal(new Set(gallery).size, gallery.length)
+  const icon = 'docs/market-icon.png'
+  for (const file of [icon, ...gallery]) {
+    assert.match(file, /^docs\/[a-z0-9-]+\.png$/)
+    assert.ok(shipped(file))
+    const bytes = await readFile(path.join(root, file))
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    const w = bytes.readUInt32BE(16)
+    const h = bytes.readUInt32BE(20)
+    assert.ok(w && h)
+    if (file === icon) assert.equal(w, h)
+  }
+})
+
 test('the icon is a small standalone svg', async () => {
   const info = await stat(path.join(root, 'icon.svg'))
   assert.ok(info.size <= 256 * 1024, 'icon.svg must stay under 256 KiB')
