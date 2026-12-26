@@ -32,7 +32,7 @@ ES modules run straight from the repository.
 ## Tests
 
 ```powershell
-npm test          # 205 tests, Node 20 / 22 / 24
+npm test            # full suite, Node 20 / 22 / 24
 npm run pack:check  # what npm would actually publish
 ```
 

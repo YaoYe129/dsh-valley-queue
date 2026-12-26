@@ -311,10 +311,30 @@ test('deleting a finished task does not hand back daily quota', async () => {
   const { tools, scheduled } = harness({ windows: allDay, maxTasksPerDay: 1 })
   const first = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'a' }] }, { agent })
   assert.equal(first.code, undefined)
-  for (const entry of scheduled) entry.status = 'ended'
-  await tools.get('valley_cancel').execute({ ids: scheduled.map(entry => entry.id) })
+  const [entry] = first.scheduled
+  scheduled.push({ ...entry, status: 'ended', createdAt: new Date().toISOString() })
+  const cancelled = await tools.get('valley_cancel').execute({ ids: [entry.id] })
+  assert.deepEqual(cancelled.deleted, [entry.id])
+  assert.equal(scheduled.length, 0)
+  const preview = await tools.get('valley_preview').execute({ count: 1 })
+  assert.equal(preview.admissionRefused?.code, 'daily_limit')
   const second = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'b' }] }, { agent })
   assert.equal(second.code, 'daily_limit')
+})
+
+test('the daily tally includes tasks already present when the plugin starts', async () => {
+  const createdAt = new Date().toISOString()
+  const { tools, created } = harness({ windows: allDay, maxTasksPerDay: 2 }, {}, [
+    { id: 'old', title: '【谷价】old', status: 'ended', scheduledAt: createdAt, createdAt },
+  ])
+  const cancelled = await tools.get('valley_cancel').execute({ ids: ['old'] })
+  assert.deepEqual(cancelled.deleted, ['old'])
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }] }, { agent })
+  assert.equal((await enqueue()).scheduledCount, 1)
+  const preview = await tools.get('valley_preview').execute({ count: 1 })
+  assert.equal(preview.admissionRefused?.code, 'daily_limit')
+  assert.equal((await enqueue()).createdToday, 2)
+  assert.equal(created.length, 1)
 })
 
 test('valley_pause and valley_resume name the reason when nothing moved', async () => {
@@ -668,8 +688,80 @@ function apiOf(tools) {
     preview: tools.get('valley_preview'),
     repair: tools.get('valley_repair'),
     options: tools.get('valley_options'),
+    budget: tools.get('valley_budget'),
   }
 }
+
+test('a panel budget enables the guard even when the configured limit is zero', async t => {
+  const costMeter = { getState: async () => ({ today: { cost: 1 } }) }
+  const { tools, created } = harness({ windows: allDay }, { costMeter })
+  t.after(() => tools.get('valley_budget').execute({ dailyBudgetUsd: null }))
+  const response = fakeResponse()
+  await testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest({
+    method: 'POST', url: '/api/valley-queue/budget', body: { dailyBudgetUsd: 1 },
+  }), response)
+  assert.equal(response.record.status, 200)
+  assert.equal(JSON.parse(response.record.body).result.dailyBudgetUsd, 1)
+  const preview = await tools.get('valley_preview').execute({ count: 1 })
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }] }, { agent })
+  assert.equal(result.code, 'budget_exceeded')
+  assert.equal(result.dailyBudgetUsd, 1)
+  assert.equal(preview.admissionRefused?.message, result.message)
+  assert.equal(created.length, 0)
+  const state = await tools.get('valley_window').execute({})
+  assert.equal(state.policy.dailyBudgetUsd, 1)
+  assert.equal(state.budget.remainingUsd, 0)
+  assert.equal((await tools.get('valley_queue').execute({})).summary.budget.dailyBudgetUsd, 1)
+})
+
+test('changing, disabling and resetting the budget affects both preview and enqueue', async t => {
+  const costMeter = {
+    getState: async () => ({ today: { cost: 1 } }),
+    getTopSessions: async () => ({ sessions: [{ id: 'prior', cost: 2 }] }),
+  }
+  const { tools, created } = harness({ windows: allDay, dailyBudgetUsd: 2 }, { costMeter }, [{
+    id: 'old', title: '【谷价】old', status: 'ended', lastDelivery: { targetSessionId: 'prior' },
+  }])
+  const setBudget = dailyBudgetUsd => tools.get('valley_budget').execute({ dailyBudgetUsd })
+  t.after(() => setBudget(null))
+  for (const [override, limit, refused] of [[3, 3, false], [1.5, 1.5, true], [0, 0, false], [null, 2, true]]) {
+    assert.equal((await setBudget(override)).dailyBudgetUsd, limit)
+    const preview = await tools.get('valley_preview').execute({ count: 1 })
+    const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }] }, { agent })
+    assert.equal(preview.admissionRefused?.code, refused ? 'budget_exceeded' : undefined)
+    assert.equal(result.code, preview.admissionRefused?.code)
+    assert.equal((await tools.get('valley_window').execute({})).policy.dailyBudgetUsd, limit)
+    if (refused) {
+      assert.equal(result.dailyBudgetUsd, limit)
+      assert.ok(result.message.includes('dailyBudgetUsd ' + limit.toFixed(2)))
+    }
+  }
+  assert.equal(created.length, 2)
+})
+
+test('an override stays local to the plugin instance and survives invalid input', async t => {
+  const first = harness({ dailyBudgetUsd: 4 }).tools.get('valley_budget')
+  const second = harness({ dailyBudgetUsd: 8 }).tools.get('valley_budget')
+  t.after(() => first.execute({ dailyBudgetUsd: null }))
+  await first.execute({ dailyBudgetUsd: 2 })
+  assert.equal((await second.execute()).dailyBudgetUsd, 8)
+  for (const dailyBudgetUsd of [-1, Infinity, NaN, '0']) {
+    assert.equal((await first.execute({ dailyBudgetUsd })).code, 'invalid_input')
+    assert.equal((await first.execute()).dailyBudgetUsd, 2)
+  }
+  assert.equal((await first.execute({ dailyBudgetUsd: null })).dailyBudgetUsd, 4)
+})
+
+test('the panel rejects invalid amounts without clearing the effective budget', async () => {
+  const { tools } = harness({ dailyBudgetUsd: 4 })
+  const response = fakeResponse()
+  await testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest({
+    method: 'POST', url: '/api/valley-queue/budget', body: { dailyBudgetUsd: -1 },
+  }), response)
+  assert.equal(response.record.status, 400)
+  assert.equal(JSON.parse(response.record.body).error, 'invalid_input')
+  assert.equal((await tools.get('valley_budget').execute()).dailyBudgetUsd, 4)
+})
 
 test('panel state endpoint reports the window and the queue', async () => {
   const { tools } = harness({})
@@ -1819,6 +1911,29 @@ test('the budget estimates a task from what delivered tasks actually cost', asyn
   assert.equal(state.budget.affordableTasks, 1)
 })
 
+test('an exact decimal fit agrees with the displayed count, without rounding away real overages', async () => {
+  let spent = 0.10
+  const costMeter = {
+    getState: async () => ({ today: { cost: spent } }),
+    getTopSessions: async () => ({ sessions: [{ id: 'prior', cost: 0.20 }] }),
+  }
+  const { tools, created } = harness({ windows: allDay, dailyBudgetUsd: 0.30 }, { costMeter }, [{
+    id: 'old', title: '【谷价】old', status: 'ended', lastDelivery: { targetSessionId: 'prior' },
+  }])
+  const preview = () => tools.get('valley_preview').execute({ count: 1 })
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }] }, { agent })
+  const exact = await preview()
+  assert.equal(exact.budget.affordableTasks, 1)
+  assert.equal(exact.admissionRefused, null)
+  assert.equal((await enqueue()).scheduledCount, 1)
+  spent = 0.100001
+  const over = await preview()
+  assert.equal(over.budget.affordableTasks, 0)
+  assert.equal(over.admissionRefused.code, 'budget_exceeded')
+  assert.equal((await enqueue()).code, 'budget_exceeded')
+  assert.equal(created.length, 1)
+})
+
 test('the budget averages only the five most recent runs', async () => {
   const costs = [9, 9, 0.5, 0.5, 0.5, 0.5, 0.5]
   const { tools, scheduled } = harness(
@@ -1836,10 +1951,12 @@ test('the budget averages only the five most recent runs', async () => {
       title: '【谷价】past',
       status: 'ended',
       scheduledAt: '2026-11-16T16:30:00.000Z',
-      lastDelivery: { deliveredAt: '2026-11-16T16:30:02.000Z', targetSessionId: `s-${i}` },
+      lastDelivery: { deliveredAt: `2026-11-16T16:30:0${i}.000Z`, targetSessionId: `s-${i}` },
       target: { kind: 'new', create: {} },
     })
   })
+  // The Host can list the newest tasks first.
+  scheduled.reverse()
   const state = await tools.get('valley_window').execute({})
   // The two oldest $9 runs are outside the window, so the average is the five
   // $0.50 runs — not (0.5*5 + 9 + 9) / 7.

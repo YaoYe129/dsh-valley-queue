@@ -169,6 +169,18 @@ export function createdToday(tasks, nowMs, timeZone) {
   return count
 }
 
+/** Keep the displayed count and admission in sync at decimal boundaries. */
+export function affordableTasks(dailyBudgetUsd, spentTodayUsd, averageRunCostUsd) {
+  if (!Number.isFinite(averageRunCostUsd) || averageRunCostUsd <= 0) return null
+  if (spentTodayUsd >= dailyBudgetUsd) return 0
+  const remaining = dailyBudgetUsd - spentTodayUsd
+  const count = Math.floor(remaining / averageRunCostUsd)
+  // In binary arithmetic, (0.30 - 0.10) / 0.20 is just below 1. Allow only
+  // floating-point noise here, keeping real sub-cent charges in the check.
+  const tolerance = 4 * Number.EPSILON * dailyBudgetUsd
+  return (count + 1) * averageRunCostUsd - remaining <= tolerance ? count + 1 : count
+}
+
 /**
  * Check whether one batch may enter the queue.
  *
@@ -215,31 +227,33 @@ export function admissionRefusal(input) {
       }
     }
   }
-  if (input.budget !== null && config.dailyBudgetUsd > 0) {
-    const spentTodayUsd = input.budget.spentTodayUsd
-    const averageRunCostUsd = input.budget.averageRunCostUsd
+  // The snapshot carries the effective limit, including any panel override.
+  // A missing reading still leaves admission open.
+  if (input.budget?.dailyBudgetUsd > 0) {
+    const { dailyBudgetUsd, spentTodayUsd, averageRunCostUsd } = input.budget
     // The projection uses what past tasks actually cost. With no measurement
     // there is nothing to project with, so the only refusal left is the one fact
     // available: today's spend already reached the budget.
-    if (typeof averageRunCostUsd === 'number' && Number.isFinite(averageRunCostUsd) && averageRunCostUsd > 0) {
+    const affordable = affordableTasks(dailyBudgetUsd, spentTodayUsd, averageRunCostUsd)
+    if (affordable !== null) {
       const estimatedUsd = input.batchSize * averageRunCostUsd
-      if (spentTodayUsd + estimatedUsd > config.dailyBudgetUsd) {
+      if (input.batchSize > affordable) {
         return {
           code: 'budget_exceeded',
-          message: `today's spend is $${spentTodayUsd.toFixed(2)}; adding ${input.batchSize} task(s) at the measured average of $${averageRunCostUsd.toFixed(2)} each is $${estimatedUsd.toFixed(2)}, over dailyBudgetUsd ${config.dailyBudgetUsd.toFixed(2)}`,
+          message: `today's spend is $${spentTodayUsd.toFixed(2)}; adding ${input.batchSize} task(s) at the measured average of $${averageRunCostUsd.toFixed(2)} each is $${estimatedUsd.toFixed(2)}, over dailyBudgetUsd ${dailyBudgetUsd.toFixed(2)}`,
           spentTodayUsd,
           estimatedCostUsd: estimatedUsd,
-          dailyBudgetUsd: config.dailyBudgetUsd,
+          dailyBudgetUsd,
           averageRunCostUsd,
         }
       }
-    } else if (spentTodayUsd >= config.dailyBudgetUsd) {
+    } else if (spentTodayUsd >= dailyBudgetUsd) {
       return {
         code: 'budget_exceeded',
-        message: `today's spend is $${spentTodayUsd.toFixed(2)}, already at dailyBudgetUsd ${config.dailyBudgetUsd.toFixed(2)}; no task has been measured yet, so the remaining cost of a batch cannot be projected`,
+        message: `today's spend is $${spentTodayUsd.toFixed(2)}, already at dailyBudgetUsd ${dailyBudgetUsd.toFixed(2)}; no task has been measured yet, so the remaining cost of a batch cannot be projected`,
         spentTodayUsd,
         estimatedCostUsd: 0,
-        dailyBudgetUsd: config.dailyBudgetUsd,
+        dailyBudgetUsd,
         averageRunCostUsd: null,
       }
     }

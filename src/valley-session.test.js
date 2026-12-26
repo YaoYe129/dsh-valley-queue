@@ -58,6 +58,7 @@ test('flattens the Host model catalogue into the list the panel offers', () => {
     groups: [
       {
         id: 'deepseek',
+        name: 'DeepSeek',
         models: [
           { id: 'chat', name: 'Chat', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high', name: 'High' }, { id: '' }] } },
           { id: 'reasoner' },
@@ -72,15 +73,23 @@ test('flattens the Host model catalogue into the list the panel offers', () => {
   assert.deepEqual(flat.models[0], {
     label: 'deepseek/chat',
     provider: 'deepseek',
+    providerName: 'DeepSeek',
     model: 'chat',
     name: 'Chat',
     defaultEffort: 'high',
     efforts: [{ id: 'high', name: 'High' }],
   })
   assert.equal(flat.models[1].name, 'reasoner', 'a nameless route is described by its id')
+  assert.equal(flat.models[1].providerName, 'DeepSeek', 'both models carry the name their provider registered')
   assert.equal(flat.models[1].defaultEffort, null)
   assert.deepEqual(flat.models[1].efforts, [])
   assert.deepEqual(flattenCatalog(undefined), { defaultModel: '', models: [] })
+})
+
+test('heads a provider that registered no name with its id', () => {
+  const flat = flattenCatalog({ groups: [{ id: 'local', models: [{ id: 'qwen' }] }] })
+  assert.equal(flat.models[0].providerName, 'local')
+  assert.equal(flat.models[0].label, 'local/qwen')
 })
 
 test('reads the model catalogue once and remembers it', async () => {
@@ -116,6 +125,71 @@ test('a Host with no usable catalogue says so instead of inventing one', async (
   })
   assert.equal(await readModelCatalog(flaky), null, 'a failed read has no catalogue to offer')
   assert.equal((await readModelCatalog(flaky)).models.length, 1, 'and is retried rather than cached')
+})
+
+test('reads the model catalogue from the 0.3 modelController first', async () => {
+  let legacyReads = 0
+  const ctx = ctxWith({
+    modelController: {
+      catalog: async () => ({ groups: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'chat' }] }] }),
+    },
+    sessionController: {
+      modelCatalog: async () => {
+        legacyReads += 1
+        return { groups: [] }
+      },
+    },
+  })
+  const catalog = await readModelCatalog(ctx)
+  assert.deepEqual(catalog.models.map(model => model.label), ['deepseek/chat'])
+  assert.equal(legacyReads, 0, 'the current Host API wins without asking the old controller')
+})
+
+test('falls back to sessionController when modelController cannot answer', async () => {
+  const replacements = [
+    undefined,
+    {},
+    { catalog: async () => { throw new Error('route table not ready') } },
+    { catalog: async () => null },
+  ]
+  for (const modelController of replacements) {
+    let legacyReads = 0
+    const ctx = ctxWith({
+      modelController,
+      sessionController: {
+        modelCatalog: async () => {
+          legacyReads += 1
+          return { groups: [{ id: 'deepseek', models: [{ id: 'chat' }] }] }
+        },
+      },
+    })
+    const catalog = await readModelCatalog(ctx)
+    assert.deepEqual(catalog.models.map(model => model.label), ['deepseek/chat'])
+    assert.equal(legacyReads, 1, 'the older Host catalogue is used only after the new one cannot answer')
+  }
+})
+
+test('tries both catalogue endpoints and retries after both fail', async () => {
+  let modernReads = 0
+  let legacyReads = 0
+  const ctx = ctxWith({
+    modelController: {
+      catalog: async () => {
+        modernReads += 1
+        throw new Error('new catalogue unavailable')
+      },
+    },
+    sessionController: {
+      modelCatalog: async () => {
+        legacyReads += 1
+        throw new Error('old catalogue unavailable')
+      },
+    },
+  })
+  assert.equal(await readModelCatalog(ctx), null)
+  assert.equal(await readModelCatalog(ctx), null)
+  assert.equal(modernReads, 2, 'a failed current endpoint is retried')
+  assert.equal(legacyReads, 2, 'the fallback is tried again but not cached as a failure')
 })
 
 test('reads permission presets and tolerates a Host without them', () => {
@@ -259,6 +333,15 @@ test('averages only the newest priced runs', () => {
   assert.equal(averageTaskCost(traces, ['b', 'i', 'j']), null, 'a run that billed nothing leaves no sample')
   assert.equal(averageTaskCost(traces, []), null)
   assert.equal(averageTaskCost(undefined, ['a']), null)
+})
+
+test('partial charges from known running or pending sessions do not enter the average', () => {
+  const traces = {
+    billing: new Map([['done', { costUsd: 2 }], ['busy', { costUsd: 0.1 }], ['pending', { costUsd: 0.5 }]]),
+    sessions: new Map([['done', { running: false }], ['busy', { running: true }], ['pending', { blank: true }]]),
+  }
+  assert.deepEqual(averageTaskCost(traces, ['busy', 'done', 'pending']), { costUsd: 2, samples: 1 })
+  assert.equal(averageTaskCost(traces, ['busy', 'pending']), null)
 })
 
 test('collects the Sessions that already received a task', () => {

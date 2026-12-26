@@ -18,13 +18,24 @@ window.__ModuleLoader__.load({
     const API = '/api/valley-queue'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
+    // The panel reads on a cadence that follows what it is reading. Idle, nothing
+    // moves for minutes and 15 s is plenty; while a run is in flight its row, its
+    // bill and the day's spend all change within seconds, and the last minute before
+    // a window turns over is where a stale number reads as a wrong one.
     const POLL_MS = 15_000
+    const POLL_BUSY_MS = 4_000
+    const POLL_EDGE_MS = 5_000
+    const POLL_EDGE_SECONDS = 90
     // A poll that hangs would leave the countdown ageing on screen with no way to
     // notice the Host stopped answering; give up well before the next poll.
     const STATE_TIMEOUT_MS = 10_000
     const TICK_MS = 1_000
     const NOTICE_MS = 2_600
-    const SPIN_MS = 700
+    // The refresh icon turns once per SPIN_TURN_MS for as long as a read is in
+    // flight. The spinner is stopped on a whole turn — otherwise the arrow is cut
+    // mid-rotation and snaps back — and the toast never waits for it: the answer is
+    // shown the moment it arrives, so a fast read never looks like a stall.
+    const SPIN_TURN_MS = 700
     const STYLE_ID = 'dsh-valley-queue-styles'
     const THEME_KEY = 'vq-theme'
     const CURRENCY_KEY = 'vq-currency'
@@ -40,13 +51,13 @@ window.__ModuleLoader__.load({
         nav: '谷价队列',
         title: '谷价队列',
         subtitle: '提前排好的任务会在下一个谷价窗口开启后，逐个开新会话执行。',
-        live: '15 秒自动刷新',
+        live: '自动刷新 · 最长 15 秒',
         toLight: '切换到浅色主题',
         toDark: '切换到深色主题',
         toUSD: '切换为 USD',
         toCNY: '切换为 CNY',
         refresh: '刷新',
-        refreshHint: '页面每 15 秒自动刷新一次。',
+        refreshHint: '页面自动刷新，最多 15 秒一次；任务运行中或窗口即将切换时更勤快',
         add: '加入任务',
         addMore: '再加入一个',
         loading: '正在读取队列…',
@@ -86,7 +97,7 @@ window.__ModuleLoader__.load({
         statRoom: '本窗口剩余容量',
         statQueued: '当前排队',
         statCost: '最近均花费',
-        unitTask: '个',
+        unitTask: ' 个任务',
         unitPerTask: '/ 个',
         estimateCost: (money, s = '$') => `≈ ${s}${money}`,
         noRoom: '窗口容量与队列上限都已排满',
@@ -184,7 +195,21 @@ window.__ModuleLoader__.load({
         workspaceEmptyHint: '宿主还没有工作区，先新建一个。',
         presetLabel: 'Agent 预设',
         modelLabel: '模型',
+        // The Host registers this route under its id; the composer's own model menu
+        // names it as an account, and the two pickers should not disagree.
+        providerAccount: 'DeepSeek 账号',
         permissionLabel: '权限',
+        // The Host reports preset ids (`workspace-write`), not labels: its table
+        // names each preset by its key. These are the words the Host's own
+        // permission row uses, so the panel and the settings page agree; a preset
+        // the user defined keeps whatever name it was given.
+        permissionNames: {
+          'read-only': '仅可查看',
+          'workspace-write': '工作区内修改',
+          'danger-full-access': '完全权限',
+          auto: '自动审查',
+          custom: '自定义',
+        },
         costLabel: '花费',
         estimateLabel: '预估花费',
         scheduledLabel: '计划时间',
@@ -307,13 +332,13 @@ window.__ModuleLoader__.load({
         nav: 'Valley queue',
         title: 'Valley queue',
         subtitle: 'Queued work starts as a fresh session, one by one, once the next off-peak window opens.',
-        live: 'Refreshes every 15s',
+        live: 'Auto refresh · 15s max',
         toLight: 'Switch to light theme',
         toDark: 'Switch to dark theme',
         toUSD: 'Switch to USD',
         toCNY: 'Switch to CNY',
         refresh: 'Refresh',
-        refreshHint: 'The page refreshes itself every 15 seconds.',
+        refreshHint: 'The page refreshes itself — 15 seconds at most, sooner while a run is in flight or a window is about to turn over.',
         add: 'Add task',
         addMore: 'Add another',
         loading: 'Reading the queue…',
@@ -451,7 +476,15 @@ window.__ModuleLoader__.load({
         workspaceEmptyHint: 'The host has no workspaces yet — create one.',
         presetLabel: 'Agent preset',
         modelLabel: 'Model',
+        providerAccount: 'DeepSeek Account',
         permissionLabel: 'Permission',
+        permissionNames: {
+          'read-only': 'Read Only',
+          'workspace-write': 'Workspace Write',
+          'danger-full-access': 'Full access',
+          auto: 'Auto review',
+          custom: 'Custom',
+        },
         costLabel: 'Cost',
         estimateLabel: 'Estimate',
         scheduledLabel: 'Scheduled',
@@ -677,12 +710,13 @@ window.__ModuleLoader__.load({
 .vq-btn--icon{width:36px;padding:0;border-color:transparent;color:var(--ink-2)}
 .vq-btn--icon:hover{color:var(--ink)}
 .vq-btn svg{width:15px;height:15px;flex:none}
-.vq-spin{animation:vqSpin .7s var(--ease)}
+/* Infinite on purpose: the icon has to keep turning for however long the read
+   takes, and the panel stops it on a whole turn so the arrow never snaps back. */
+.vq-spin{animation:vqSpin .7s linear infinite}
 @keyframes vqSpin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
 
 .vq-msg{margin:0 0 16px;font-size:12.5px;color:var(--ink-2);display:flex;align-items:center;gap:6px}
 .vq-msg[data-tone="error"]{color:var(--red)}
-.vq-msg[data-tone="ok"]{color:var(--mint)}
 
 /* ---- grid (§4) ---- */
 .vq-grid{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:16px}
@@ -909,6 +943,16 @@ window.__ModuleLoader__.load({
   border-radius:9px;color:var(--ink);font-family:inherit;font-size:13.5px;padding:10px 12px;
   transition:border-color .16s var(--ease),box-shadow .16s var(--ease)}
 .vq-input,.vq-select{height:40px;padding-top:0;padding-bottom:0}
+/* The list a <select> drops down is drawn by the platform, not by this stylesheet,
+   so the tokens only reach it through the color-scheme property: without one the
+   list stays light, and a dark theme's near-white option labels vanish into it. */
+.vq-select{color-scheme:dark}
+[data-theme="light"] .vq-select{color-scheme:light}
+/* Chromium draws an <optgroup> label bold and italic by default, which reads as
+   emphasis on a name that is only a heading. The block states the provider once;
+   it should not look like the thing the user is picking. */
+.vq-select optgroup{font-style:normal;font-weight:600;color:var(--ink-3)}
+.vq-select option{font-weight:400;color:var(--ink)}
 .vq-textarea{min-height:84px;resize:vertical;line-height:1.6}
 .vq-input:focus,.vq-textarea:focus,.vq-select:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
 .vq-field.vq-invalid .vq-input,.vq-field.vq-invalid .vq-textarea{border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
@@ -1484,6 +1528,193 @@ window.__ModuleLoader__.load({
         props.invalid && props.error ? h('span', { className: 'vq-err' }, props.error) : null)
     }
 
+    /**
+     * The catalog the Host serves for its own model picker, read once.
+     *
+     * `/state` names each model's provider, but a Host that predates that field
+     * sends the route id alone — and `power-copy-copy-copy-copy-copy` is not a
+     * supplier anyone configures, it is a generated key. The catalog already
+     * carries the configured display names for both providers and models, so the
+     * panel reads those instead of printing route keys at the reader.
+     */
+    let catalogProviderNames = null
+    let catalogModelNames = null
+    let catalogPending = false
+
+    /**
+     * Ask the catalog for provider and model names; safe on any render.
+     * @param {object} ctx - Plugin context carrying the client's `remote` service.
+     * @param {Function} [onReady] - Called once the names are in place, so a Host
+     *   that sends ids only can repaint before its next poll.
+     */
+    function primeCatalog(ctx, onReady) {
+      if (catalogProviderNames !== null || catalogPending) return
+      // `remote` is read defensively so a deployment without it leaves the panel
+      // on the names `/state` already carries instead of failing to load.
+      let remote = null
+      try {
+        remote = ctx?.remote ?? (typeof ctx?.get === 'function' ? ctx.get('remote') : undefined)
+      } catch { remote = null }
+      if (remote === null || remote === undefined) return
+
+      // 0.3 moved the catalogue from `session.modelCatalog` to `models.catalog`.
+      // Read the current namespace first and keep the previous endpoint as a
+      // fallback so a Host on either side of that move still gets its names.
+      // The lookups are guarded too: a namespace that is not mounted yet must
+      // not turn this optional detail into a failed panel load.
+      const reads = []
+      try {
+        if (typeof remote.models?.catalog === 'function') reads.push(() => remote.models.catalog())
+      } catch { /* namespace not mounted yet */ }
+      try {
+        if (typeof remote.session?.modelCatalog === 'function') reads.push(() => remote.session.modelCatalog())
+      } catch { /* namespace not mounted yet */ }
+      // No endpoint yet means the service is still mounting: leave the state
+      // unset so the next render can try again rather than caching a failure.
+      if (reads.length === 0) return
+
+      catalogPending = true
+      Promise.resolve()
+        .then(async () => {
+          for (const read of reads) {
+            try {
+              const response = await read()
+              // The Host answers with a Result: `{ ok: true, value }` on success.
+              const catalog = response?.ok === false ? null : response?.value ?? response
+              if (catalog !== null && typeof catalog === 'object') return catalog
+            } catch { /* try the other catalogue endpoint */ }
+          }
+          throw new Error('no catalog')
+        })
+        .then((catalog) => {
+          const providers = new Map()
+          const models = new Map()
+          for (const group of Array.isArray(catalog?.groups) ? catalog.groups : []) {
+            if (typeof group?.id !== 'string' || group.id === '') continue
+            const registered = typeof group.name === 'string' ? group.name.trim() : ''
+            providers.set(group.id, registered === '' ? group.id : registered)
+            for (const model of Array.isArray(group.models) ? group.models : []) {
+              if (typeof model?.id !== 'string' || model.id === '') continue
+              const named = typeof model.name === 'string' ? model.name.trim() : ''
+              // A model with no display name keeps the id it was listed under.
+              if (named !== '' && named !== model.id) models.set(`${group.id}/${model.id}`, named)
+            }
+          }
+          catalogProviderNames = providers
+          catalogModelNames = models
+          if (typeof onReady === 'function') onReady()
+        })
+        // A catalog that will not answer costs the reader nothing: the payload's
+        // own names, then the id, still head the blocks.
+        .catch(() => {
+          catalogProviderNames = new Map()
+          catalogModelNames = new Map()
+        })
+    }
+
+    /** Return models with any missing provider name filled from the catalog. */
+    function nameProviders(models) {
+      if (catalogProviderNames === null || catalogProviderNames.size === 0) return models
+      let changed = false
+      const named = models.map((model) => {
+        if (model === null || typeof model !== 'object') return model
+        const provider = typeof model.provider === 'string' ? model.provider : ''
+        const resolved = catalogProviderNames.get(provider)
+        if (resolved === undefined || resolved === model.providerName) return model
+        changed = true
+        return { ...model, providerName: resolved }
+      })
+      return changed ? named : models
+    }
+
+    /**
+     * How a stored `provider/model` reads to a person.
+     *
+     * Every task row carries one, so `power-copy-copy-copy-copy-copy/deepseek-v4-pro`
+     * would be the most-printed string on the page. The supplier is named the way
+     * the pickers name it and the model by its own display name, which is also the
+     * only way two routes serving the same model id stay tellable apart.
+     * @param {object} t - Copy for the current language.
+     * @param {unknown} value - Stored selection, `provider/model`.
+     * @returns {string} The label, or the raw value when it names no route.
+     */
+    function modelText(t, value) {
+      const raw = typeof value === 'string' ? value.trim() : ''
+      if (raw === '') return ''
+      const slash = raw.indexOf('/')
+      if (slash <= 0) return raw
+      const provider = raw.slice(0, slash)
+      const id = raw.slice(slash + 1)
+      const supplier = providerTitle(t, provider, catalogProviderNames?.get(provider))
+      const named = catalogModelNames?.get(raw)
+      return typeof named === 'string' && named !== '' && named !== id
+        ? `${named} · ${supplier}`
+        : `${supplier} / ${id}`
+    }
+
+    /**
+     * The option list a model picker shows: one block per provider.
+     *
+     * A flat list of `provider/model` values asks the reader to work the boundary
+     * out of the prefix, and it repeats the provider on every line instead of
+     * stating it once. Two routes can serve the same model id — an account route
+     * and a self-hosted one — and only the block tells them apart.
+     * @param {object} t - Copy for the current language.
+     * @param {Array<object>} options - `/state` model choices.
+     * @returns {Array<{label: string, options: Array<{value: string, name: string}>}>}
+     *   Groups in the order the Host lists the providers.
+     */
+    function modelGroups(t, options) {
+      const groups = []
+      const byProvider = new Map()
+      for (const option of Array.isArray(options) ? options : []) {
+        if (option === null || typeof option !== 'object' || typeof option.value !== 'string' || option.value === '') continue
+        // A choice without a stated provider still names one in its own value.
+        const provider = typeof option.provider === 'string' && option.provider !== ''
+          ? option.provider
+          : option.value.split('/')[0]
+        let group = byProvider.get(provider)
+        if (group === undefined) {
+          group = { label: providerTitle(t, provider, option.providerName), options: [] }
+          byProvider.set(provider, group)
+          groups.push(group)
+        }
+        group.options.push({ value: option.value, name: option.name ?? option.value })
+      }
+      return groups
+    }
+
+    /** How a provider is headed: the name it registered, else its route id. */
+    function providerTitle(t, provider, registered) {
+      if (provider === 'deepseek-account') return t.providerAccount
+      if (typeof registered === 'string' && registered.trim() !== '') return registered.trim()
+      return provider
+    }
+
+    /**
+     * One permission preset's label.
+     *
+     * The Host reports the preset key, not a sentence, so the words have to come
+     * from here; a preset this panel does not know keeps the name it was given.
+     * @param {object} t - Copy for the current language.
+     * @param {unknown} value - Preset key, as stored on a task.
+     * @param {unknown} [reported] - Name the Host sent with the preset, if any.
+     * @returns {string} The label to show, empty for no preset at all.
+     */
+    function permissionText(t, value, reported) {
+      if (typeof value !== 'string' || value === '') return typeof reported === 'string' ? reported : ''
+      const known = t.permissionNames?.[value]
+      if (typeof known === 'string') return known
+      return typeof reported === 'string' && reported !== '' ? reported : value
+    }
+
+    /** The permission options a picker shows, in the panel's own words. */
+    function permissionChoices(t, options) {
+      return (Array.isArray(options) ? options : [])
+        .filter(option => option !== null && typeof option === 'object' && typeof option.value === 'string' && option.value !== '')
+        .map(option => ({ value: option.value, name: permissionText(t, option.value, option.name) }))
+    }
+
     function Select(props) {
       const options = (props.options ?? []).map(option => (typeof option === 'string' ? { value: option, name: option } : option))
       return h('select', {
@@ -1492,10 +1723,16 @@ window.__ModuleLoader__.load({
         value: props.value ?? '',
         onChange: props.onChange,
       },
-        options.map(option => h('option', { key: option.value, value: option.value }, option.name)),
+        // An entry carrying its own options is a group, painted as an <optgroup>
+        // so its header sits outside the choices instead of looking like one.
+        options.map(option => (Array.isArray(option?.options)
+          ? h('optgroup', { key: `group:${option.label}`, label: option.label },
+            option.options.map(entry => h('option', { key: entry.value, value: entry.value }, entry.name)))
+          : h('option', { key: option.value, value: option.value }, option.name))),
       )
     }
-/* ------------------------------------------------------------------ */
+
+    /* ------------------------------------------------------------------ */
     /* §4.2 hero — window countdown + 24-hour price band                   */
     /* ------------------------------------------------------------------ */
 
@@ -1665,55 +1902,56 @@ window.__ModuleLoader__.load({
 
     function BudgetCard(props) {
       const { t, budget, items, onBudgetSaved, onToast, curSymbol, currency } = props
-      const now = parseLocal(props.nowLocal)
       const windowCap = Number(props.windowCap) || 0
-      const spent = Number(budget?.spentTodayUsd)
-      const daily = Number(budget?.dailyBudgetUsd)
-      const hasBudget = Number.isFinite(daily) && daily > 0
-      const spentValue = Number.isFinite(spent) ? spent : null
-      const pct = hasBudget && spentValue !== null ? Math.min(100, Math.max(0, Math.round((spentValue / daily) * 100))) : 0
-      const remaining = Number.isFinite(Number(budget?.remainingUsd))
-        ? Number(budget.remainingUsd)
-        : hasBudget && spentValue !== null ? daily - spentValue : null
-      const samples = Number(budget?.runSamples)
-      const affordable = Number(budget?.affordableTasks)
-      const averageCost = Number(budget?.averageRunCostUsd)
+      // The policy survives a failed ledger read. Missing spend is not zero.
+      const spent = hostNumber(budget?.spentTodayUsd)
+      const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)
+      const hasBudget = daily > 0
+      const measured = hasBudget && spent !== null
+      const pct = measured ? Math.min(100, Math.max(0, Math.round((spent / daily) * 100))) : null
+      const remaining = measured ? hostNumber(budget.remainingUsd) ?? Math.max(0, daily - spent) : null
+      const samples = hostNumber(budget?.runSamples ?? props.estimate?.samples)
+      const affordable = hostNumber(budget?.affordableTasks)
+      const averageCost = hostNumber(budget?.averageRunCostUsd ?? props.estimate?.costUsd)
       // `averageRunCostUsd` is measured from real finished runs. Zero samples
       // means nothing has finished yet, so there is no average to show at all.
       const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
       const days = dailySpend(items, props.nowLocal)
       const weekTotal = days.reduce((sum, day) => sum + day.total, 0)
       const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
-  const [editing, setEditing] = useState(false)
-  const [draftDaily, setDraftDaily] = useState('')
-  const [saving, setSaving] = useState(false)
-  const openEdit = () => {
-    const rate = currency === 'cny' ? CNY_PER_USD : 1
-    setDraftDaily(budget?.dailyBudgetUsd > 0 ? String((budget.dailyBudgetUsd * rate).toFixed(2)) : '')
-    setEditing(true)
-    requestAnimationFrame(() => {
-      const el = document.getElementById('vq-budget-daily')
-      if (el) el.focus()
-    })
-  }
-  const cancelEdit = () => { setEditing(false) }
-  const saveBudget = async () => {
-    setSaving(true)
-    try {
-      const body = {}
-      const rate = currency === 'cny' ? CNY_PER_USD : 1
-      if (draftDaily !== '') body.dailyBudgetUsd = Math.max(0, Number(draftDaily) / rate || 0)
-      else body.dailyBudgetUsd = null
-      await requestJson('/budget', { method: 'POST', body: JSON.stringify(body) })
-      setEditing(false)
-      onBudgetSaved?.()
-      onToast?.(t.budgetEditSaved)
-    } catch (_) {
-      onToast?.(t.budgetEditFailed, 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
+      // A display currency change must not reinterpret an amount being edited.
+      const [draft, setDraft] = useState(null)
+      const [saving, setSaving] = useState(false)
+      const editing = draft !== null
+      const openEdit = () => setDraft({
+        currency, value: daily === null ? '' : money(daily, currency), dailyBudgetUsd: daily, valid: true,
+      })
+      const cancelEdit = () => setDraft(null)
+      const editDaily = ({ target }) => {
+        const { value, validity } = target
+        const amount = Number(value)
+        // Browsers also expose an incomplete number as an empty value.
+        const valid = validity?.valid !== false && !validity?.badInput
+          && (value === '' || (value.trim() !== '' && Number.isFinite(amount) && amount >= 0))
+        const rate = draft.currency === 'cny' ? CNY_PER_USD : 1
+        setDraft({ ...draft, value, valid, dailyBudgetUsd: value === '' ? null : amount / rate })
+      }
+      const saveBudget = async () => {
+        if (saving || !draft?.valid) return
+        setSaving(true)
+        try {
+          const body = JSON.stringify({ dailyBudgetUsd: draft.dailyBudgetUsd })
+          const result = await requestJson('/budget', { method: 'POST', body })
+          if (!result?.ok) throw new Error(t.budgetEditFailed)
+          setDraft(null)
+          onBudgetSaved?.({ manual: true })
+          onToast?.(t.budgetEditSaved)
+        } catch {
+          onToast?.(t.budgetEditFailed, 'error')
+        } finally {
+          setSaving(false)
+        }
+      }
 
       return h('section', { className: 'vq-card vq-budget', 'aria-label': t.budgetTitle },
         h('div', { className: 'vq-budget-head' },
@@ -1722,6 +1960,7 @@ window.__ModuleLoader__.load({
           h('button', {
             className: 'vq-btn vq-btn--icon',
             onClick: editing ? cancelEdit : openEdit,
+            disabled: saving,
             'aria-label': editing ? t.cancel : t.budgetEdit,
             title: editing ? t.cancel : t.budgetEdit,
             style: { width: '28px', height: '28px', marginLeft: 'auto' },
@@ -1729,16 +1968,20 @@ window.__ModuleLoader__.load({
         editing
           ? h('div', { className: 'vq-budget-edit' },
               h('div', { className: 'vq-field' },
-                h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(curSymbol)),
-                h('input', { id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01', value: draftDaily, onInput: e => setDraftDaily(e.target.value), placeholder: t.budgetDailyPh })),
+                h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(moneySymbol(draft.currency))),
+                h('input', {
+                  id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
+                  autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
+                  value: draft.value, onInput: editDaily, placeholder: t.budgetDailyPh,
+                })),
               h('div', { className: 'vq-budget-edit-foot' },
                 h('span', { className: 'vq-budget-edit-hint' }, t.budgetEditHint),
-                h('button', { className: 'vq-btn vq-btn--primary', onClick: saveBudget, disabled: saving, style: { height: '32px', fontSize: '12.5px' } }, saving ? t.working : t.budgetEditSave)))
+                h('button', { className: 'vq-btn vq-btn--primary', onClick: saveBudget, disabled: saving || !draft.valid, style: { height: '32px', fontSize: '12.5px' } }, saving ? t.working : t.budgetEditSave)))
           : null,
         h('div', { className: 'vq-money' },
-          h('span', { className: 'vq-used' }, `${curSymbol}${money(spentValue ?? 0, currency)}`),
+          h('span', { className: 'vq-used' }, spent === null ? '—' : `${curSymbol}${money(spent, currency)}`),
           h('span', { className: 'vq-total' }, hasBudget ? `/${curSymbol}${money(daily, currency)}` : t.noBudget)),
-        hasBudget
+        measured
           ? h('div', {
             className: 'vq-bar',
             role: 'progressbar',
@@ -1749,14 +1992,14 @@ window.__ModuleLoader__.load({
           }, h('i', { style: { width: `${pct}%` } }))
           : null,
         h('div', { className: 'vq-meta' },
-          hasBudget ? h('span', null, t.usedPct(pct)) : h('span', null, t.noBudget),
+          hasBudget ? h('span', null, measured ? t.usedPct(pct) : t.budgetUnreadable) : null,
           remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))),
-        h('div', { className: 'vq-estimate' },
+        (hasAverage || measured) && h('div', { className: 'vq-estimate' },
           // Every number here is measured from runs that actually finished. With
           // no such run the block says so instead of dividing by a guess, which
           // is also why the affordable count disappears rather than reading 0.
           h('div', { className: 'vq-src' }, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
-          hasAverage
+          hasAverage && measured && affordable !== null
             ? h('div', { className: 'vq-v' },
               h('span', null, t.affordablePre, h('em', null, String(Math.max(0, affordable))), t.affordableSuf))
             : null,
@@ -1817,8 +2060,10 @@ window.__ModuleLoader__.load({
       const meta = []
       if (item?.cwd) meta.push({ key: 'cwd', k: t.cwdLabel, v: item.cwd, mono: true })
       if (item?.agentPreset) meta.push({ key: 'preset', k: t.presetLabel, v: item.agentPreset, mono: true })
-      if (item?.model) meta.push({ key: 'model', k: t.modelLabel, v: item.model, mono: true })
-      if (item?.permission) meta.push({ key: 'permission', k: t.permissionLabel, v: item.permission, mono: true })
+      // The stored selection is a route key; the row says which model it is and
+      // which supplier serves it instead of pasting the key.
+      if (item?.model) meta.push({ key: 'model', k: t.modelLabel, v: modelText(t, item.model), mono: false })
+      if (item?.permission) meta.push({ key: 'permission', k: t.permissionLabel, v: permissionText(t, item.permission), mono: false })
       if (item?.scheduledAtLocal) meta.push({ key: 'scheduled', k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
       if (ended) {
         if (receipt?.state) meta.push({ key: 'receipt', k: t.colStatus, v: t.receipt[receipt.state] ?? t.receipt.unknown, mono: false })
@@ -1889,14 +2134,14 @@ window.__ModuleLoader__.load({
                     h(Select, {
                       label: t.retaskModel,
                       value: props.draftModel,
-                      options: [{ value: '', name: t.followHost }, ...(props.modelOptions ?? [])],
+                      options: [{ value: '', name: t.followHost }, ...modelGroups(t, props.modelOptions)],
                       onChange: event => props.onDraftModel(event.target.value),
                     })),
                   h(Field, { label: t.retaskPermission },
                     h(Select, {
                       label: t.retaskPermission,
                       value: props.draftPermission,
-                      options: [{ value: '', name: t.followHost }, ...(props.permissionOptions ?? [])],
+                      options: [{ value: '', name: t.followHost }, ...permissionChoices(t, props.permissionOptions)],
                       onChange: event => props.onDraftPermission(event.target.value),
                     }))),
                 h('p', { className: 'vq-hint' }, t.retaskHint),
@@ -2211,14 +2456,14 @@ window.__ModuleLoader__.load({
                     h(Select, {
                       label: t.modelLabel,
                       value: props.model,
-                      options: [{ value: '', name: t.followHost }, ...(props.modelOptions ?? [])],
+                      options: [{ value: '', name: t.followHost }, ...modelGroups(t, props.modelOptions)],
                       onChange: event => props.onModel(event.target.value),
                     })),
                   h(Field, { label: t.permissionLabel },
                     h(Select, {
                       label: t.permissionLabel,
                       value: props.permission,
-                      options: [{ value: '', name: t.followHost }, ...(props.permissionOptions ?? [])],
+                      options: [{ value: '', name: t.followHost }, ...permissionChoices(t, props.permissionOptions)],
                       onChange: event => props.onPermission(event.target.value),
                     })),
                   h('p', { className: 'vq-hint vq-focused-hint' }, t.pinHint))
@@ -2288,6 +2533,32 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * How long this panel may go before it reads the queue again.
+     *
+     * One fixed interval made the panel wrong at both ends: 15 s is far too slow
+     * while a run is in flight — its row, its bill and today's spend all move within
+     * seconds — and the minute before a window turns over is exactly where a number
+     * that old gets read as a number that is wrong. Everywhere else nothing changes
+     * for minutes, and reading faster would only cost the Host work for pixels that
+     * would not move.
+     *
+     * @param {object|null} snapshot - Last `/state` payload, or null before the first.
+     * @returns {number} Milliseconds until the next read.
+     */
+    function pollDelay(snapshot) {
+      const items = Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : []
+      if (items.some(item => item?.status === 'active')) return POLL_BUSY_MS
+      const hostWindow = snapshot?.window ?? null
+      const seconds = hostWindow?.insideValley === true
+        ? hostNumber(hostWindow?.currentValley?.secondsRemaining)
+        : hostNumber(hostWindow?.nextValley?.secondsUntilStart)
+      // Zero is the turnover itself: keep reading fast until the Host reports the new
+      // window. A Host that sent no countdown falls through to the calm cadence.
+      if (seconds !== null && seconds <= POLL_EDGE_SECONDS) return POLL_EDGE_MS
+      return POLL_MS
+    }
+
     function ValleyIcon(props) {
       const size = props?.size ?? 24
       return h('svg', {
@@ -2313,6 +2584,9 @@ window.__ModuleLoader__.load({
       const [nowMs, setNowMs] = useState(() => Date.now())
       const [syncedMs, setSyncedMs] = useState(() => Date.now())
       const [newIds, setNewIds] = useState([])
+      // Bumped once the model catalog answers: a Host that sends route ids only
+      // would otherwise keep the generated key on screen until the next poll.
+      const [catalogPaint, setCatalogPaint] = useState(0)
 
       const [theme, setTheme] = useState(readTheme)
       const [currency, setCurrency] = useState(() => readCurrency(ctx))
@@ -2343,6 +2617,14 @@ window.__ModuleLoader__.load({
 
       const inFlight = useRef(null)
       const payloadRef = useRef(null)
+      // Reads are numbered: a manual refresh must describe the instant the user
+      // clicked, so it never rides a poll that started before the click, and the
+      // newest answer wins — an older one is dropped instead of overwriting it.
+      const seqRef = useRef(0)
+      // When the panel may read again, kept as an instant rather than an interval so
+      // the cadence can follow the queue (see `pollDelay`).
+      const pollDueRef = useRef(0)
+      const spinTimer = useRef(null)
       // The instant the countdown on screen reaches zero, so the panel re-asks the
       // Host right then instead of waiting up to a poll for the window to turn over.
       const dueRef = useRef({ at: 0, fired: false })
@@ -2364,14 +2646,19 @@ window.__ModuleLoader__.load({
           : { at: anchor + seconds * 1000, fired: false }
       }
 
-      const refresh = useCallback(() => {
-        // One request at a time. A manual refresh that arrives during a poll joins
-        // that poll instead of being dropped, and both callers learn how it went.
-        if (inFlight.current) return inFlight.current
+      const refresh = useCallback(options => {
+        // A poll shares whatever read is already out. A manual refresh never does:
+        // it has to describe the instant it was clicked, so a read that started
+        // before the click cannot answer it — and one that lands afterwards may not
+        // put the older payload back on screen either, which is what `seq` guards.
+        const manual = options === true || options?.manual === true
+        if (inFlight.current && !manual) return inFlight.current.promise
+        const seq = ++seqRef.current
         const startedAt = Date.now()
-        inFlight.current = (async () => {
+        const read = (async () => {
           try {
             const next = await requestJson('/state', { timeoutMs: STATE_TIMEOUT_MS })
+            if (seq !== seqRef.current) return true
             const previous = payloadRef.current
             const before = new Set((previous?.queue?.items ?? []).map(item => item?.id))
             const added = (next?.queue?.items ?? [])
@@ -2391,23 +2678,28 @@ window.__ModuleLoader__.load({
             setFetchError('')
             setError('')
             armDue(next, anchor)
+            // The cadence follows what was just read, not a fixed interval.
+            pollDueRef.current = Date.now() + pollDelay(next)
             return true
           } catch (failure) {
+            if (seq !== seqRef.current) return false
             // A network failure carries the browser's own English message and no
             // code, so the generic wording is the honest thing to show.
             setFetchError(failureText(t, failure))
+            // Back off to the calm cadence: a Host that is failing should not be
+            // hammered, and the panel already says it could not read.
+            pollDueRef.current = Date.now() + POLL_MS
             return false
           } finally {
-            inFlight.current = null
+            if (inFlight.current?.seq === seq) inFlight.current = null
           }
         })()
-        return inFlight.current
+        inFlight.current = { seq, promise: read }
+        return read
       }, [])
 
       useEffect(() => {
         refresh()
-        const timer = setInterval(() => { refresh() }, POLL_MS)
-        return () => clearInterval(timer)
       }, [refresh])
 
       useEffect(() => {
@@ -2415,12 +2707,17 @@ window.__ModuleLoader__.load({
           const at = Date.now()
           setNowMs(at)
           const due = dueRef.current
-          // Zero is the one moment the panel must not wait for the next poll: the
+          // Zero is the one moment the panel must not wait for the next read: the
           // Host's answer changes shape there (window over, next one opened).
           if (due.at > 0 && !due.fired && at >= due.at) {
             due.fired = true
             refresh()
+            return
           }
+          // Otherwise read when the payload on screen has aged past its own cadence.
+          // Deciding here, on the same tick that moves the countdown, keeps the
+          // panel's clock and its data on one timer instead of two that drift apart.
+          if (at >= pollDueRef.current) refresh()
         }, TICK_MS)
         return () => clearInterval(timer)
       }, [refresh])
@@ -2447,6 +2744,10 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => setNotice(null), NOTICE_MS)
         return () => clearTimeout(timer)
       }, [notice])
+
+      /* The spinner stops on a timer of its own; a slow read must not leave it
+         firing into a panel that is already gone. */
+      useEffect(() => () => clearTimeout(spinTimer.current), [])
 
       useEffect(() => {
         try {
@@ -2489,16 +2790,23 @@ window.__ModuleLoader__.load({
       }
 
       const manualRefresh = () => {
+        const clickedAt = Date.now()
         setSpinning(true)
         // refresh() reports its own outcome instead of throwing: a failed read is
         // already worded in the panel's own fetch error, and toasting "refreshed ·
         // up to date" over it would contradict the error line right below.
-        refresh()
+        refresh({ manual: true })
           .then(ok => {
-            setTimeout(() => {
-              setSpinning(false)
-              if (ok) setNotice({ tone: 'ok', text: t.refreshed })
-            }, SPIN_MS)
+            // Shown the moment the answer lands: holding it back for the length of
+            // the spinner animation made a 30 ms read feel like a 700 ms one, and it
+            // also pushed a line into the page, which moved everything on it.
+            if (ok) setNotice({ tone: 'ok', text: t.refreshed })
+            // The icon turns once per SPIN_TURN_MS, so it stops on a whole turn: a
+            // fast read shows one short complete rotation instead of a quarter of
+            // one that snaps back to where it started.
+            const turned = (Date.now() - clickedAt) % SPIN_TURN_MS
+            clearTimeout(spinTimer.current)
+            spinTimer.current = setTimeout(() => setSpinning(false), SPIN_TURN_MS - turned)
           })
           .catch(() => setSpinning(false))
       }
@@ -2777,10 +3085,10 @@ window.__ModuleLoader__.load({
       const activeCount = liveItems.filter(item => item?.status === 'active').length
       const counts = { all: liveItems.length + endedItems.length, live: liveItems.length, ended: endedItems.length }
 
-      const budget = node?.summary?.budget ?? null
-      const policy = node?.policy ?? info?.policy ?? null
+      const budget = node?.summary?.budget ?? info?.budget ?? null
+      const policy = info?.policy ?? node?.policy ?? null
       const maxQueued = Number(policy?.maxQueued) || 0
-      const queueRoom = maxQueued > 0 ? Math.max(0, maxQueued - liveItems.length) : Number.POSITIVE_INFINITY
+      const queueRoom = maxQueued > 0 ? Math.max(0, maxQueued - activeCount) : Number.POSITIVE_INFINITY
       const windowRoom = info?.insideValley
         ? Math.max(0, Number(info?.currentValley?.capacityRemaining ?? 0))
         : Math.max(0, Number(info?.nextValley?.capacity ?? 0))
@@ -2803,7 +3111,7 @@ window.__ModuleLoader__.load({
       // nothing has finished yet; a null estimate must not become a number here.
       const measuredCost = Number(node?.estimate?.costUsd)
       const perTask = Number.isFinite(measuredCost) && measuredCost > 0 ? measuredCost : null
-      const remainingMoney = Number.isFinite(Number(budget?.remainingUsd)) ? t.footLeft(money(budget.remainingUsd, currency), curSymbol) : ''
+      const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(money(budget.remainingUsd, currency), curSymbol) : ''
       const roomText = [t.footRoom(room), remainingMoney].filter(Boolean).join(' · ')
       const nextSlot = node?.nextSlot ?? null
       // The Host calls the planned instant `atLocal` and does not send a queue
@@ -2818,11 +3126,16 @@ window.__ModuleLoader__.load({
 
       const nowLocal = info?.nowLocal ?? ''
       const nowParts = parseLocal(nowLocal)
-      const lastSync = nowParts ? `${pad2(nowParts.h)}:${pad2(nowParts.mi)}` : ''
+      // Seconds included: the Host reports them, and a timestamp that only moves every
+      // minute cannot show that a 40 ms read did happen.
+      const lastSync = nowParts ? `${pad2(nowParts.h)}:${pad2(nowParts.mi)}:${pad2(nowParts.s)}` : ''
       const shownError = error || fetchError
       const loading = payload === null && !shownError
       const choices = payload?.choices ?? null
-      const modelOptions = Array.isArray(choices?.models) ? choices.models : []
+      // A Host older than the grouping change sends route ids with no name, so the
+      // block headers are filled from the catalog before anything is painted.
+      primeCatalog(ctx, () => setCatalogPaint((painted) => painted + 1))
+      const modelOptions = nameProviders(Array.isArray(choices?.models) ? choices.models : [])
       const permissionOptions = Array.isArray(choices?.permissions) ? choices.permissions : []
       const workspaces = Array.isArray(payload?.workspaces) ? payload.workspaces : []
       const defaultDirectory = typeof payload?.defaultDirectory === 'string' ? payload.defaultDirectory : ''
@@ -2878,13 +3191,16 @@ window.__ModuleLoader__.load({
             onClick: formOpen ? closeDialog : openForm,
           }, formOpen ? t.close : t.add)))
 
+      // Success is announced by the toast alone. A second copy here would push a line
+      // into the page and shove everything below it down and back — the jump that
+      // made an instant read look like a stall — and it would announce twice. The
+      // error keeps its place in the flow: it is not transient, and it must stay
+      // legible next to the button that caused it.
       const message = shownError
         ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, shownError)
-        : notice?.tone === 'ok' && notice.text
-          ? h('p', { className: 'vq-msg', 'data-tone': 'ok', role: 'status' }, notice.text)
-          : busy && !formOpen
-            ? h('p', { className: 'vq-msg', role: 'status' }, t.working)
-            : null
+        : busy && !formOpen
+          ? h('p', { className: 'vq-msg', role: 'status' }, t.working)
+          : null
 
       return h('div', {
         className: 'vq-page',
@@ -2897,7 +3213,10 @@ window.__ModuleLoader__.load({
           message,
           h('div', { className: 'vq-grid' },
             h(WindowHero, { t, info, items, room, budget, estimate: node?.estimate ?? null, nowMs, syncedMs, curSymbol, currency }),
-            h(BudgetCard, { t, budget, items, nowLocal, windowCap, onBudgetSaved: refresh, onToast: showToast, curSymbol, currency })),
+            h(BudgetCard, {
+              t, budget, items, nowLocal, windowCap, dailyBudgetUsd: policy?.dailyBudgetUsd, estimate: node?.estimate,
+              onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
+            })),
           h(QueueTable, {
             t,
             items,
@@ -3002,6 +3321,9 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(installStyles)
+        // The catalog is asked at load time, not on first paint, so the picker
+        // opens on the configured names even before the first poll answers.
+        primeCatalog(ctx)
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

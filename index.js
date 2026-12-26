@@ -12,8 +12,8 @@ import {
   wallTimeToUtc, zoneClock,
 } from './src/valley-window.js'
 import {
-  admissionRefusal, claimedInstants, freeSeats, isQueuedTask, LIST_LIMIT, planAroundClaims, planResume,
-  queueSummary, queuedTasks,
+  admissionRefusal, affordableTasks, claimedInstants, createdToday, freeSeats, isQueuedTask, LIST_LIMIT,
+  planAroundClaims, planResume, queueSummary, queuedTasks,
 } from './src/valley-queue.js'
 import { valleyWindowsFromPeak } from './src/valley-peak.js'
 import {
@@ -45,8 +45,8 @@ const MAX_TASKS_PER_CALL = 50
 /** Host limit on a scheduled task title, counted in characters. */
 const MAX_TITLE_LENGTH = 120
 
-/** Runtime budget overrides set via the panel, reset on Host restart. */
-const budgetOverrides = { dailyBudgetUsd: null }
+/** The live config survives price refreshes and belongs to just one plugin instance. */
+const budgetOverrides = new WeakMap()
 
 /**
  * Effective budget values: overrides take precedence over config.
@@ -54,7 +54,7 @@ const budgetOverrides = { dailyBudgetUsd: null }
  * @returns {{dailyBudgetUsd: number}}
  */
 function effectiveBudget(config) {
-  return { dailyBudgetUsd: budgetOverrides.dailyBudgetUsd ?? config.dailyBudgetUsd }
+  return { dailyBudgetUsd: budgetOverrides.get(config) ?? config.dailyBudgetUsd }
 }
 
 /** Fallback configuration, in the user's own time zone for DeepSeek off-peak pricing. */
@@ -123,65 +123,26 @@ let lastTitlePrefix = null
  */
 const dailyTallies = new WeakMap()
 
-/**
- * Read the day's creation count, re-seeding the tally when the local day rolls over.
- * @param {number} nowMs - Current instant.
- * @param {string} timeZone - IANA zone name.
- * @param {ReadonlyArray<object>} listed - Tasks the schedule list still holds.
- * @returns {number} Tasks created today, never lower than what the list shows.
- */
-function tallyFor(config) {
+/** Keep the highest creation count seen today, including tasks from before startup. */
+function dailyTally(config, nowMs, listed) {
+  const dayStart = startOfLocalDay(nowMs, config.timeZone)
   let tally = dailyTallies.get(config)
-  if (tally === undefined) {
-    tally = { dayStart: null, count: 0 }
+  if (tally?.dayStart !== dayStart) {
+    tally = { dayStart, count: 0 }
     dailyTallies.set(config, tally)
+  }
+  if (listed) {
+    tally.count = Math.max(tally.count, createdToday(listed, nowMs, config.timeZone))
   }
   return tally
 }
 
-function tallyCreatedToday(config, nowMs, timeZone, listed) {
-  const dayStart = startOfLocalDay(nowMs, timeZone)
-  const tally = tallyFor(config)
-  if (tally.dayStart !== dayStart) {
-    tally.dayStart = dayStart
-    tally.count = 0
-  }
-  const fromConfig = createdTodayCount(listed, nowMs, timeZone)
-  return Math.max(tally.count, fromConfig)
-}
-
-/**
- * Count listed tasks created since the local start of the day.
- * @param {ReadonlyArray<object>} tasks - Queued tasks.
- * @param {number} nowMs - Current instant.
- * @param {string} timeZone - IANA zone name.
- * @returns {number} Task count.
- */
-function createdTodayCount(tasks, nowMs, timeZone) {
-  const dayStart = startOfLocalDay(nowMs, timeZone)
-  let count = 0
-  for (const task of tasks) {
-    const createdAt = Date.parse(task?.createdAt ?? '')
-    if (Number.isFinite(createdAt) && createdAt >= dayStart) count += 1
-  }
-  return count
-}
-
-/**
- * Record that the batch armed `count` more tasks today.
- * @param {number} nowMs - Current instant.
- * @param {string} timeZone - IANA zone name.
- * @param {number} count - Tasks just created.
- * @returns {void}
- */
-function noteCreated(config, nowMs, timeZone, count) {
-  const dayStart = startOfLocalDay(nowMs, timeZone)
-  const tally = tallyFor(config)
-  if (tally.dayStart !== dayStart) {
-    tally.dayStart = dayStart
-    tally.count = 0
-  }
-  tally.count += count
+/** Preview and enqueue must use the same daily count, even after a cancellation. */
+function checkAdmission(config, tasks, batchSize, nowMs, budget) {
+  return admissionRefusal({
+    config, tasks, batchSize, nowMs, budget,
+    createdToday: config.maxTasksPerDay > 0 ? dailyTally(config, nowMs, tasks).count : undefined,
+  })
 }
 
 /**
@@ -638,7 +599,7 @@ function windowInfo(config, nowMs, claimed = []) {
       maxTasksPerDay: config.maxTasksPerDay,
       // Tells the panel whether a missing budget reading means "the guard is
       // switched off" or "the guard is on but its data is unreadable".
-      dailyBudgetUsd: config.dailyBudgetUsd,
+      dailyBudgetUsd: effectiveBudget(config).dailyBudgetUsd,
       windowEndReminder: config.windowEndReminder,
     },
     windows: config.windows.map(window => ({
@@ -804,9 +765,7 @@ async function readBudget(ctx, config, tasks = []) {
       // What the remaining budget still buys at this measured average. `null`
       // rather than Infinity when there is no measurement to divide by, because
       // "unlimited" would be a claim the queue cannot make.
-      affordableTasks: averageRunCostUsd !== null && averageRunCostUsd > 0
-        ? Math.floor(remainingUsd / averageRunCostUsd)
-        : null,
+      affordableTasks: affordableTasks(eff.dailyBudgetUsd, spent, averageRunCostUsd),
     }
   } catch {
     return null
@@ -1216,6 +1175,7 @@ async function handleHttp(config, tools, req, res, ctx) {
         const args = {}
         if (body?.dailyBudgetUsd !== undefined) args.dailyBudgetUsd = body.dailyBudgetUsd
         const result = await tools.budget.execute(args)
+        if (result.code === 'invalid_input') return writeJson(res, 400, { ok: false, error: result.code })
         writeJson(res, 200, { ok: true, result })
         return
       }
@@ -1699,6 +1659,9 @@ function registerTools(ctx, config) {
           value: entry.label,
           name: entry.name,
           provider: entry.provider,
+          // The provider's own display name, so a client can head a block of
+          // models with it instead of printing the route id twice.
+          providerName: entry.providerName,
           model: entry.model,
           efforts: entry.efforts,
           defaultEffort: entry.defaultEffort,
@@ -1837,14 +1800,7 @@ function registerTools(ctx, config) {
       const page = await ctx.schedule.list({ limit: 500 })
       const queued = queuedTasks(page, ownershipPrefixes(config))
       const budget = await readBudget(ctx, config, queued)
-      const refusal = admissionRefusal({
-        tasks: queued,
-        batchSize: prepared.length,
-        nowMs: now,
-        config,
-        budget,
-        createdToday: tallyCreatedToday(config, now, config.timeZone, queued),
-      })
+      const refusal = checkAdmission(config, queued, prepared.length, now, budget)
       if (refusal !== null) return refusal
 
       const plan = planAroundClaims({
@@ -1973,7 +1929,7 @@ function registerTools(ctx, config) {
         }
       }
 
-      noteCreated(config, now, config.timeZone, created.length)
+      if (config.maxTasksPerDay > 0) dailyTally(config, now).count += created.length
 
       return {
         timeZone: config.displayZone, windowZone: config.timeZone,
@@ -2016,19 +1972,20 @@ function registerTools(ctx, config) {
     output: { schema: { type: 'object' }, render: renderJson },
     isConcurrencySafe: () => false,
     async execute(args) {
-      let ids
-      if (args?.all === true) {
+      let ids = Array.isArray(args?.ids) ? args.ids : []
+      if (args?.all !== true && ids.length === 0) {
+        return { code: 'invalid_input', message: 'ids must contain at least one schedule id, or pass all: true' }
+      }
+      // The first action after a restart may be a deletion. Count today's
+      // existing tasks while they are still on the Host list.
+      if (args?.all === true || config.maxTasksPerDay > 0) {
         const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-        // Ended entries stay: they carry the Host delivery receipt, which is
-        // the only evidence that a queued task actually started a Session.
-        ids = queuedTasks(page, ownershipPrefixes(config))
-          .filter(task => task.status === 'active' || task.status === 'paused')
-          .map(task => task.id)
-        if (ids.length === 0) return { deleted: [], skipped: [], discarded: [] }
-      } else {
-        ids = Array.isArray(args?.ids) ? args.ids : []
-        if (ids.length === 0) {
-          return { code: 'invalid_input', message: 'ids must contain at least one schedule id, or pass all: true' }
+        const queued = queuedTasks(page, ownershipPrefixes(config))
+        if (config.maxTasksPerDay > 0) dailyTally(config, Date.now(), queued)
+        if (args?.all === true) {
+          // Clear only pending work, preserving ended tasks and their receipts.
+          ids = queued.filter(task => task.status === 'active' || task.status === 'paused').map(task => task.id)
+          if (ids.length === 0) return { deleted: [], skipped: [], discarded: [] }
         }
       }
       const deleted = []
@@ -2280,13 +2237,7 @@ function registerTools(ctx, config) {
           budget,
         }
       }
-      const refusal = admissionRefusal({
-        tasks: queued,
-        batchSize: count,
-        nowMs: now,
-        config,
-        budget,
-      })
+      const refusal = checkAdmission(config, queued, count, now, budget)
       const plan = planAroundClaims({
         nowMs: now,
         count,
@@ -2352,24 +2303,27 @@ function registerTools(ctx, config) {
 
   const budgetTool = defineTool({
     name: 'valley_budget',
-    description: 'Read or change the daily budget used by the valley queue. Call with no arguments to read the current effective value; pass a number to override it for the rest of this session. What a task costs is measured from past runs, never configured: it is the average of the most recent five delivered tasks, so the estimate is null until something has actually run.',
+    description: 'Read the effective daily budget or override it until the plugin reloads. Use valley_window to see measured spend and the remaining allowance.',
     parameters: {
       type: 'object',
       properties: {
         dailyBudgetUsd: {
-          type: 'number',
+          oneOf: [{ type: 'number' }, { type: 'null' }],
           description: 'Daily budget in USD. Set to 0 to disable the budget guard. Pass null to reset it to the configured default.',
         },
       },
     },
     output: { schema: { type: 'object' }, render: renderJson },
-    isConcurrencySafe: () => true,
+    isConcurrencySafe: args => args?.dailyBudgetUsd === undefined,
     async execute(args = {}) {
-      const hasDaily = args.dailyBudgetUsd !== undefined
-      if (hasDaily) {
-        budgetOverrides.dailyBudgetUsd = typeof args.dailyBudgetUsd === 'number' && args.dailyBudgetUsd >= 0
-          ? args.dailyBudgetUsd
-          : null
+      const daily = args.dailyBudgetUsd
+      if (daily === null) {
+        budgetOverrides.delete(config)
+      } else if (daily !== undefined) {
+        if (!Number.isFinite(daily) || daily < 0) {
+          return { code: 'invalid_input', message: 'dailyBudgetUsd must be a non-negative number or null' }
+        }
+        budgetOverrides.set(config, daily)
       }
       return effectiveBudget(config)
     },

@@ -59,6 +59,8 @@ function fakeReact(state) {
 }
 
 const isElement = node => node !== null && typeof node === 'object' && node.type !== undefined
+// A second query against the same tree must not allocate another set of hooks.
+const resolved = new WeakMap()
 
 /** Every element and text node of a tree, component functions resolved. */
 function flat(node, out = []) {
@@ -73,7 +75,8 @@ function flat(node, out = []) {
   }
   if (!isElement(node)) return out
   if (typeof node.type === 'function') {
-    flat(node.type(node.props ?? {}), out)
+    if (!resolved.has(node)) resolved.set(node, node.type(node.props ?? {}))
+    flat(resolved.get(node), out)
     return out
   }
   out.push(node)
@@ -119,6 +122,7 @@ function rowOf(tree, name) {
 const PAYLOAD = {
   window: {
     nowLocal: '2026-11-19 08:10',
+    policy: { maxQueued: 40, dailyBudgetUsd: 10 },
     timeZone: 'Asia/Shanghai',
     insideValley: true,
     hoursOrigin: 'auto',
@@ -138,7 +142,6 @@ const PAYLOAD = {
     // Averaged from real finished runs. Null here would mean "nothing has
     // finished yet", which the panel must render as no price at all.
     estimate: { costUsd: 1.2, samples: 3 },
-    policy: { maxQueued: 40, dailyBudgetUsd: 10 },
     nextSlot: { at: '2026-11-19T04:00:00.000Z', atLocal: '2026-11-19 12:00', windowStartLocal: '2026-11-19 00:30', windowEndLocal: '2026-11-19 08:30' },
     summary: {
       budget: {
@@ -174,8 +177,25 @@ const PAYLOAD = {
     ],
   },
   choices: {
-    models: [{ value: 'deepseek/deepseek-chat', name: 'deepseek/deepseek-chat' }],
-    permissions: [{ value: 'read-only', name: 'read-only' }],
+    /* Two providers, and one of them twice: the picker's job is to say which
+       route a model arrives on, so a fixture with one provider cannot tell a
+       grouped list from a flat one. `providerName` is the group's registered
+       name; `deepseek-account` states its id, and the panel names it the way
+       the composer does. */
+    models: [
+      { value: 'deepseek-account/DeepSeek-V4-Pro', name: 'DeepSeek-V4-Pro', provider: 'deepseek-account', providerName: 'deepseek-account', model: 'DeepSeek-V4-Pro' },
+      { value: 'workbuddy/hy4std', name: 'Hy4 · x0.29', provider: 'workbuddy', providerName: 'WorkBuddy', model: 'hy4std' },
+      { value: 'workbuddy/glm-5.4', name: 'GLM 5.4', provider: 'workbuddy', providerName: 'WorkBuddy', model: 'glm-5.4' },
+    ],
+    /* The Host reports preset keys with no labels of their own; the last entry
+       is a preset the panel has never heard of, which keeps its given name. */
+    permissions: [
+      { value: 'read-only', name: 'read-only', description: '' },
+      { value: 'workspace-write', name: 'workspace-write', description: '' },
+      { value: 'danger-full-access', name: 'danger-full-access', description: '' },
+      { value: 'auto', name: 'auto', description: '' },
+      { value: 'audit-only', name: 'Audit only', description: 'Only reads the repository.' },
+    ],
   },
   /* The workspace picker reads these off the same /state poll: the Host hands
      over the registered workspaces, its default folder, and whether an OS
@@ -195,12 +215,17 @@ const PAYLOAD = {
 let moduleCounter = 0
 
 /**
- * The page arms a 15 s poll and a 1 s tick. Both would keep the node process
- * alive after the tests finish, so the whole file runs with intervals that
- * never fire; the tick is exercised through the payload clock instead.
+ * The page keeps a 1 s tick (which is also what decides when to read again). Left
+ * running it would keep the node process alive after the tests finish, so intervals
+ * are recorded instead of armed: a test that cares about the read cadence fires one
+ * tick by hand, and every other test leaves it alone.
  */
 const realSetTimeout = globalThis.setTimeout
-globalThis.setInterval = () => 0
+const intervals = []
+globalThis.setInterval = (fn, ms) => {
+  intervals.push({ fn, ms })
+  return intervals.length
+}
 
 async function mount(options = {}) {
   const calls = []
@@ -212,7 +237,9 @@ async function mount(options = {}) {
   const fetchImpl = async (url, init) => {
     const call = { url: String(url), method: init?.method ?? 'GET', body: init?.body ?? null }
     calls.push(call)
-    const payload = respond(call)
+    /* Awaited, so a test can hold one answer back and prove the panel keeps the
+       newest one — an immediate resolve behaves exactly as before. */
+    const payload = await respond(call)
     return { ok: true, status: 200, json: async () => payload }
   }
 
@@ -256,7 +283,13 @@ async function mount(options = {}) {
   const ctx = {
     locale: { getLocale: () => options.locale ?? 'zh-CN' },
     effect: effect => { effect(); return () => {} },
-    get: name => (name === 'uiWorkspace' ? { openSession: id => opened.push(id) } : undefined),
+    get: name => {
+      if (name === 'uiWorkspace') return { openSession: id => opened.push(id) }
+      /* The model catalog is read through the same service lookup the panel uses,
+         so a test can hand over provider names exactly as a real Host does. */
+      if (name === 'remote') return options.remote
+      return undefined
+    },
     inject: (_name, callback) => callback(),
     slots: {
       inject: (_name, callback) => callback(),
@@ -314,7 +347,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
   const text = page.text()
 
   assert.match(text, /谷价队列/, 'page title')
-  assert.match(text, /15 秒自动刷新/, 'polling is advertised in the header')
+  assert.match(text, /自动刷新 · 最长 15 秒/, 'the header promises a ceiling, not a fixed beat')
   assert.match(text, /谷价 · 执行中/, 'the hero knows the window is open')
   assert.match(text, /00:20:00/, 'the countdown starts from the payload clock')
   assert.match(text, /本窗口剩余容量/, 'hero stat one')
@@ -355,7 +388,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.match(text, /今天 12:10/, 'its slot is localised')
   assert.match(text, /≈ ¥8\.64/, 'a waiting task shows the estimate')
   assert.match(text, /已连接/, 'the footer reports the connection')
-  assert.match(text, /上次同步 08:10/, 'and the sync time')
+  assert.match(text, /上次同步 08:10:00/, 'the sync time carries the seconds the Host sent')
   assert.match(text, /窗口开启后按排队顺序执行/, 'and how the queue runs')
 
   assert.doesNotMatch(text, /undefined/, 'no undefined leaks into the DOM')
@@ -387,6 +420,79 @@ test('with no finished run the panel quotes no price at all', async () => {
   assert.doesNotMatch(text, /NaN/, 'no NaN leaks into the DOM')
 })
 
+function budgetInput(page) {
+  const input = nodes(page.tree).find(node => node.props.id === 'vq-budget-daily' && node.type === 'input')
+  assert.ok(input, 'the budget editor is open')
+  return input.props
+}
+
+test('a missing ledger reading preserves the budget and never reports zero spend', async () => {
+  const queue = { ...PAYLOAD.queue, summary: { budget: null }, estimate: null }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
+  assert.match(page.text(), /读不到今日花费/)
+  assert.match(page.text(), /\/¥72\.00/)
+  assert.doesNotMatch(page.text(), /未设置每日预算|已用 0%|¥0\.00|还能排约|还没有完成过任务/)
+  await page.act(() => clickable(page.tree, '修改预算'))
+  assert.equal(budgetInput(page).value, '72.00')
+
+  const window = { ...PAYLOAD.window, policy: { dailyBudgetUsd: 0 } }
+  const disabled = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
+  assert.match(disabled.text(), /未设置每日预算/)
+  assert.doesNotMatch(disabled.text(), /读不到今日花费/)
+})
+
+test('budget edits keep their currency and refresh even during an older read', async () => {
+  let finishOldRead
+  let reads = 0
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/budget')) return { ok: true }
+    if (++reads === 1) return PAYLOAD
+    if (reads === 2) return new Promise(resolve => { finishOldRead = resolve })
+    const budget = { ...PAYLOAD.queue.summary.budget, dailyBudgetUsd: 15, remainingUsd: 7.04 }
+    return { ...PAYLOAD, queue: { ...PAYLOAD.queue, summary: { budget } } }
+  } })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await page.act(() => budgetInput(page).onInput({ target: { value: '108' } }))
+  for (const label of ['切换为 USD', '切换为 CNY', '切换为 USD']) {
+    await page.act(() => byAria(page.tree, label).props.onClick({}))
+  }
+  assert.match(page.text(), /每日预算 \(CNY\)/)
+  assert.equal(budgetInput(page).value, '108')
+  await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+  await page.act(() => clickable(page.tree, '保存'))
+  finishOldRead(PAYLOAD)
+  await page.settle()
+  assert.equal(reads, 3)
+  assert.deepEqual(JSON.parse(page.calls.find(call => call.url.endsWith('/budget')).body), { dailyBudgetUsd: 15 })
+  assert.match(await pageText(page), /\/\$15\.00/)
+})
+
+test('invalid budget drafts cannot disable the guard and only an empty field resets it', async () => {
+  const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  for (const target of [{ value: '-1' }, { value: '1e999' }, { value: '', validity: { valid: false, badInput: true } }]) {
+    await page.act(() => budgetInput(page).onInput({ target }))
+    const save = nodes(page.tree).find(node => node.type === 'button' && textOf(node) === '保存')
+    assert.equal(save.props.disabled, true)
+    await page.act(() => save.props.onClick())
+  }
+  for (const value of ['0', '']) {
+    if (!value) await page.act(() => clickable(page.tree, '修改预算'))
+    await page.act(() => budgetInput(page).onInput({ target: { value } }))
+    await page.act(() => clickable(page.tree, '保存'))
+  }
+  assert.deepEqual(page.calls.filter(call => call.url.endsWith('/budget')).map(call => JSON.parse(call.body)),
+    [{ dailyBudgetUsd: 0 }, { dailyBudgetUsd: null }])
+})
+
+test('paused tasks release room against the queue limit', async () => {
+  const items = [PAYLOAD.queue.items[0], { id: 'paused', title: '暂停任务', status: 'paused' }]
+  const window = { ...PAYLOAD.window, policy: { maxQueued: 2 } }
+  const queue = { ...PAYLOAD.queue, items, activeCount: 1 }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
+  assert.match(page.text(), /本窗口剩余容量 1 个任务/)
+})
+
 test('tabs filter the rows and the ended group starts collapsed', async () => {
   const page = await mount()
 
@@ -396,8 +502,8 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
 
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   assert.match(page.text(), /整理本周进展/, 'the detail panel shows the prompt')
-  assert.match(page.text(), /deepseek\/deepseek-reasoner/, 'and the pinned model')
-  assert.match(page.text(), /read-only/, 'and the permission')
+  assert.match(page.text(), /模型 deepseek \/ deepseek-reasoner/, 'and the pinned model, under the supplier that serves it')
+  assert.match(page.text(), /仅可查看/, 'and the permission, in the words the settings page uses')
 
   await page.act(() => clickable(page.tree, '已结束 1 个'))
   assert.match(page.text(), /跑测试/, 'expanding reveals the ended rows')
@@ -587,14 +693,218 @@ test('the retask editor saves model and permission', async () => {
   assert.ok(model, 'the model pin is editable')
   assert.ok(permission, 'the permission pin is editable')
 
-  await page.act(() => model.props.onChange({ target: { value: 'deepseek/deepseek-chat' } }))
+  await page.act(() => model.props.onChange({ target: { value: 'workbuddy/hy4std' } }))
   await page.act(() => permission.props.onChange({ target: { value: '' } }))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '保存'))
   await page.settle()
 
   const sent = page.calls.find(call => call.url.endsWith('/retask'))
   assert.ok(sent, 'saving posts to /retask')
-  assert.deepEqual(JSON.parse(sent.body), { id: 'schedule-1', model: 'deepseek/deepseek-chat', permission: '' })
+  assert.deepEqual(JSON.parse(sent.body), { id: 'schedule-1', model: 'workbuddy/hy4std', permission: '' })
+})
+
+test('the pin pickers group models by provider and name permissions in Chinese', async () => {
+  const page = await mount()
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const selects = nodes(page.tree).filter(node => node.type === 'select')
+  const model = selects.find(node => node.props?.['aria-label'] === '模型')
+  const permission = selects.find(node => node.props?.['aria-label'] === '权限')
+
+  /* One header per provider, in the order the Host listed them, and no model
+     hidden behind a group the reader has to decode from a `provider/model`
+     string. The account route is named the way the composer names it rather
+     than by the id it reports. */
+  const groups = nodes(model).filter(node => node.type === 'optgroup')
+  assert.deepEqual(groups.map(group => group.props.label), ['DeepSeek 账号', 'WorkBuddy'])
+  assert.deepEqual(
+    nodes(groups[1]).filter(node => node.type === 'option').map(option => textOf(option)),
+    ['Hy4 · x0.29', 'GLM 5.4'],
+    'both of the second provider models sit under its one header',
+  )
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'option').map(option => option.props.value),
+    ['', 'deepseek-account/DeepSeek-V4-Pro', 'workbuddy/hy4std', 'workbuddy/glm-5.4'],
+    'following the Host still comes first, and every model keeps its own value',
+  )
+
+  /* The Host sends preset keys. The panel says what they mean, and a preset it
+     does not know keeps the name it was given instead of leaking a raw key. */
+  assert.deepEqual(
+    nodes(permission).filter(node => node.type === 'option').map(option => textOf(option)),
+    ['跟随宿主', '仅可查看', '工作区内修改', '完全权限', '自动审查', 'Audit only'],
+  )
+  assert.doesNotMatch(textOf(permission), /read-only|workspace-write|danger-full-access/, 'no preset key reaches the reader')
+})
+
+test('names providers from the model catalog when /state carries ids only', async () => {
+  /* A Host older than the grouping change sends the route id and nothing else,
+     and `power-copy-copy-copy-copy-copy` is a generated key rather than the name
+     anyone configured. The catalog that heads the Host's own model picker knows
+     the real names, so the panel asks it instead of printing an id. */
+  const bare = {
+    ...PAYLOAD,
+    choices: {
+      permissions: PAYLOAD.choices.permissions,
+      models: [
+        { value: 'power-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+        { value: 'power-copy-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+      ],
+    },
+  }
+  const catalog = {
+    groups: [
+      { id: 'power-copy-copy-copy-copy-copy', name: 'jcj', models: [] },
+      { id: 'power-copy-copy-copy-copy-copy-copy', name: 'fzl', models: [] },
+    ],
+  }
+  const page = await mount({ respond: () => bare, remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } } })
+  /* The catalog answers off the render path, so one more pass paints its names. */
+  await page.act(() => {})
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const model = nodes(page.tree)
+    .filter(node => node.type === 'select')
+    .find(node => node.props?.['aria-label'] === '模型')
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'optgroup').map(group => group.props.label),
+    ['jcj', 'fzl'],
+    'each route is headed by the name it was configured with',
+  )
+})
+
+test('keeps the route id when the catalog cannot answer', async () => {
+  const bare = {
+    ...PAYLOAD,
+    choices: {
+      permissions: PAYLOAD.choices.permissions,
+      models: [
+        { value: 'power-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+      ],
+    },
+  }
+  const refused = { session: { modelCatalog: async () => ({ ok: false, error: { code: 'unavailable', message: 'no catalog' } }) } }
+  const page = await mount({ respond: () => bare, remote: refused })
+  await page.act(() => {})
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const model = nodes(page.tree)
+    .filter(node => node.type === 'select')
+    .find(node => node.props?.['aria-label'] === '模型')
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'optgroup').map(group => group.props.label),
+    ['power-copy-copy-copy-copy-copy'],
+    'an unreachable catalog leaves the payload id rather than an empty header',
+  )
+})
+
+test('names providers through the 0.3 models catalog', async () => {
+  const bare = {
+    ...PAYLOAD,
+    choices: {
+      permissions: PAYLOAD.choices.permissions,
+      models: [
+        { value: 'power-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+      ],
+    },
+  }
+  const catalog = {
+    groups: [{ id: 'power-copy-copy-copy-copy-copy', name: 'jcj', models: [] }],
+  }
+  let legacyReads = 0
+  const page = await mount({
+    respond: () => bare,
+    remote: {
+      models: { catalog: async () => ({ ok: true, value: catalog }) },
+      session: {
+        modelCatalog: async () => {
+          legacyReads += 1
+          return { ok: true, value: { groups: [] } }
+        },
+      },
+    },
+  })
+  await page.act(() => {})
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const model = nodes(page.tree)
+    .filter(node => node.type === 'select')
+    .find(node => node.props?.['aria-label'] === '模型')
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'optgroup').map(group => group.props.label),
+    ['jcj'],
+    'the configured provider name comes from the current catalog endpoint',
+  )
+  assert.equal(legacyReads, 0, 'a working current endpoint does not ask the legacy controller')
+})
+
+test('falls back to the old session catalog when the new one cannot answer', async () => {
+  const bare = {
+    ...PAYLOAD,
+    choices: {
+      permissions: PAYLOAD.choices.permissions,
+      models: [
+        { value: 'power-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+      ],
+    },
+  }
+  const catalog = {
+    groups: [{ id: 'power-copy-copy-copy-copy-copy', name: 'jcj', models: [] }],
+  }
+  const page = await mount({
+    respond: () => bare,
+    remote: {
+      models: { catalog: async () => { throw new Error('models namespace not ready') } },
+      session: { modelCatalog: async () => ({ ok: true, value: catalog }) },
+    },
+  })
+  await page.act(() => {})
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const model = nodes(page.tree)
+    .filter(node => node.type === 'select')
+    .find(node => node.props?.['aria-label'] === '模型')
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'optgroup').map(group => group.props.label),
+    ['jcj'],
+    'an older Host keeps its provider names when the new endpoint fails',
+  )
+})
+
+test('a catalog endpoint that mounts later is retried on the next render', async () => {
+  const bare = {
+    ...PAYLOAD,
+    choices: {
+      permissions: PAYLOAD.choices.permissions,
+      models: [
+        { value: 'power-copy-copy-copy-copy-copy/deepseek-v4-pro', name: 'deepseek-v4-pro', provider: 'power-copy-copy-copy-copy-copy', model: 'deepseek-v4-pro' },
+      ],
+    },
+  }
+  const catalog = {
+    groups: [{ id: 'power-copy-copy-copy-copy-copy', name: 'jcj', models: [] }],
+  }
+  const remote = {}
+  const page = await mount({ respond: () => bare, remote })
+  await page.act(() => {})
+  remote.models = { catalog: async () => ({ ok: true, value: catalog }) }
+  await page.act(() => {})
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+
+  const model = nodes(page.tree)
+    .filter(node => node.type === 'select')
+    .find(node => node.props?.['aria-label'] === '模型')
+  assert.deepEqual(
+    nodes(model).filter(node => node.type === 'optgroup').map(group => group.props.label),
+    ['jcj'],
+    'an endpoint that was absent at load is picked up once it is available',
+  )
 })
 
 test('the session button hands the host the bare session id', async () => {
@@ -616,9 +926,134 @@ test('the theme toggle persists and the refresh spins then toasts', async () => 
   const before = page.calls.length
   await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
   assert.ok(page.calls.length > before, 'refresh asks for state again')
-  await new Promise(resolve => setTimeout(resolve, 800))
+  /* 50 ms, not 800: the panel used to hold the toast back for the length of the
+     spinner animation, so a test that waited that long could not tell a 30 ms read
+     from a 700 ms one. This one can. */
+  await new Promise(resolve => setTimeout(resolve, 50))
   const refreshed = await pageText(page)
   assert.match(refreshed, /已刷新 · 数据为最新/, 'and reports that it finished')
+})
+
+test('a click is answered by a read that starts after it, not by the one already out', async () => {
+  /* A click used to join whatever read happened to be in flight, so a click landing
+     14 s into a 15 s poll showed data up to 14 s older than the click — and because
+     the toast then waited on the spinner, the panel looked like it had done nothing. */
+  const gates = []
+  const page = await mount({ respond: () => new Promise(resolve => gates.push(resolve)) })
+  assert.equal(gates.length, 1, 'mounting reads once')
+
+  await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+  assert.equal(gates.length, 2, 'the click asks on its own account')
+
+  gates[1](PAYLOAD)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const refreshed = await pageText(page)
+  assert.match(refreshed, /写周报/, 'the answer the click asked for is on screen')
+  assert.match(refreshed, /已刷新 · 数据为最新/, 'and is toasted as soon as it lands')
+
+  /* The older read answers last. It describes an instant from before the click, so
+     it must not put itself back on screen however late it arrives. */
+  const stale = {
+    ...PAYLOAD,
+    queue: { ...PAYLOAD.queue, items: [] },
+    window: { ...PAYLOAD.window, currentValley: { ...PAYLOAD.window.currentValley, secondsRemaining: 60 } },
+  }
+  gates[0](stale)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const after = await pageText(page)
+  assert.match(after, /写周报/, 'a late answer from the older read is dropped')
+  assert.doesNotMatch(after, /队列空着/, 'and its stale queue is never shown')
+  assert.match(after, /00:20:00/, 'nor does its older countdown roll back')
+})
+
+test('the read cadence follows the queue instead of a fixed beat', async () => {
+  /* Each read schedules the next one from what it just saw: 15 s while nothing is
+     happening, 4 s while a run is in flight, 5 s in the last minute and a half before
+     a window turns over. The tick is what decides, so the test drives it by hand
+     against a clock it controls. */
+  const clock = { at: 0 }
+  const realNow = Date.now
+  Date.now = () => clock.at
+  try {
+    clock.at = realNow()
+
+    const arm = async respond => {
+      const first = intervals.length
+      const page = await mount({ respond: () => respond })
+      const tick = intervals.slice(first).find(entry => entry.ms === 1000)
+      assert.ok(tick, 'the panel runs a one second tick')
+      return { page, tick, calls: () => page.calls.length }
+    }
+    const tickBy = async (armed, ms) => {
+      clock.at += ms
+      armed.tick.fn()
+      await new Promise(resolve => realSetTimeout(resolve, 20))
+      return armed.calls()
+    }
+
+    /* A run in flight: its row, its bill and today's spend all move within seconds. */
+    const busy = await arm(PAYLOAD)
+    assert.equal(busy.calls(), 1, 'mounting reads once')
+    assert.equal(await tickBy(busy, 3_900), 1, '3.9 s is too early even for a running task')
+    assert.equal(await tickBy(busy, 200), 2, 'at 4 s the running task is read again')
+
+    /* Nothing happening: a fixed 15 s beat is plenty, and nothing cheaper to show. */
+    const idle = { ...PAYLOAD, queue: { ...PAYLOAD.queue, items: [] }, window: { ...PAYLOAD.window, insideValley: true, currentValley: { ...PAYLOAD.window.currentValley, secondsRemaining: 1_200 } } }
+    const calm = await arm(idle)
+    assert.equal(await tickBy(calm, 4_100), 1, 'an idle queue is not read at the running pace')
+    assert.equal(await tickBy(calm, 10_000), 1, 'nor at 14 s')
+    assert.equal(await tickBy(calm, 1_000), 2, 'but it is read at 15 s')
+
+    /* The minute before the window turns over: the panel must not be showing a
+       countdown that has already run out. */
+    const edge = {
+      ...PAYLOAD,
+      queue: { ...PAYLOAD.queue, items: [] },
+      window: { ...PAYLOAD.window, currentValley: { ...PAYLOAD.window.currentValley, secondsRemaining: 60 } },
+    }
+    const turning = await arm(edge)
+    assert.equal(await tickBy(turning, 4_900), 1, '4.9 s is still early')
+    assert.equal(await tickBy(turning, 200), 2, 'the last minute is read every 5 s')
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test('a failed read backs off to the calm cadence instead of retrying at the busy pace', async () => {
+  /* The cadence is read off the last good answer, so a Host that has started failing
+     still looks busy — and 4 s retries against a Host that is already unhappy is the
+     one moment the panel should slow down rather than speed up. */
+  const clock = { at: 0 }
+  const realNow = Date.now
+  Date.now = () => clock.at
+  try {
+    clock.at = realNow()
+    let offline = false
+    const first = intervals.length
+    const page = await mount({
+      respond: () => {
+        if (offline) throw new Error('offline')
+        return PAYLOAD
+      },
+    })
+    const tick = intervals.slice(first).find(entry => entry.ms === 1000)
+    assert.ok(tick, 'the panel runs a one second tick')
+    const tickBy = async ms => {
+      clock.at += ms
+      tick.fn()
+      await new Promise(resolve => realSetTimeout(resolve, 20))
+      return page.calls.length
+    }
+
+    offline = true
+    assert.equal(await tickBy(4_100), 2, 'the running task is still read at 4 s')
+    assert.match(await pageText(page), /请求失败/, 'and the panel says the read failed')
+    assert.equal(await tickBy(4_100), 2, 'but a failure does not keep the busy pace')
+    assert.equal(await tickBy(10_000), 2, 'nor does it retry before 15 s')
+    assert.equal(await tickBy(1_000), 3, 'it retries at the calm cadence')
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('a tick updates the countdown without refetching', async () => {
@@ -655,14 +1090,14 @@ test('a failed refresh does not claim the data is up to date', async () => {
   })
   offline = true
   await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await new Promise(resolve => setTimeout(resolve, 50))
   const text = await pageText(page)
   assert.match(text, /请求失败/, 'the panel says the read failed')
   assert.doesNotMatch(text, /已刷新/, 'and does not toast that it is up to date')
 
   offline = false
   await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await new Promise(resolve => setTimeout(resolve, 50))
   assert.match(await pageText(page), /已刷新/, 'a read that worked still toasts')
 })
 

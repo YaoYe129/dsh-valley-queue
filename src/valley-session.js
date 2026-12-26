@@ -90,9 +90,15 @@ export function parseModelRef(value) {
  *
  * The catalogue groups models by provider route, which is exactly the first
  * half of a `provider/model` reference, so the group id names the provider.
- * @param {unknown} catalog - `sessionController.modelCatalog()` result.
- * @returns {{defaultModel: string, models: Array<{label: string, provider: string, model: string,
- *   name: string, defaultEffort: string | null, efforts: Array<{id: string, name: string}>}>}}
+ * Each entry carries the provider's registered display name too: one account
+ * route and one self-hosted route can both serve `deepseek-v4-pro`, and a
+ * picker that only knows the id cannot say which is which without making the
+ * reader decode a `provider/model` string.
+ * @param {unknown} catalog - `modelController.catalog()` result (on older Hosts,
+ *   `sessionController.modelCatalog()`).
+ * @returns {{defaultModel: string, models: Array<{label: string, provider: string,
+ *   providerName: string, model: string, name: string, defaultEffort: string | null,
+ *   efforts: Array<{id: string, name: string}>}>}}
  */
 export function flattenCatalog(catalog) {
   const models = []
@@ -100,6 +106,8 @@ export function flattenCatalog(catalog) {
   for (const group of groups) {
     const provider = typeof group?.id === 'string' ? group.id.trim() : ''
     if (provider === '') continue
+    // A route that registered no name is still headed by something: its id.
+    const providerName = typeof group?.name === 'string' && group.name.trim() !== '' ? group.name.trim() : provider
     const entries = Array.isArray(group?.models) ? group.models : []
     for (const entry of entries) {
       const model = typeof entry?.id === 'string' ? entry.id.trim() : ''
@@ -108,6 +116,7 @@ export function flattenCatalog(catalog) {
       models.push({
         label: `${provider}/${model}`,
         provider,
+        providerName,
         model,
         name: typeof entry?.name === 'string' && entry.name !== '' ? entry.name : model,
         defaultEffort: typeof entry?.reasoning?.defaultEffort === 'string' ? entry.reasoning.defaultEffort : null,
@@ -126,8 +135,8 @@ export function flattenCatalog(catalog) {
 /**
  * Read the Host model catalogue, cached for a minute.
  *
- * A Host with no session controller (or one that cannot enumerate models) has
- * no catalogue to offer, which is a different answer from an empty catalogue:
+ * A Host with no catalogue reader (or one that cannot enumerate models) has no
+ * catalogue to offer, which is a different answer from an empty catalogue:
  * callers use `null` to mean "do not show a picker at all".
  * @param {object} ctx - Host context.
  * @returns {Promise<{defaultModel: string, models: object[]} | null>}
@@ -138,15 +147,23 @@ export async function readModelCatalog(ctx) {
     const cached = catalogCache.get(key)
     if (cached !== undefined && Date.now() - cached.at < CATALOG_TTL_MS) return cached.catalog
   }
-  const controller = ctx?.get?.('sessionController')
-  if (controller === undefined || typeof controller.modelCatalog !== 'function') return null
-  try {
-    const catalog = flattenCatalog(await controller.modelCatalog())
-    if (key !== null) catalogCache.set(key, { at: Date.now(), catalog })
-    return catalog
-  } catch {
-    return null
+  // 0.3 moved the Host catalogue from `sessionController.modelCatalog()` to
+  // `modelController.catalog()`. Prefer the current owner and keep the previous
+  // one as a fallback so a Host on either side of that move keeps its picker.
+  for (const [service, method] of [['modelController', 'catalog'], ['sessionController', 'modelCatalog']]) {
+    const controller = ctx?.get?.(service)
+    if (controller === undefined || typeof controller?.[method] !== 'function') continue
+    try {
+      const raw = await controller[method]()
+      if (raw === null || typeof raw !== 'object') continue
+      const catalog = flattenCatalog(raw)
+      if (key !== null) catalogCache.set(key, { at: Date.now(), catalog })
+      return catalog
+    } catch {
+      // An unavailable reader must not hide the other route to the catalogue.
+    }
   }
+  return null
 }
 
 /**
@@ -294,6 +311,10 @@ export const RUN_SAMPLE_LIMIT = 5
 export function averageTaskCost(traces, sessionIds, limit = RUN_SAMPLE_LIMIT) {
   const prices = []
   for (const id of sessionIds) {
+    // A live or unstarted session may already have a partial bill. Older
+    // sessions can disappear from the Host list while their bills remain.
+    const session = traces?.sessions?.get(id)
+    if (session?.running || session?.blank) continue
     const cost = traces?.billing?.get(id)?.costUsd
     if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) continue
     prices.push(cost)
@@ -310,16 +331,18 @@ export function averageTaskCost(traces, sessionIds, limit = RUN_SAMPLE_LIMIT) {
  *
  * A fired task keeps only the Host delivery receipt, so `targetSessionId` is the
  * one durable pointer from a queue entry to the work it caused.
- * @param {ReadonlyArray<{lastDelivery?: {targetSessionId?: unknown}}>} tasks - Queue entries.
- * @returns {string[]} Session ids, in queue order.
+ * @param {ReadonlyArray<{lastDelivery?: {targetSessionId?: unknown, deliveredAt?: string}}>} tasks - Queue entries.
+ * @returns {string[]} Session ids, oldest delivery first. Ties retain the Host order.
  */
 export function deliveredSessionIds(tasks) {
-  const ids = []
+  const deliveries = []
   for (const task of Array.isArray(tasks) ? tasks : []) {
-    const id = task?.lastDelivery?.targetSessionId
-    if (typeof id === 'string' && id !== '') ids.push(id)
+    const delivery = task?.lastDelivery
+    const id = delivery?.targetSessionId
+    if (typeof id !== 'string' || id === '') continue
+    deliveries.push({ id, at: Date.parse(delivery.deliveredAt) || 0 })
   }
-  return ids
+  return deliveries.sort((a, b) => a.at - b.at).map(entry => entry.id)
 }
 
 /** Read one error as text without letting a non-Error escape. */
