@@ -7,7 +7,7 @@
  * a new batch. Keeping them free of Host services makes the rules that govern
  * admission testable without the schedule service.
  */
-import { MAX_HORIZON_WINDOWS, planWindows } from './valley-plan.js'
+import { MAX_HORIZON_WINDOWS, planWindows, reservedTailMs } from './valley-plan.js'
 import { continuousValleyEnd, internal, startOfLocalDay, valleyState } from './valley-window.js'
 
 /** Page size used when the plugin reads the Host task list. */
@@ -121,7 +121,9 @@ export function claimedInstants(tasks) {
  * skips it.
  * @param {object} input - Seat-counting input.
  * @param {number} input.fromMs - First instant a start may occupy.
- * @param {number} input.toMs - Window end; seats must finish before it.
+ * @param {number} input.toMs - Exclusive end of the rule where a task may start.
+ * @param {object[]} [input.windows] - All rules, including adjacent off-peak time.
+ * @param {string} [input.timeZone] - Time zone used by those rules.
  * @param {number} [input.windowStart] - Full window start, even when the lead moves fromMs forward.
  * @param {number} [input.maxPerWindow] - Limit shared by all active batches in this window.
  * @param {number} input.staggerSeconds - Minimum spacing between two starts, in seconds.
@@ -297,7 +299,8 @@ function *freeStarts(input, taken) {
   const { fromMs, toMs, windowStart = fromMs, maxPerWindow } = input
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return
   const stagger = Math.max(1000, Math.round(input.staggerSeconds * 1000))
-  const tail = Math.max(1, Math.round((input.minWindowRemainingSeconds ?? 0) * 1000))
+  const tail = input.tailMs ?? reservedTailMs(toMs,
+    Math.round((input.minWindowRemainingSeconds ?? 0) * 1000), input.windows, input.timeZone)
   let available = remainingWindowSlots(taken, windowStart, toMs, maxPerWindow)
   for (let at = fromMs; available > 0 && at <= toMs - tail; at += stagger) {
     if (!isFree(at, taken, stagger)) continue
@@ -452,8 +455,8 @@ export function planAroundClaims(input) {
     ...input, ...zoneContext(input.timeZone),
     count: MAX_HORIZON_WINDOWS, maxPerWindow: 1,
   })
-  for (const { at, windowStart, windowEnd } of anchors) {
-    const span = { ...input, windowStart, fromMs: at, toMs: windowEnd }
+  for (const { at, windowStart, windowEnd, tailMs } of anchors) {
+    const span = { ...input, windowStart, tailMs, fromMs: at, toMs: windowEnd }
     const starts = []
     let capacity = 0
     for (const start of freeStarts(span, taken)) {

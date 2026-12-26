@@ -6,7 +6,7 @@
  * The planner is pure: it only reads the configured windows and the clock, and
  * returns the exact instants the caller will arm as `at` schedule tasks.
  */
-import { dayMatches } from './valley-window.js'
+import { continuousValleyEnd, dayMatches } from './valley-window.js'
 
 /** How many upcoming windows one batch may occupy. */
 export const MAX_HORIZON_WINDOWS = 14
@@ -44,6 +44,18 @@ function shift(wallMs, anchorMs, offsetOf, timeZone) {
 
 /** `flat` already is a day number in milliseconds, so one day is one UTC step. */
 const ONE_DAY = 86_400_000
+
+/**
+ * Keep every start inside its own half-open rule, but reserve time only
+ * before a real change to peak pricing. Limit the walk even for 24/7 rules.
+ */
+export function reservedTailMs(endMs, marginMs, windows, timeZone) {
+  if (marginMs <= 1) return 1
+  if (!windows?.length || !timeZone) return marginMs
+  if (marginMs > 2 * ONE_DAY) return Infinity
+  const nextEnd = continuousValleyEnd(endMs, endMs + marginMs, windows, timeZone)
+  return Math.max(1, marginMs - ((nextEnd ?? endMs) - endMs))
+}
 
 /**
  * How many days a weekday-aware search sweeps before giving up.
@@ -115,7 +127,7 @@ function windowFrom(cursorMs, windows, timeZone, offsetOf, dayOf, civilDay) {
       if (span.containsCursor) best = span
     } else if (span.containsCursor) {
       if (span.end > best.end) best = span
-    } else if (span.start < best.start) {
+    } else if (span.start < best.start || (span.start === best.start && span.end > best.end)) {
       best = span
     }
   }
@@ -177,19 +189,18 @@ export function *planWindows(options) {
       cursor += ONE_DAY
       continue
     }
-    let start = Math.max(window.start, options.nowMs + minLeadMs)
-    if (start <= lastAt) start = lastAt + staggerMs
-    let capacity = windowCapacity(start, window.end, staggerMs, minRemainingMs)
+    const start = Math.max(cursor, window.start, options.nowMs + minLeadMs, lastAt + staggerMs)
+    const tailMs = reservedTailMs(window.end, minRemainingMs, options.windows, options.timeZone)
+    let capacity = windowCapacity(start, window.end, staggerMs, tailMs)
     if (maxPerWindow > 0) capacity = Math.min(capacity, maxPerWindow)
     capacity = Math.min(capacity, remaining)
     if (capacity > 0) {
-      yield { at: start, windowStart: window.start, windowEnd: window.end, step: staggerMs, capacity }
+      yield { at: start, windowStart: window.start, windowEnd: window.end, step: staggerMs, capacity, tailMs }
       lastAt = start + (capacity - 1) * staggerMs
       remaining -= capacity
     }
-    // Step just past this window's end: the planner must never sit on the end
-    // instant itself, because a span that ends exactly there does not contain it.
-    cursor = window.end + 1
+    // The end is exclusive, so an adjacent window can start at this exact instant.
+    cursor = window.end
   }
 }
 

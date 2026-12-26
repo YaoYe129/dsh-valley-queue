@@ -111,19 +111,6 @@ const DEFAULT_CONFIG = {
 const REMINDER_LEAD_MS = 5 * 60_000
 
 /**
- * Prefixes this Host has already titled tasks with, most recent last.
- *
- * Kept in memory rather than in config so a live re-resolve (the price sheet
- * moving, a row reloaded without a rename) cannot forget the prefix the tasks
- * currently in the schedule list were written with. Config edits that rename the
- * prefix across a restart are covered by `titlePrefixHistory` instead.
- */
-const seenPrefixes = new Set()
-
-/** The prefix resolveConfig produced last, so a rename can be carried over. */
-let lastTitlePrefix = null
-
-/**
  * Tasks this process armed since the local start of the day.
  *
  * `admissionRefusal` counts `maxTasksPerDay` from the schedule list, but that
@@ -311,15 +298,7 @@ function workspaceFailureReason(error) {
  * @returns {string[]} Current prefix first, then the ones it replaced.
  */
 function ownershipPrefixes(config) {
-  const list = [config?.titlePrefix]
-  if (Array.isArray(config?.titlePrefixHistory)) list.push(...config.titlePrefixHistory)
-  for (const seen of seenPrefixes) list.push(seen)
-  const unique = []
-  for (const prefix of list) {
-    if (typeof prefix !== 'string' || prefix === '') continue
-    if (!unique.includes(prefix)) unique.push(prefix)
-  }
-  return unique
+  return [config.titlePrefix, ...(config.titlePrefixHistory ?? [])]
 }
 
 /** A page of finished or unrelated entries may hide active reservations. */
@@ -369,8 +348,7 @@ function titleWithoutPrefix(title, prefixes) {
 /**
  * Whether one task title belongs to this plugin.
  *
- * Kept as a wrapper so every caller reads the same rule: a title is ours when it
- * carries any prefix this Host has used, not only the one configured now.
+ * Only prefixes explicitly configured for this instance confer ownership.
  * @param {unknown} title - Candidate task title.
  * @param {object} config - Resolved configuration.
  * @returns {boolean} True when the title carries an ownership prefix.
@@ -403,21 +381,15 @@ function resolveConfig(raw) {
   const number = (value, fallback, minimum) => (
     typeof value === 'number' && Number.isFinite(value) && value >= minimum ? value : fallback
   )
-  // The title prefix is the only ownership record a scheduled task carries, so a
-  // rename has to keep the old one alive: `titlePrefixHistory` is where a user
-  // pins it, and `seenPrefixes` remembers a rename that happened in-process.
-  const titlePrefix = typeof merged.titlePrefix === 'string' && merged.titlePrefix !== ''
+  // A Host can mount multiple queues. Never adopt titles seen by other
+  // instances or by an earlier configuration without explicit opt-in.
+  const titlePrefix = typeof merged.titlePrefix === 'string' && merged.titlePrefix.trim() !== ''
     ? merged.titlePrefix
     : DEFAULT_CONFIG.titlePrefix
   const titlePrefixHistory = Array.isArray(merged.titlePrefixHistory)
-    ? merged.titlePrefixHistory.filter(prefix => typeof prefix === 'string' && prefix !== '')
+    ? [...new Set(merged.titlePrefixHistory.filter(prefix =>
+      typeof prefix === 'string' && prefix.trim() !== '' && prefix !== titlePrefix))]
     : []
-  if (lastTitlePrefix !== null && lastTitlePrefix !== titlePrefix && !titlePrefixHistory.includes(lastTitlePrefix)) {
-    titlePrefixHistory.push(lastTitlePrefix)
-  }
-  if (lastTitlePrefix !== null) seenPrefixes.add(lastTitlePrefix)
-  seenPrefixes.add(titlePrefix)
-  lastTitlePrefix = titlePrefix
   return {
     timeZone,
     // Instants are computed in `timeZone` (the zone the windows are written in)
@@ -628,6 +600,8 @@ function windowInfo(config, nowMs, claimed = []) {
     : (valleyState(next.start + 1, config.windows, config.timeZone)?.end ?? next.start)
   const capacityFrom = (startMs, endMs) => freeSeats({
     windowStart: startMs,
+    windows: config.windows,
+    timeZone: config.timeZone,
     maxPerWindow: config.maxPerWindow,
     fromMs: Math.max(startMs, nowMs + config.minLeadSeconds * 1000),
     toMs: endMs,
@@ -1581,19 +1555,58 @@ async function resumeTasks(ctx, config, ids) {
   return { changed, skipped, moved }
 }
 
+// Some hosts return live objects. Keep the original identity and version
+// separate so a concurrent update cannot mutate our comparison baseline.
+function pinSnapshot(task) {
+  return { ...task, target: { ...task.target, create: { ...task.target?.create } } }
+}
+
+async function matchingReservation(ctx, expected) {
+  const task = await ctx.schedule.view({ id: expected.id })
+  if (!task || task.code || task.lastDelivery || task.id !== expected.id ||
+      task.title !== expected.title || task.status !== expected.status ||
+      task.scheduledAt !== expected.scheduledAt || task.prompt !== expected.prompt ||
+      task.target?.kind !== expected.target?.kind || task.target?.sessionId !== expected.target?.sessionId ||
+      task.target?.create?.cwd !== expected.target?.create?.cwd ||
+      task.target?.create?.agentPreset !== expected.target?.create?.agentPreset ||
+      (expected.updatedAt !== undefined && task.updatedAt !== expected.updatedAt)) return null
+  return pinSnapshot(task)
+}
+
+// Only touch an existing session after the Host accepts the versioned edit.
+// Stop on the first refusal. If both fields changed, only the first can need
+// compensation. Never roll back over another edit or an observed delivery.
+async function updateLivePin(ctx, saved, changes, originalTitle, notes) {
+  const sessionId = saved.target.sessionId
+  const apply = async change => {
+    const result = await applyTaskPin(ctx, sessionId, { [change.key]: change.value })
+    notes.push(...result.notes)
+    return change.key === 'model' ? result.appliedModel : result.appliedPermission
+  }
+  let applied
+  for (const change of changes) {
+    if (applied && !await matchingReservation(ctx, saved)) return 'identity_unconfirmed'
+    if (await apply(change)) {
+      applied = change
+      continue
+    }
+    if (!await matchingReservation(ctx, saved)) return 'identity_unconfirmed'
+    if (applied) {
+      if (!applied.previous || !await apply({ key: applied.key, value: applied.previous })) return 'identity_unconfirmed'
+      if (!await matchingReservation(ctx, saved)) return 'identity_unconfirmed'
+    }
+    const restored = await ctx.schedule.edit(editRequest(saved, { title: originalTitle }))
+    if (restored?.code || !await matchingReservation(ctx, {
+      ...saved, title: originalTitle, updatedAt: restored?.updatedAt,
+    })) return 'identity_unconfirmed'
+    return 'pin_failed'
+  }
+  return await matchingReservation(ctx, saved) ? null : 'identity_unconfirmed'
+}
+
 /**
- * Change what a queued task will run as, without losing its seat.
- *
- * A task's model and permission live on its Session, not on the schedule entry,
- * so re-pinning is two writes that must agree: the Session is reconfigured first
- * and the title tag is only rewritten once the Host has accepted the change. If
- * the write is refused the title keeps the old tag, which means the queue and the
- * Session still tell the same story — a task whose tag said one thing and whose
- * Session did another would be worse than a refused edit.
- *
- * Clearing a pin restores the Host default rather than leaving the Session on the
- * old value: a cleared tag has to mean "runs as the Host decides", not "shows no
- * tag but still runs the old model".
+ * Change the execution identity without moving the reservation. Fresh sessions
+ * can be prepared before binding. Existing ones require a guarded write first.
  * @param {object} ctx - Scoped plugin context.
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
  * @param {{id?: unknown, model?: unknown, permission?: unknown}} request - `undefined` keeps a pin, `''` clears it.
@@ -1614,10 +1627,11 @@ async function retaskPin(ctx, config, request) {
   if (!ownsTitle(task.title, config)) {
     return { code: 'not_queued', message: `${id} is not a valley-queue task` }
   }
-  if (task.status === 'ended') {
+  if (task.lastDelivery || (task.status !== 'active' && task.status !== 'paused')) {
     return { code: 'ended', message: 'this task already ran; what it ran as cannot change' }
   }
 
+  task = pinSnapshot(task)
   const current = parsePin(task.title)
   const text = titleWithoutPrefix(current.title, ownershipPrefixes(config))
   const notes = []
@@ -1665,6 +1679,7 @@ async function retaskPin(ctx, config, request) {
 
   let target = null
   let liveSession = sessionId
+  const changes = []
   if ((wantedModel !== null || wantedPermission !== null) && liveSession === null) {
     // The task was never pinned, so it has no Session yet: give it one now, on
     // the same cwd and preset the Host would have used for it.
@@ -1685,47 +1700,55 @@ async function retaskPin(ctx, config, request) {
     target = { kind: 'session', sessionId: created.sessionId }
     notes.push(...created.notes)
   } else if (liveSession !== null) {
-    const modelChanged = wantedModel !== current.model
-    const permissionChanged = wantedPermission !== current.permission
-    if (modelChanged || permissionChanged) {
-      let applyModel = null
-      if (modelChanged) {
-        if (wantedModel === null) {
-          const catalog = await readModelCatalog(ctx)
-          applyModel = catalog === null ? null : parseModelRef(catalog.defaultModel)
-          if (applyModel === null) {
-            return { code: 'pin_failed', message: 'this Host cannot name its default model, so the model pin cannot be cleared', notes }
-          }
-        } else applyModel = parseModelRef(wantedModel)
-      }
-      let applyPermission = null
-      if (permissionChanged) {
-        if (wantedPermission === null) {
-          const presets = readPermissionCatalog(ctx)
-          applyPermission = presets?.defaultPreset ?? null
-          if (applyPermission === null) {
-            return { code: 'pin_failed', message: 'this Host cannot name its default permission, so the permission pin cannot be cleared', notes }
-          }
-        } else applyPermission = wantedPermission
-      }
-      const applied = await applyTaskPin(ctx, liveSession, { model: applyModel, permission: applyPermission })
-      const honoured = (modelChanged === false || applied.appliedModel) && (permissionChanged === false || applied.appliedPermission)
-      if (!honoured) {
-        return { code: 'pin_failed', message: 'this Host did not apply the requested pin', notes: applied.notes }
-      }
-      notes.push(...applied.notes)
+    if (wantedModel !== current.model) {
+      const value = parseModelRef(wantedModel ?? (await readModelCatalog(ctx))?.defaultModel)
+      if (!value) return { code: 'pin_failed', message: 'the default model is unavailable', notes }
+      changes.push({ key: 'model', value, previous: parseModelRef(current.model) })
+    }
+    if (wantedPermission !== current.permission) {
+      const value = wantedPermission ?? readPermissionCatalog(ctx)?.defaultPreset
+      if (!value) return { code: 'pin_failed', message: 'the default permission is unavailable', notes }
+      changes.push({ key: 'permission', value, previous: current.permission })
+    }
+    // If changing both, apply a field with a known prior value first.
+    if (changes.length === 2 && !changes[0].previous) {
+      if (changes[1].previous) changes.reverse()
+      else changes[0].previous = parseModelRef((await readModelCatalog(ctx))?.defaultModel)
+      if (!changes[0].previous) return { code: 'pin_failed', message: 'cannot restore the previous identity', notes }
     }
   }
 
   const patch = { title: taskTitle(config.titlePrefix, text, String(task.prompt ?? ''), { model: wantedModel, permission: wantedPermission }) }
   if (target !== null) patch.target = target
+  const uncertain = {
+    code: 'identity_unconfirmed', id, sessionId: liveSession, notes,
+    message: 'Check the task and its target session before retrying. The Host could not confirm the identity.',
+  }
+  let editing = false
   try {
+    if (!await matchingReservation(ctx, task)) {
+      if (target) await discardSessions(ctx, [target.sessionId])
+      return { code: 'edit_conflict', message: 'the task changed during the identity edit', notes }
+    }
+    editing = true
     const result = await ctx.schedule.edit(editRequest(task, patch))
-    if (result?.code) throw new Error(result.code)
+    if (result?.code) {
+      if (target) await discardSessions(ctx, [target.sessionId])
+      return { code: result.code === 'edit_conflict' ? 'edit_conflict' : 'schedule_failed', message: result.code, notes }
+    }
+    const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
+    if (!saved) return uncertain
     if (target) preparedSessions(ctx).set(id, target.sessionId)
+    else {
+      const error = await updateLivePin(ctx, saved, changes, task.title, notes)
+      if (error === 'identity_unconfirmed') return uncertain
+      if (error) return { code: error, message: 'the Host refused the identity change', notes }
+    }
   } catch (error) {
+    notes.push(error instanceof Error ? error.message : String(error))
     if (target) await discardSessions(ctx, [target.sessionId])
-    return { code: 'schedule_failed', message: error instanceof Error ? error.message : String(error), notes }
+    if (editing) return uncertain
+    return { code: 'schedule_failed', message: 'could not check the reservation', notes }
   }
   return { id, title: text, model: wantedModel, permission: wantedPermission, sessionId: liveSession, changed: true, notes }
 }

@@ -1097,6 +1097,18 @@ test('removing a task asks once and posts the id', async () => {
   assert.deepEqual(JSON.parse(sent.body), { ids: ['schedule-1'] })
 })
 
+test('an unconfirmed identity directs the user to verify the target session', async () => {
+  const page = await mount({ respond: call => call.url.endsWith('/retask')
+    ? { ok: false, result: { code: 'identity_unconfirmed' } } : PAYLOAD })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+  const model = nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === '模型')
+  await page.act(() => model.props.onChange({ target: { value: 'workbuddy/hy4std' } }))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '保存'))
+  assert.match(page.text(), /请先核对目标会话中的模型和权限/)
+  assert.doesNotMatch(page.text(), /已更新执行身份/)
+})
+
 test('the retask editor saves model and permission', async () => {
   const page = await mount()
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))

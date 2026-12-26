@@ -310,6 +310,40 @@ test('resuming a task whose seat another batch took moves it to the next free se
   assert.deepEqual(result.placed[0].previousAt, Date.parse('2026-11-17T16:30:00.000Z'))
 })
 
+test('the margin is measured to the real peak for new, resumed and repaired tasks', () => {
+  const start = Date.parse('2026-12-26T00:00:00Z')
+  const input = {
+    ...plan, timeZone: 'UTC', nowMs: start - 60000, count: 2, minWindowRemainingSeconds: 900,
+    windows: normalizeWindows([{ start: '00:00', end: '00:10' }, { start: '00:10', end: '00:20' }]),
+  }
+  const planned = planAroundClaims(input)
+  assert.deepEqual(planned.slots.map(slot => slot.at), [start, start + 300000])
+  assert.equal(freeSeats({ ...input, fromMs: start, toMs: start + 600000 }), 2)
+  const tasks = planned.slots.map((slot, i) => ({ id: String(i), scheduledAt: new Date(slot.at).toISOString() }))
+  for (const reserveExisting of [true, false]) {
+    assert.deepEqual(planResume({ ...input, tasks, reserveExisting }).kept.map(x => x.at), [start, start + 300000])
+  }
+  const gap = normalizeWindows([{ start: '00:00', end: '00:10' }, { start: '00:10:01', end: '00:20' }])
+  assert.equal(planAroundClaims({ ...input, windows: gap }).slots.length, 0)
+})
+
+test('continuity crosses midnight without combining individual caps or admitting a peak start', () => {
+  const start = Date.parse('2026-12-25T23:50:00Z')
+  const input = {
+    ...plan, timeZone: 'UTC', nowMs: start - 60000, count: 3, minWindowRemainingSeconds: 900,
+    maxPerWindow: 1, windows: normalizeWindows([
+      { start: '23:50', end: '00:00' }, { start: '00:00', end: '00:10' }, { start: '00:10', end: '00:30' },
+    ]),
+  }
+  const slots = planAroundClaims(input).slots
+  assert.deepEqual(slots.map(slot => slot.at), [start, start + 600000, start + 1200000])
+  assert.equal(freeSeats({ ...input, fromMs: start, toMs: start + 600000, claimed: [start] }), 0)
+  assert.equal(planAroundClaims({ ...input, claimed: [start] }).slots[0].at, start + 600000)
+  const overlap = normalizeWindows([{ start: '23:50', end: '00:00' }, { start: '23:55', end: '00:15' }])
+  const continuous = planAroundClaims({ ...input, maxPerWindow: 0, windows: overlap }).slots
+  assert.deepEqual(continuous.map(slot => slot.at), [start, start + 300000, start + 600000])
+})
+
 test('repair moves late starts but keeps seats inside uninterrupted cheap time', () => {
   const late = Date.parse('2026-11-18T00:10:00.000Z')
   const input = {

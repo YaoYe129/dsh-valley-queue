@@ -542,6 +542,26 @@ test('valley_cancel deletes only valley-queue tasks', async () => {
   assert.deepEqual(scheduled.map(task => task.id), ['x1'])
 })
 
+test('a shared Host list does not grant another instance access to our queue', async () => {
+  const rows = ['[A] ', '[B] ', '[Old A] '].map((prefix, i) => ({
+    id: String(i), title: prefix + 'work', status: 'active',
+    scheduledAt: new Date(Date.now() + 3600000).toISOString(),
+  }))
+  const a = harness({ titlePrefix: '[A] ', titlePrefixHistory: ['[Old A] ', '  '] }, {}, rows)
+  const b = harness({ titlePrefix: '[B] ' })
+  b.ctx.schedule = a.ctx.schedule
+  const list = async host => (await host.tools.get('valley_queue').execute({})).items.map(row => row.id)
+  assert.deepEqual(await list(a), ['0', '2'])
+  assert.deepEqual(await list(b), ['1'])
+  const denied = await a.tools.get('valley_pause').execute({ ids: ['1'] })
+  assert.equal(denied.skipped[0].reason, 'not_queued')
+  assert.equal((await b.tools.get('valley_retask').execute({ id: '0', model: 'test/m' })).code, 'not_queued')
+  assert.equal((await a.tools.get('valley_cancel').execute({ ids: ['1'] })).skipped[0].reason, 'not_queued')
+  assert.deepEqual((await a.tools.get('valley_cancel').execute({ all: true })).deleted, ['0', '2'])
+  assert.deepEqual(await list(b), ['1'])
+  assert.equal(a.scheduled[0].status, 'active')
+})
+
 test('valley_queue filters by title prefix and status', async () => {
   const { tools, scheduled } = harness({})
   scheduled.push(
@@ -896,6 +916,20 @@ function clockHost({ settings = {}, tasks = [], sessions = [], from = '08:10', s
     async tick(value) { await handle.ready; time = utc(value); await handle.tick() },
   }
 }
+
+test('panel capacity, preview and actual creation agree across adjacent rules', async t => {
+  t.mock.method(Date, 'now', () => utc('07:59'))
+  const { tools, created } = harness({
+    timeZone: 'UTC', windowsSource: 'config', minWindowRemainingSeconds: 900,
+    windows: [{ start: '08:00', end: '08:10' }, { start: '08:10', end: '08:20' }],
+  })
+  const window = await tools.get('valley_window').execute({})
+  assert.equal(window.nextValley.capacity, 2)
+  const preview = await tools.get('valley_preview').execute({ count: 2 })
+  assert.deepEqual(preview.slots.map(slot => slot.at), [iso('08:00'), iso('08:05')])
+  await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'a' }, { prompt: 'b' }] }, { agent })
+  assert.deepEqual(created.map(task => task.timing.at), [iso('08:00'), iso('08:05')])
+})
 
 test('a real closing margin protects pending work even with reminders off', async () => {
   const host = clockHost({ tasks: [
@@ -2064,6 +2098,93 @@ test('re-pinning a queued task gives it a Session and rewrites the tag', async (
   assert.equal(scheduled[0].title, '【谷价】review ·[read-only]')
   assert.equal(result.permission, 'read-only')
   assert.equal(result.sessionId, 'session-new-1')
+})
+
+function retaskFixture() {
+  const controller = fakeController()
+  const permissions = fakePermissions()
+  const task = {
+    id: 'pin', title: '【谷价】review ·[deepseek/deepseek-chat · read-only]',
+    status: 'active', prompt: 'review', updatedAt: 'v1',
+    scheduledAt: '2027-01-01T00:00:00.000Z', target: { kind: 'session', sessionId: 'live' },
+  }
+  const { ctx, tools, updated } = harness({ windows: allDay }, {
+    sessionController: controller, permissionPresets: permissions, sessions: { get: id => ({ id }) },
+  }, [task])
+  const edit = args => tools.get('valley_retask').execute({
+    id: task.id, model: 'deepseek/deepseek-reasoner', permission: 'read-write', ...args,
+  })
+  return { ctx, task, controller, permissions, updated, edit }
+}
+
+test('a schedule conflict leaves the current session untouched', async () => {
+  const { ctx, task, controller, permissions, edit } = retaskFixture()
+  ctx.schedule.edit = async request => {
+    assert.equal(request.expectedUpdatedAt, 'v1')
+    return { code: 'edit_conflict' }
+  }
+  assert.equal((await edit()).code, 'edit_conflict')
+  assert.deepEqual(controller.models, [])
+  assert.deepEqual(permissions.applied, [])
+  assert.match(task.title, /deepseek-chat/)
+})
+
+test('retask catches a changed version, target or delivery even on mutable host objects', async () => {
+  for (const change of [{ updatedAt: 'v2' }, { lastDelivery: {} }, { target: { kind: 'session', sessionId: 'other' } }]) {
+    const { task, ctx, controller, updated, edit } = retaskFixture()
+    let reads = 0
+    ctx.schedule.view = () => {
+      if (++reads === 2) Object.assign(task, change)
+      return task
+    }
+    assert.equal((await edit()).code, 'edit_conflict')
+    assert.deepEqual(controller.models, [])
+    assert.deepEqual(updated, [])
+  }
+})
+
+test('a refused permission rolls back the accepted model and the title at the new version', async () => {
+  const { ctx, task, controller, permissions, updated, edit } = retaskFixture()
+  const original = task.title
+  const save = ctx.schedule.edit
+  ctx.schedule.edit = async request => {
+    const result = await save(request)
+    task.updatedAt = 'v' + (updated.length + 1)
+    return { ...result, updatedAt: task.updatedAt }
+  }
+  permissions.set = async () => { throw new Error('permission refused') }
+  assert.equal((await edit()).code, 'pin_failed')
+  assert.deepEqual(controller.models.map(m => m.model), ['deepseek-reasoner', 'deepseek-chat'])
+  assert.deepEqual(updated.map(request => request.expectedUpdatedAt), ['v1', 'v2'])
+  assert.equal(task.title, original)
+  assert.equal(task.target.sessionId, 'live')
+})
+
+test('a refused first field restores the title and does not try the other field', async () => {
+  const { task, controller, permissions, edit } = retaskFixture()
+  const original = task.title
+  controller.selectModel = async () => ({ code: 'model_unavailable' })
+  assert.equal((await edit()).code, 'pin_failed')
+  assert.deepEqual(permissions.applied, [])
+  assert.equal(task.title, original)
+})
+
+test('a competing edit or a failed recovery is surfaced without overwriting someone else', async () => {
+  for (const competing of [true, false]) {
+    const { task, controller, permissions, updated, edit } = retaskFixture()
+    permissions.set = async () => {
+      if (competing) {
+        task.title = 'external change'
+        task.updatedAt = 'v3'
+      } else controller.selectModel = () => { throw new Error('cannot restore') }
+      return { ok: false }
+    }
+    const result = await edit()
+    assert.equal(result.code, 'identity_unconfirmed')
+    assert.equal(result.sessionId, 'live')
+    assert.equal(updated.length, 1)
+    if (competing) assert.equal(task.title, 'external change')
+  }
 })
 
 test('re-pinning a task that already owns a Session only rewrites that Session', async () => {

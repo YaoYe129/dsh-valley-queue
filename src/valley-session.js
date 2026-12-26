@@ -418,7 +418,8 @@ export async function applyTaskPin(ctx, sessionId, options) {
         selection.reasoningEffort = model.reasoningEffort
       }
       try {
-        await controller.selectModel(selection)
+        const result = await controller.selectModel(selection)
+        if (result === false || result?.code || result?.ok === false) throw new Error(result?.code || 'model not applied')
         appliedModel = true
       } catch (error) {
         notes.push(`model ${modelLabel(model)} was refused: ${messageOf(error)}`)
@@ -436,7 +437,8 @@ export async function applyTaskPin(ctx, sessionId, options) {
       if (session === null) notes.push('the Session could not be reached to set its permission')
       else {
         try {
-          service.set(session, permission)
+          const result = await service.set(session, permission)
+          if (result === false || result?.code || result?.ok === false) throw new Error(result?.code || 'permission not applied')
           appliedPermission = true
         } catch (error) {
           notes.push(`permission ${permission} was refused: ${messageOf(error)}`)
