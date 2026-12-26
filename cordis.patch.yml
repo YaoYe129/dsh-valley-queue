@@ -16,6 +16,6 @@
         dailyBudgetUsd: 0
         defaultModel: ''
         defaultPermission: ''
-        windowEndReminder: true
+        windowEndReminder: false
         repairOnStart: true
         titlePrefix: '【谷价】'

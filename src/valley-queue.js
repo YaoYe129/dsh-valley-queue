@@ -7,23 +7,14 @@
  * a new batch. Keeping them free of Host services makes the rules that govern
  * admission testable without the schedule service.
  */
-import { MAX_HORIZON_WINDOWS, planBatch } from './valley-plan.js'
-import { internal, nextValleyStart, startOfLocalDay, valleyState } from './valley-window.js'
+import { MAX_HORIZON_WINDOWS, planWindows } from './valley-plan.js'
+import { continuousValleyEnd, internal, startOfLocalDay, valleyState } from './valley-window.js'
 
 /** Page size used when the plugin reads the Host task list. */
 export const LIST_LIMIT = 500
 
 /** Milliseconds in one day. */
 const DAY_MS = 86_400_000
-
-/**
- * Ceiling on the candidate seats one batch may plan into.
- *
- * Armed tasks block candidate seats, so the planner asks for more candidates
- * than the batch needs. This bounds that work when a queue holds hundreds of
- * tasks: beyond it, a shortfall is reported instead of scanning the horizon.
- */
-const MAX_CANDIDATE_SLOTS = 512
 
 /**
  * Bind the zone primitives the batch planner needs to one configured zone.
@@ -131,24 +122,18 @@ export function claimedInstants(tasks) {
  * @param {object} input - Seat-counting input.
  * @param {number} input.fromMs - First instant a start may occupy.
  * @param {number} input.toMs - Window end; seats must finish before it.
+ * @param {number} [input.windowStart] - Full window start, even when the lead moves fromMs forward.
+ * @param {number} [input.maxPerWindow] - Limit shared by all active batches in this window.
  * @param {number} input.staggerSeconds - Minimum spacing between two starts, in seconds.
  * @param {number} [input.minWindowRemainingSeconds] - Window tail kept clear, in seconds.
  * @param {ReadonlyArray<number>} [input.claimed] - Instants already taken by armed tasks.
  * @returns {number} Number of free seats; zero when the stretch is too short.
  */
 export function freeSeats(input) {
-  const staggerMs = Math.max(1000, Math.round(input.staggerSeconds * 1000))
-  const limitMs = Math.max(0, Math.round((input.minWindowRemainingSeconds ?? 0) * 1000))
   const taken = [...(input.claimed ?? [])].sort((left, right) => left - right)
-  if (!Number.isFinite(input.fromMs) || !Number.isFinite(input.toMs)) return 0
-  // The planner never schedules a start in the last `limitMs` of a window, so
-  // the seat grid has to stop there too.
-  const last = Math.min(input.toMs - 1, input.toMs - limitMs)
-  let free = 0
-  for (let at = input.fromMs; at <= last; at += staggerMs) {
-    if (isFree(at, taken, staggerMs)) free += 1
-  }
-  return free
+  let count = 0
+  for (const _ of freeStarts(input, taken)) count += 1
+  return count
 }
 
 /**
@@ -227,10 +212,16 @@ export function admissionRefusal(input) {
       }
     }
   }
-  // The snapshot carries the effective limit, including any panel override.
-  // A missing reading still leaves admission open.
-  if (input.budget?.dailyBudgetUsd > 0) {
-    const { dailyBudgetUsd, spentTodayUsd, averageRunCostUsd } = input.budget
+  const dailyBudgetUsd = config.dailyBudgetUsd ?? input.budget?.dailyBudgetUsd
+  if (dailyBudgetUsd > 0) {
+    const { spentTodayUsd, averageRunCostUsd } = input.budget ?? {}
+    if (!Number.isFinite(spentTodayUsd) || spentTodayUsd < 0) {
+      return {
+        code: 'budget_unavailable',
+        message: "Today's spend is unavailable. No new tasks were queued. Retry when the cost meter is available.",
+        dailyBudgetUsd,
+      }
+    }
     // The projection uses what past tasks actually cost. With no measurement
     // there is nothing to project with, so the only refusal left is the one fact
     // available: today's spend already reached the budget.
@@ -294,35 +285,25 @@ function isFree(candidate, taken, staggerMs) {
   return true
 }
 
-/**
- * Earliest start inside one planned slot that keeps the stagger distance from
- * every instant already taken.
- *
- * A planned slot is the start of a stretch of seats spaced `staggerMs` apart,
- * so the latest seat in it is one step before the slot end — and never inside
- * the window tail the capacity count already reserves. `freeSeats` and the
- * capacity report stop at `windowEnd - minWindowRemainingSeconds`, so a start
- * placed after that line would be a seat the panel never promised and the
- * planner could book more tasks than the window really holds.
- * @param {{at: number, windowEnd: number}} slot - Planned slot to place a start in.
- * @param {ReadonlyArray<number>} taken - Ascending taken instants.
- * @param {number} staggerMs - Minimum spacing between two starts.
- * @param {number} [limitMs] - Window tail kept clear, in milliseconds.
- * @returns {number | null} Free instant, or null when the slot is full.
- */
-function freeStartIn(slot, taken, staggerMs, limitMs = 0) {
-  const tailMs = Math.max(staggerMs, Number.isFinite(limitMs) ? limitMs : 0)
-  const last = Math.min(slot.windowEnd - 1, slot.windowEnd - tailMs)
-  let candidate = slot.at
-  for (let attempt = 0; attempt <= taken.length; attempt++) {
-    if (candidate > last) return null
-    if (isFree(candidate, taken, staggerMs)) return candidate
-    const index = lowerBound(taken, candidate)
-    candidate = index < taken.length
-      ? Math.max(candidate + staggerMs, taken[index] + staggerMs)
-      : candidate + staggerMs
+/** Count active starts across the entire half-open window, including earlier batches. */
+function remainingWindowSlots(taken, start, end, limit) {
+  if (!(limit > 0)) return Infinity
+  const occupied = lowerBound(taken, end) - lowerBound(taken, start)
+  return Math.max(0, limit - occupied)
+}
+
+/** The panel and the planner walk the same grid and stop at the same tail. */
+function *freeStarts(input, taken) {
+  const { fromMs, toMs, windowStart = fromMs, maxPerWindow } = input
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return
+  const stagger = Math.max(1000, Math.round(input.staggerSeconds * 1000))
+  const tail = Math.max(1, Math.round((input.minWindowRemainingSeconds ?? 0) * 1000))
+  let available = remainingWindowSlots(taken, windowStart, toMs, maxPerWindow)
+  for (let at = fromMs; available > 0 && at <= toMs - tail; at += stagger) {
+    if (!isFree(at, taken, stagger)) continue
+    available -= 1
+    yield at
   }
-  return null
 }
 
 /**
@@ -350,48 +331,15 @@ function mergeSorted(left, right) {
  */
 function seatIsUsable(at, options) {
   if (at < options.earliest) return false
-  const span = valleyState(at, options.windows, options.timeZone)
-  if (span === null) return false
-  // The seat must still be able to start before the window has to wind down.
-  if (at > Math.min(span.end - 1, span.end - options.limitMs)) return false
-  return isFree(at, options.taken, options.staggerMs)
-}
-
-/**
- * Find the first free seat on the task's own stagger grid at or after an instant.
- *
- * A resumed task keeps the rhythm it was planned with: starting the search at its
- * own instant and stepping by the stagger means a displaced task lands on the next
- * grid seat inside the same window, not on a grid that a later batch re-anchored.
- * @param {number} fromMs - First instant to consider.
- * @param {object} options - Admission windows, lead time, and claimed instants.
- * @returns {{at: number, windowStart: number, windowEnd: number} | null} Free seat, or null when the horizon has none.
- */
-function nextSeat(fromMs, options) {
-  const { windows, timeZone, limitMs, staggerMs, taken, earliest } = options
-  const horizonEnd = fromMs + MAX_HORIZON_WINDOWS * DAY_MS
-  let candidate = Math.max(fromMs, earliest)
-  while (candidate <= horizonEnd) {
-    const span = valleyState(candidate, windows, timeZone)
-    if (span === null) {
-      const next = nextValleyStart(candidate, windows, timeZone, 0)
-      if (next === null) return null
-      candidate = next.start
-      continue
-    }
-    const latest = Math.min(span.end - 1, span.end - limitMs)
-    if (candidate > latest) {
-      const next = nextValleyStart(span.end, windows, timeZone, 0)
-      if (next === null) return null
-      candidate = next.start
-      continue
-    }
-    if (isFree(candidate, taken, staggerMs)) {
-      return { at: candidate, windowStart: span.start, windowEnd: span.end }
-    }
-    candidate += staggerMs
+  if (options.limitMs > 2 * DAY_MS) return false
+  const until = at + Math.max(1, options.limitMs)
+  const end = continuousValleyEnd(at, until, options.windows, options.timeZone)
+  if (end === null || end < until) return false
+  if (options.maxPerWindow > 0) {
+    const span = valleyState(at, options.windows, options.timeZone)
+    if (!span || !remainingWindowSlots(options.taken, span.start, span.end, options.maxPerWindow)) return false
   }
-  return null
+  return isFree(at, options.taken, options.staggerMs)
 }
 
 /**
@@ -413,7 +361,8 @@ function nextSeat(fromMs, options) {
  * @param {number} input.minWindowRemainingSeconds - Time that must stay after the last start.
  * @param {number} input.maxPerWindow - Per-window cap; zero derives it from the window length.
  * @param {ReadonlyArray<number>} [input.claimed] - Instants held by active tasks other than these.
- * @param {ReadonlyArray<{id: string, scheduledAt?: string}>} input.tasks - Paused tasks in resume order.
+ * @param {ReadonlyArray<{id: string, scheduledAt?: string}>} input.tasks - Tasks in processing order.
+ * @param {boolean} [input.reserveExisting] - Protect valid armed tasks when repairing the queue.
  * @returns {{kept: Array<{id: string, at: number}>,
  *   placed: Array<{id: string, at: number, windowStart: number, windowEnd: number, previousAt: number | null}>,
  *   rejected: Array<{id: string, reason: string}>}} Seats kept as-is, seats moved, and tasks that found no seat.
@@ -428,38 +377,33 @@ export function planResume(input) {
   // in the queue a few seconds out should not be nudged just because a repair ran.
   // Callers that only mean "must still be in the future" pass their own floor.
   const keepFrom = Number.isFinite(input.keepFromMs) ? input.keepFromMs : earliest
-  // The wind-down margin exists so a task is not *placed* so late in a window that
-  // it starts in the valley and finishes in the peak. It says nothing about a seat
-  // that is already occupied: a task due in thirty seconds is in the valley now, and
-  // pushing it to the next window would delay real work to satisfy a planning rule.
-  // Callers that only want genuinely unusable seats fixed pass 0 here.
-  const keepLimitMs = Number.isFinite(input.keepLimitMs) ? Math.max(0, Math.round(input.keepLimitMs)) : limitMs
   let taken = [...(input.claimed ?? [])].sort((left, right) => left - right)
   const kept = []
   const placed = []
   const rejected = []
-  for (const task of input.tasks) {
-    const at = Date.parse(task.scheduledAt ?? '')
-    const usable = Number.isFinite(at) && seatIsUsable(at, {
-      windows: input.windows, timeZone: input.timeZone, earliest: keepFrom, limitMs: keepLimitMs, staggerMs, taken,
-    })
-    if (usable) {
-      kept.push({ id: task.id, at })
-      taken = mergeSorted(taken, [at])
-      continue
-    }
+  const keep = ({ task, at }) => {
+    if (!Number.isFinite(at) || !seatIsUsable(at, {
+      windows: input.windows, timeZone: input.timeZone, earliest: keepFrom, limitMs, staggerMs, taken,
+      maxPerWindow: input.maxPerWindow,
+    })) return false
+    kept.push({ id: task.id, at })
+    taken = mergeSorted(taken, [at])
+    return true
+  }
+  // Repair protects existing reservations. A user resuming paused tasks still
+  // controls the order in which they reclaim available seats.
+  const entries = input.tasks.map(task => ({ task, at: Date.parse(task.scheduledAt ?? '') }))
+  const pending = input.reserveExisting ? entries.filter(entry => !keep(entry)) : entries
+  for (const entry of pending) {
+    if (!input.reserveExisting && keep(entry)) continue
+    const { task, at } = entry
     // Search from the task's own instant when it is still ahead of us, so a
     // displaced task slips to the next seat instead of jumping backwards.
-    const floor = Number.isFinite(at) ? Math.max(input.nowMs, at) : input.nowMs
-    const seat = nextSeat(floor, {
-      windows: input.windows,
-      timeZone: input.timeZone,
-      earliest,
-      limitMs,
-      staggerMs,
-      taken,
-    })
-    if (seat === null) {
+    const [seat] = planAroundClaims({
+      ...input, count: 1, claimed: taken, minLeadSeconds: 0,
+      nowMs: Number.isFinite(at) ? Math.max(earliest, at) : earliest,
+    }).slots
+    if (!seat) {
       rejected.push({ id: task.id, reason: 'capacity_exceeded' })
       continue
     }
@@ -473,30 +417,6 @@ export function planResume(input) {
     taken = mergeSorted(taken, [seat.at])
   }
   return { kept, placed, rejected }
-}
-/**
- * Candidate start slots for one batch, at most `maxPerWindow` per window.
- * @param {object} plannerInput - Planner arguments (zone context included).
- * @param {number} wanted - Tasks the batch wants to place.
- * @returns {{slots: Array<{at: number, windowStart: number, windowEnd: number}>, shortfall: number}} Candidate slots.
- */
-function buildCandidateSlots(plannerInput, wanted) {
-  const plan = planBatch({ ...plannerInput, count: Math.max(1, wanted) })
-  if (plannerInput.maxPerWindow <= 0) return plan
-  // The planner spends a window's cap on the first window it meets, so a capped
-  // batch would stop early. Re-plan uncapped over the horizon and keep the first
-  // `maxPerWindow` seats of each window instead.
-  if (plan.shortfall === 0) return plan
-  const horizon = planBatch({ ...plannerInput, count: Math.max(1, wanted) * 8, maxPerWindow: 0 })
-  const used = new Map()
-  const capped = []
-  for (const slot of horizon.slots) {
-    const count = used.get(slot.windowStart) ?? 0
-    if (count >= plannerInput.maxPerWindow) continue
-    used.set(slot.windowStart, count + 1)
-    capped.push(slot)
-  }
-  return { ...plan, slots: capped }
 }
 
 /**
@@ -517,95 +437,36 @@ function buildCandidateSlots(plannerInput, wanted) {
  * @param {ReadonlyArray<number>} [input.claimed] - Instants already used by pending tasks.
  * @returns {{slots: Array<{at: number, windowStart: number, windowEnd: number}>,
  *   windows: Array<{start: number, end: number, capacity: number}>, shortfall: number}}
- *   Planned slots in start order, the windows they use with the number of batch tasks each takes,
+ *   Planned slots in start order, the windows they use with the seats still free,
  *   and how many tasks did not fit.
  */
 export function planAroundClaims(input) {
-  const staggerMs = Math.max(1000, Math.round(input.staggerSeconds * 1000))
-  const claimed = [...(input.claimed ?? [])].sort((left, right) => left - right)
   const wanted = Math.max(0, Math.round(input.count))
-  const plannerInput = {
-    nowMs: input.nowMs,
-    windows: input.windows,
-    ...zoneContext(input.timeZone),
-    staggerSeconds: input.staggerSeconds,
-    minLeadSeconds: input.minLeadSeconds,
-    minWindowRemainingSeconds: input.minWindowRemainingSeconds,
-    maxPerWindow: input.maxPerWindow,
-  }
-  let taken = claimed
-  const accepted = []
-  let shortfall = 0
-  // The window tail the planner keeps clear. The seat placement below and the
-  // capacity report at the end must share it, or the batch books seats the
-  // report says do not exist.
-  const limitMs = Math.max(1, Math.round(input.minWindowRemainingSeconds * 1000))
-  // One call yields every span the horizon covers, so the batch can fill the
-  // gaps of the first window before moving on to the next one. Armed tasks can
-  // block the seats the batch was planned into, so more candidate slots are
-  // requested than the batch needs: without them the greedy loop below would run
-  // out of spans and report a shortfall while the next window still had room.
-  const candidates = Math.min(wanted + claimed.length, MAX_CANDIDATE_SLOTS)
-  const plan = buildCandidateSlots(plannerInput, Math.max(wanted, candidates))
-  // A span yields a fresh seat on every query, so the same window can keep
-  // offering room after the batch already took its share. The cap has to be
-  // enforced here as well, or `maxPerWindow` only shapes the candidate list.
-  const perWindowCap = Number.isFinite(input.maxPerWindow) && input.maxPerWindow > 0
-    ? Math.max(1, Math.round(input.maxPerWindow))
-    : Number.POSITIVE_INFINITY
-  const usedPerWindow = new Map()
-
-  for (let index = 0; index < wanted; index++) {
-    let placed = null
-    for (const span of plan.slots) {
-      if ((usedPerWindow.get(span.windowStart) ?? 0) >= perWindowCap) continue
-      const start = freeStartIn(span, taken, staggerMs, limitMs)
-      if (start === null) continue
-      placed = { at: start, windowStart: span.windowStart, windowEnd: span.windowEnd }
-      break
+  const slots = []
+  const windows = []
+  if (!wanted) return { slots, windows, shortfall: 0 }
+  let taken = [...(input.claimed ?? [])].sort((left, right) => left - right)
+  // Ask for one anchor per window. A single crowded or very long window must
+  // never use up the search horizon before we see the next available one.
+  const anchors = planWindows({
+    ...input, ...zoneContext(input.timeZone),
+    count: MAX_HORIZON_WINDOWS, maxPerWindow: 1,
+  })
+  for (const { at, windowStart, windowEnd } of anchors) {
+    const span = { ...input, windowStart, fromMs: at, toMs: windowEnd }
+    const starts = []
+    let capacity = 0
+    for (const start of freeStarts(span, taken)) {
+      if (slots.length === wanted) {
+        capacity += 1
+      } else {
+        slots.push({ at: start, windowStart, windowEnd })
+        starts.push(start)
+      }
     }
-    if (placed === null) {
-      shortfall = wanted - index
-      break
-    }
-    accepted.push(placed)
-    usedPerWindow.set(placed.windowStart, (usedPerWindow.get(placed.windowStart) ?? 0) + 1)
-    taken = mergeSorted(taken, [placed.at])
+    windows.push({ start: windowStart, end: windowEnd, capacity })
+    if (slots.length === wanted) break
+    taken = mergeSorted(taken, starts)
   }
-
-  // Report what is really left: for every window up to the one this batch last
-// uses, count the seats still free once the batch and the armed tasks hold
-// theirs. Counting starts at the earliest candidate slot of the window, so a
-// window we are already inside reports only its remaining seats.
-//
-// The extra candidates requested above exist to walk past blocked seats, not to
-// book windows the batch never reaches, so the report stops at the last used
-// window: without that trim a two-task batch that fits today still announced
-// tomorrow as one of "the windows it uses". Windows before the last one stay in
-// the report even when they took nothing, which is what lets a saturated window
-// show up as full instead of vanishing.
-const spans = new Map()
-for (const span of plan.slots) {
-  if (!spans.has(span.windowStart)) spans.set(span.windowStart, span)
-}
-const ordered = [...spans.keys()]
-const lastUsed = accepted.length === 0
-  ? -1
-  : ordered.lastIndexOf(accepted[accepted.length - 1].windowStart)
-const reportStarts = ordered.slice(0, Math.max(0, lastUsed) + 1)
-const windows = []
-for (const start of reportStarts) {
-  const span = spans.get(start)
-  // A capped window that already took its share has nothing left to offer, no
-  // matter how many seats the clock still holds.
-  const takenByCap = usedPerWindow.get(start) ?? 0
-  let free = 0
-  const last = Math.min(span.windowEnd - 1, span.windowEnd - limitMs)
-  for (let at = span.at; at <= last; at += staggerMs) {
-    if (isFree(at, taken, staggerMs)) free += 1
-  }
-  if (Number.isFinite(perWindowCap)) free = Math.min(free, Math.max(0, perWindowCap - takenByCap))
-  windows.push({ start: span.windowStart, end: span.windowEnd, capacity: free })
-}
-return { slots: accepted, windows, shortfall }
+  return { slots, windows, shortfall: wanted - slots.length }
 }

@@ -8,8 +8,7 @@
  * configured prefix so `valley_queue` can list the queue without extra state.
  */
 import {
-  clockText, formatLocal, internal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
-  wallTimeToUtc, zoneClock,
+  clockText, continuousValleyEnd, formatLocal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
 } from './src/valley-window.js'
 import {
   admissionRefusal, affordableTasks, claimedInstants, createdToday, freeSeats, isQueuedTask, LIST_LIMIT,
@@ -48,6 +47,17 @@ const MAX_TITLE_LENGTH = 120
 /** The live config survives price refreshes and belongs to just one plugin instance. */
 const budgetOverrides = new WeakMap()
 
+// Tool calls, panel requests and automatic repair share a Host schedule. Read
+// its current occupancy only after the previous write has finished, even if
+// that write rejected. Separate plugin contexts do not block one another.
+const pendingWrites = new WeakMap()
+function serializeWrite(ctx, operation) {
+  const previous = pendingWrites.get(ctx) ?? Promise.resolve()
+  const result = previous.then(operation)
+  pendingWrites.set(ctx, result.then(() => {}, () => {}))
+  return result
+}
+
 /**
  * Effective budget values: overrides take precedence over config.
  * @param {object} config - Resolved configuration.
@@ -73,7 +83,7 @@ const DEFAULT_CONFIG = {
   maxQueued: 40,
   maxTasksPerDay: 0,
   dailyBudgetUsd: 0,
-  windowEndReminder: true,
+  windowEndReminder: false,
   // Re-seat queued tasks whose instant is no longer usable as soon as the
   // plugin starts: a Host that slept through an instant, or a price sheet that
   // moved a window, leaves armed tasks that would never run off-peak.
@@ -97,8 +107,8 @@ const DEFAULT_CONFIG = {
   defaultPermission: '',
 }
 
-/** How often the plugin checks whether a valley window ended. */
-const REMINDER_TICK_MS = 60_000
+/** Only the final five minutes of an uninterrupted off-peak period qualify. */
+const REMINDER_LEAD_MS = 5 * 60_000
 
 /**
  * Prefixes this Host has already titled tasks with, most recent last.
@@ -140,35 +150,77 @@ function dailyTally(config, nowMs, listed) {
 /** Preview and enqueue must use the same daily count, even after a cancellation. */
 function checkAdmission(config, tasks, batchSize, nowMs, budget) {
   return admissionRefusal({
-    config, tasks, batchSize, nowMs, budget,
+    config: { ...config, ...effectiveBudget(config) }, tasks, batchSize, nowMs, budget,
     createdToday: config.maxTasksPerDay > 0 ? dailyTally(config, nowMs, tasks).count : undefined,
   })
 }
 
-/**
- * Archive Sessions this plugin created but will never hand a task to.
- *
- * A pinned task needs a Session before the task can be armed, so a batch creates
- * them up front and deletes the task when arming fails. Deleting only the
- * schedule entry left those Sessions behind, one per failed attempt: the session
- * controller has no delete, so the archive is the disposal path the Host offers.
- * @param {object} ctx - Scoped plugin context.
- * @param {Iterable<string>} sessionIds - Sessions to archive.
- * @returns {Promise<string[]>} Session ids that were archived.
- */
+/** The preview horizon can exceed the configured size of one submission. */
+function batchLimits(count, maxTasksPerBatch) {
+  const requiredBatches = Math.ceil(count / maxTasksPerBatch)
+  return { maxTasksPerBatch, requiredBatches, requiresSplit: requiredBatches > 1 }
+}
+
+/** Stable one-based input positions distinguish identical titles across a partial result. */
+function batchOutcome(tasks, scheduled, reasonFor) {
+  const kept = new Set(scheduled.map(entry => entry.taskNumber))
+  const unscheduled = []
+  for (const [index, task] of tasks.entries()) {
+    const taskNumber = index + 1
+    if (kept.has(taskNumber)) continue
+    const reason = typeof reasonFor === 'function' ? reasonFor(index) : reasonFor
+    unscheduled.push({ taskNumber, title: task.title, reason })
+  }
+  return {
+    scheduled, scheduledCount: scheduled.length, unscheduled,
+    unscheduledCount: unscheduled.length, shortfall: unscheduled.length,
+  }
+}
+
+// A title prefix establishes schedule membership, never ownership of a
+// conversation. Lose the in-memory association on reload and keep the session.
+const preparedByHost = new WeakMap()
+function preparedSessions(ctx) {
+  if (!preparedByHost.has(ctx)) preparedByHost.set(ctx, new Map())
+  return preparedByHost.get(ctx)
+}
+
+/** Archive only unreferenced, explicitly blank and idle sessions we created. */
 async function discardSessions(ctx, sessionIds) {
   const archived = []
-  const registry = typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : undefined
-  if (typeof registry?.archiveSession !== 'function') return archived
-  for (const sessionId of sessionIds) {
-    if (typeof sessionId !== 'string' || sessionId === '') continue
-    try {
-      await registry.archiveSession(sessionId)
-      archived.push(sessionId)
-    } catch {
-      // Disposal is best effort: the caller's own failure is the answer, and a
-      // stray Session is better than a thrown error that hides it.
+  const candidates = new Set([...sessionIds].filter(id => typeof id === 'string' && id))
+  if (!candidates.size) return archived
+  try {
+    const registry = ctx.get?.('workspaceRegistry')
+    const controller = ctx.get?.('sessionController')
+    if (typeof registry?.archiveSession !== 'function' || typeof controller?.list !== 'function') return archived
+    const page = await ctx.schedule.list({ limit: LIST_LIMIT })
+    if (!Array.isArray(page?.items) || page.items.length >= LIST_LIMIT || page.total > page.items.length) return archived
+    for (const task of page.items) {
+      candidates.delete(task.target?.sessionId)
+      candidates.delete(task.lastDelivery?.targetSessionId)
     }
+    if (!candidates.size) return archived
+    // Never use cached receipts for a destructive decision.
+    const sessions = await controller.list({})
+    const items = sessions?.items ?? sessions?.sessions ?? sessions?.data?.items ?? sessions?.data?.sessions
+    if (!Array.isArray(items)) return archived
+    for (const id of candidates) {
+      const matches = items.filter(item => (item?.sessionId ?? item?.id) === id)
+      if (matches.length !== 1) continue
+      const item = matches[0]
+      const statuses = [item.status, item.state].filter(value => value != null)
+      if (item.blank !== true || statuses.some(value => value !== 'idle')) continue
+      if (item.running !== false && !(item.running == null && statuses.includes('idle'))) continue
+      try {
+        await registry.archiveSession(id)
+        archived.push(id)
+      } catch {
+        // A cleanup failure must not hide the outcome of cancellation or rollback.
+      }
+    }
+  } catch {
+    // Missing or stale host state is not evidence that a session is disposable.
   }
   return archived
 }
@@ -189,10 +241,10 @@ function workspaceRegistryOf(ctx) {
  * @returns {Array<{id: string, title: string, path: string}>} Known workspaces.
  */
 function listWorkspaces(ctx) {
-  const registry = workspaceRegistryOf(ctx)
-  if (typeof registry?.list !== 'function') return []
   let entries = []
   try {
+    const registry = workspaceRegistryOf(ctx)
+    if (typeof registry?.list !== 'function') return []
     entries = registry.list()
   } catch {
     return []
@@ -216,8 +268,12 @@ function listWorkspaces(ctx) {
  * @returns {string} The Host default directory, or '' when it cannot be read.
  */
 function defaultDirectoryOf(ctx) {
-  const workingDirectory = typeof ctx?.get === 'function' ? ctx.get('workingDirectory') : undefined
-  return typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : ''
+  try {
+    const workingDirectory = ctx?.get?.('workingDirectory')
+    return typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : ''
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -226,8 +282,11 @@ function defaultDirectoryOf(ctx) {
  * @returns {boolean} True when a directory picker is mounted.
  */
 function canPickDirectory(ctx) {
-  const picker = typeof ctx?.get === 'function' ? ctx.get('directoryPickerController') : undefined
-  return typeof picker?.pick === 'function'
+  try {
+    return typeof ctx?.get?.('directoryPickerController')?.pick === 'function'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -263,6 +322,36 @@ function ownershipPrefixes(config) {
   return unique
 }
 
+/** A page of finished or unrelated entries may hide active reservations. */
+async function readQueue(ctx, config) {
+  const prefixes = ownershipPrefixes(config)
+  let page = await ctx.schedule.list({ limit: LIST_LIMIT })
+  if (!Array.isArray(page?.items)) throw new Error('Schedule list unavailable')
+  const queued = []
+  const rememberPage = current => {
+    for (const task of queuedTasks(current, prefixes)) {
+      if (task.lastDelivery || task.status === 'ended') preparedByHost.get(ctx)?.delete(task.id)
+      queued.push(task)
+    }
+  }
+  rememberPage(page)
+  const total = page.total
+  let offset = page.items.length
+  if (!(total > offset)) return queued
+  const seen = new Set(page.items.map(task => task.id))
+  while (offset < total) {
+    page = await ctx.schedule.list({ limit: LIST_LIMIT, offset })
+    if (!page?.items?.length || (page.offset != null && page.offset !== offset) ||
+        (page.total != null && page.total !== total) || page.items.some(task => seen.has(task.id))) {
+      throw new Error('Schedule list incomplete or changed. Please retry.')
+    }
+    for (const task of page.items) seen.add(task.id)
+    rememberPage(page)
+    offset += page.items.length
+  }
+  return queued
+}
+
 /**
  * Remove whichever ownership prefix a title carries.
  * @param {unknown} title - Task title as the Host stores it.
@@ -289,9 +378,6 @@ function titleWithoutPrefix(title, prefixes) {
 function ownsTitle(title, config) {
   return isQueuedTask({ title }, ownershipPrefixes(config))
 }
-
-/** Windows that ended longer ago than this are not reminded (Host was asleep). */
-const REMINDER_MAX_LATENESS_MS = 4 * 60 * 60_000
 
 /**
  * Merge the row config with the defaults and validate every field.
@@ -348,7 +434,7 @@ function resolveConfig(raw) {
     maxQueued: Math.max(1, Math.round(number(merged.maxQueued, DEFAULT_CONFIG.maxQueued, 1))),
     maxTasksPerDay: Math.max(0, Math.round(number(merged.maxTasksPerDay, DEFAULT_CONFIG.maxTasksPerDay, 0))),
     dailyBudgetUsd: number(merged.dailyBudgetUsd, DEFAULT_CONFIG.dailyBudgetUsd, 0),
-    windowEndReminder: merged.windowEndReminder !== false,
+    windowEndReminder: merged.windowEndReminder === true,
     repairOnStart: merged.repairOnStart !== false,
     repairOnWindowChange: merged.repairOnWindowChange !== false,
     titlePrefix,
@@ -462,41 +548,31 @@ async function refreshConfig(ctx, target, base) {
  * @param {object} ctx - Scoped plugin context.
  * @param {object} target - Live configuration object.
  * @param {ReturnType<typeof resolveConfig>} base - Static configuration.
- * @returns {Promise<object>} Settles once the first derivation has been applied.
+ * @param {{manual?: boolean, onRefresh?: Function}} [options] - Callback after a successful price read.
+ * @returns {{ready: Promise<void>, tick: Function}} Initial load and a single refresh.
  */
 function startConfigRefresh(ctx, target, base, options = {}) {
-  // The price sheet can change while the plugin is running (the cost meter
-  // refetches it), and a task armed under yesterday's hours is not a scheduling
-  // preference - it is a billing mistake. So a tick that actually changes the
-  // hours re-seats whatever no longer lands in a valley window. The signature
-  // guards against sweeping every minute when nothing moved.
+  // Run the clock even when the price sheet stays the same. Only a changed
+  // signature or an initial load calls for a full repair.
   let signature = null
   // One derivation at a time: a slow price-sheet read must not let the next tick
   // start a parallel sweep over the same queue.
   let inFlight = false
+  let disposed = false
+  const isActive = () => !disposed
   const sync = async () => {
-    if (inFlight) return
+    if (disposed || inFlight) return
     inFlight = true
     try {
-      try {
-        await refreshConfig(ctx, target, base)
-      } catch {
-        return
-      }
+      await refreshConfig(ctx, target, base)
+      if (disposed) return
       const next = windowSignature(target)
-      if (signature === null) {
-        signature = next
-        return
-      }
-      if (next === signature) return
+      const initial = signature === null
+      const changed = !initial && next !== signature
       signature = next
-      if (typeof options.onWindowsChanged === 'function') {
-        try {
-          await options.onWindowsChanged()
-        } catch {
-          // A failed sweep must not stop the clock; the next change retries.
-        }
-      }
+      await options.onRefresh?.({ initial, changed, isActive })
+    } catch (error) {
+      debugReminder('window check failed', String(error))
     } finally {
       inFlight = false
     }
@@ -506,7 +582,10 @@ function startConfigRefresh(ctx, target, base, options = {}) {
     ctx.effect(() => {
       const timer = setInterval(sync, WINDOWS_REFRESH_MS)
       timer.unref?.()
-      return () => clearInterval(timer)
+      return () => {
+        disposed = true
+        clearInterval(timer)
+      }
     })
   }
   // The handle exposes one tick so the test suite can drive a price-sheet
@@ -525,8 +604,8 @@ function startConfigRefresh(ctx, target, base, options = {}) {
 function windowSignature(config) {
   const windows = Array.isArray(config.windows) ? config.windows : []
   return `${config.timeZone ?? ''}|${windows.map(window => [
-    `${window.start.hour}:${window.start.minute}`,
-    `${window.end.hour}:${window.end.minute}`,
+    clockText(window.start),
+    clockText(window.end),
     (window.weekdays ?? []).join('.'),
     // Dated windows carry their holidays in the signature too: adding or
     // removing one changes which seats exist, so the seats have to be re-planned.
@@ -547,17 +626,15 @@ function windowInfo(config, nowMs, claimed = []) {
   const nextEnd = next === null
     ? null
     : (valleyState(next.start + 1, config.windows, config.timeZone)?.end ?? next.start)
-  const perWindowCap = config.maxPerWindow > 0 ? config.maxPerWindow : Number.POSITIVE_INFINITY
-  // Report the seats a new task can really take, not the length of the window:
-  // armed tasks already hold their instants, and counting them again would
-  // promise room the next enqueue cannot deliver.
-  const capacityFrom = (startMs, endMs) => Math.min(perWindowCap, freeSeats({
+  const capacityFrom = (startMs, endMs) => freeSeats({
+    windowStart: startMs,
+    maxPerWindow: config.maxPerWindow,
     fromMs: Math.max(startMs, nowMs + config.minLeadSeconds * 1000),
     toMs: endMs,
     staggerSeconds: config.staggerSeconds,
     minWindowRemainingSeconds: config.minWindowRemainingSeconds,
     claimed,
-  }))
+  })
   return {
     nowUtc: new Date(nowMs).toISOString(),
     nowLocal: formatLocal(nowMs, config.displayZone),
@@ -594,6 +671,7 @@ function windowInfo(config, nowMs, claimed = []) {
       staggerSeconds: config.staggerSeconds,
       minLeadSeconds: config.minLeadSeconds,
       minWindowRemainingSeconds: config.minWindowRemainingSeconds,
+      maxTasks: config.maxTasks,
       maxPerWindow: config.maxPerWindow,
       maxQueued: config.maxQueued,
       maxTasksPerDay: config.maxTasksPerDay,
@@ -616,7 +694,7 @@ function windowInfo(config, nowMs, claimed = []) {
       endsAtUtc: new Date(current.end).toISOString(),
       endsAtLocal: formatLocal(current.end, config.displayZone),
       secondsRemaining: Math.max(0, Math.round((current.end - nowMs) / 1000)),
-      capacityRemaining: capacityFrom(nowMs, current.end),
+      capacityRemaining: capacityFrom(current.start, current.end),
     },
     nextValley: next === null ? null : {
       startUtc: new Date(next.start).toISOString(),
@@ -726,9 +804,8 @@ function renderJson(_args, value) {
  * Read the optional `costMeter` service for today's spend and a per-task
  * estimate.
  *
- * The service is looked up at call time rather than declared as a dependency so
- * the queue keeps working on a Host without the cost-meter plugin. Any failure
- * degrades to "no budget information", never to a refused batch.
+ * A missing ledger matters only when the effective daily limit is positive.
+ * A missing history estimate never invalidates a readable daily total.
  *
  * The per-task estimate is measured, never configured: it is the average of what
  * the most recent five delivered tasks actually cost. A Host that has not run
@@ -738,11 +815,12 @@ function renderJson(_args, value) {
  * @param {object} ctx - Scoped plugin context.
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
  * @param {ReadonlyArray<object>} [tasks] - Queued tasks, for their delivered Sessions.
+ * @param {Promise<object>} [sample] - Shared receipt lookup for this response only.
  * @returns {Promise<{spentTodayUsd: number, dailyBudgetUsd: number, remainingUsd: number,
  *   averageRunCostUsd: number | null, runSamples: number,
  *   affordableTasks: number | null} | null>} Budget snapshot, or null when unavailable or disabled.
  */
-async function readBudget(ctx, config, tasks = []) {
+async function readBudget(ctx, config, tasks = [], sample) {
   const eff = effectiveBudget(config)
   if (!(eff.dailyBudgetUsd > 0)) return null
   try {
@@ -750,9 +828,14 @@ async function readBudget(ctx, config, tasks = []) {
     if (costMeter === undefined || typeof costMeter.getState !== 'function') return null
     const state = await costMeter.getState()
     const spent = state?.today?.cost
-    if (typeof spent !== 'number' || !Number.isFinite(spent)) return null
+    if (!Number.isFinite(spent) || spent < 0) return null
     const remainingUsd = Math.max(0, eff.dailyBudgetUsd - spent)
-    const history = averageTaskCost(await readSessionTraces(ctx), deliveredSessionIds(tasks))
+    let history = null
+    try {
+      history = (await (sample ?? taskHistory(ctx, tasks))).history
+    } catch {
+      // Only the projection is unavailable. The daily total can still be checked.
+    }
     const averageRunCostUsd = history === null ? null : history.costUsd
     return {
       spentTodayUsd: spent,
@@ -772,73 +855,18 @@ async function readBudget(ctx, config, tasks = []) {
   }
 }
 
-/**
- * Find the end of the most recent configured window that has already ended.
- * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
- * @param {number} nowMs - Current instant.
- * @returns {number | null} Most recent past window end, or null when none exists.
- */
-function mostRecentWindowEnd(config, nowMs) {
-  const today = zoneClock(nowMs, config.timeZone)
-  let latest = null
-  for (const window of config.windows) {
-    for (const back of [-1, 0]) {
-      const day = internal.civilDay(today.year, today.month, today.day, back)
-      if (window.weekdays.length > 0 && !window.weekdays.includes(day.weekday)) continue
-      const start = wallTimeToUtc({ ...day, ...window.start }, config.timeZone)
-      const sameDayEnd = wallTimeToUtc({ ...day, ...window.end }, config.timeZone)
-      const end = sameDayEnd > start
-        ? sameDayEnd
-        : wallTimeToUtc({ ...internal.civilDay(day.year, day.month, day.day, 1), ...window.end }, config.timeZone)
-      if (end <= nowMs && (latest === null || end > latest)) latest = end
-    }
+/** Only explicit, consistent signs of running work justify a queued message. */
+function runningSessionIds(page) {
+  const items = page?.sessions ?? page?.items ?? page?.data?.sessions ?? page?.data?.items
+  const ids = new Set()
+  for (const item of Array.isArray(items) ? items : []) {
+    const id = item?.sessionId ?? item?.id
+    if (typeof id !== 'string' || !id || item.running === false || item.blank === true) continue
+    const status = item.status ?? item.state
+    if (status === 'running' || status === 'agent-busy' || status === 'busy' ||
+        (status == null && item.running === true)) ids.add(id)
   }
-  return latest
-}
-
-/**
- * Which Sessions are working right now, from one `session.list` page.
- *
- * The controller reports a per-Session `status`; anything other than an idle
- * status means the turn is still going and the Session can still wrap up.
- * @param {unknown} page - `session.list` result.
- * @returns {{running: string[], idle: string[]}} Session ids grouped by state.
- */
-function summarizeSessions(page) {
-  const list = page?.sessions ?? page?.items ?? page?.data?.sessions ?? page?.data?.items
-  const sessions = Array.isArray(list) ? list : []
-  const running = []
-  const idle = []
-  for (const session of sessions) {
-    const id = session?.sessionId ?? session?.id
-    if (typeof id !== 'string') continue
-    const status = session?.status ?? session?.state
-    // A Session with no reported status is not known to be working: a stray
-    // reminder into a finished Session would bill the user for nothing.
-    if (status === 'running' || status === 'agent-busy' || status === 'busy') running.push(id)
-    else idle.push(id)
-  }
-  return { running, idle }
-}
-
-/**
- * Rebuild the window that ends exactly at `endMs`.
- *
- * `valleyState(endMs - 1)` is the wrong tool here: an inclusive end such as
- * 00:00–00:00 makes every instant part of some window, so the closed window has
- * to be found by matching its exclusive end instead.
- * @param {number} endMs - Instant that closed a window.
- * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
- * @returns {{start: number, end: number} | null} The closed window, or null when none ends there.
- */
-function windowSpanEndingAt(endMs, config) {
-  for (const window of config.windows) {
-    for (const back of [-2, -1, 0]) {
-      const span = internal.windowSpan(endMs, window, back, config.timeZone)
-      if (span !== null && span.end === endMs) return span
-    }
-  }
-  return null
+  return ids
 }
 
 /** Opt-in tracing for the window-end reminder; set VALLEY_DEBUG=1 to see it. */
@@ -846,96 +874,106 @@ function debugReminder(...args) {
   if (process.env.VALLEY_DEBUG === '1') console.log('[valley-debug]', ...args)
 }
 
-/**
- * Tell the Sessions started by this window's tasks that the window ended.
- *
- * Delivery only: the reminder is queued into each Session's inbox and never
- * interrupts a running turn. Failures are best effort and stay quiet.
- * @param {object} ctx - Scoped plugin context.
- * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
- * @param {number} endMs - End of the window that just closed.
- * @returns {Promise<void>} Resolves after every reminder was attempted.
- */
-async function remindWindowEnd(ctx, config, endMs) {
-  const span = windowSpanEndingAt(endMs, config)
-  if (span === null) return
+// The first price poll at or after T−5 minutes has one polling interval to
+// deliver. A sleeping Host must not send a last-second or post-peak message.
+function reminderDue(endMs, time) {
+  const remaining = endMs - time
+  return remaining <= REMINDER_LEAD_MS && remaining > REMINDER_LEAD_MS - WINDOWS_REFRESH_MS
+}
+
+/** Send at most one non-interrupting request per live session and closing time. */
+async function remindWindowEnd(ctx, config, queued, endMs, sent, now, isActive) {
   const controller = ctx.get?.('sessionController')
-  if (controller === undefined || typeof controller.prompt !== 'function' || typeof controller.list !== 'function') return
-  let page
-  try {
-    page = await ctx.schedule.list({ limit: 500 })
-  } catch {
-    return
-  }
-  debugReminder('list', JSON.stringify({ hasList: typeof controller.list, hasPrompt: typeof controller.prompt }))
-  // Only Sessions that are still working are worth interrupting with a notice:
-  // a Session that already answered has nothing left to wrap up. When the Host
-  // cannot report Session states the reminder stays best effort: an extra nudge
-  // costs a little, a missing one costs the user the wrap-up window.
-  let running = null
-  try {
-    const sessions = summarizeSessions(await controller.list({})).running
-    if (sessions.length > 0) running = new Set(sessions)
-  } catch {
-    running = null
-  }
-  const sessionIds = new Set()
-  for (const task of page.items) {
-    if (!ownsTitle(task?.title, config)) continue
+  if (typeof controller?.prompt !== 'function' || typeof controller.list !== 'function') return
+  const targets = new Set()
+  for (const task of queued) {
     const delivery = task.lastDelivery
-    if (typeof delivery?.scheduledAt !== 'string' || typeof delivery.targetSessionId !== 'string') continue
-    const deliveredAt = Date.parse(delivery.scheduledAt)
-    if (!(deliveredAt >= span.start && deliveredAt < span.end)) continue
-    if (running !== null && !running.has(delivery.targetSessionId)) continue
-    sessionIds.add(delivery.targetSessionId)
+    const id = delivery?.targetSessionId
+    if (typeof id !== 'string' || !id || targets.has(id) || sent.has(id)) continue
+    const at = Date.parse(delivery.deliveredAt ?? delivery.scheduledAt)
+    if (!Number.isFinite(at) || at > now()) continue
+    // Sessions started before an adjoining midnight still belong to this run.
+    if (continuousValleyEnd(at, endMs, config.windows, config.timeZone) === endMs) targets.add(id)
   }
-  debugReminder('targets', JSON.stringify({ targets: [...sessionIds], running: running === null ? null : [...running] }))
-  if (sessionIds.size === 0) return
+  if (targets.size === 0) return
+  const running = runningSessionIds(await controller.list({}))
   const text = [
-    `【谷价】谷价窗口已结束（${formatLocal(span.end, config.displayZone)}）。`,
-    '本窗口由谷价队列启动的会话从此刻起按峰价计费：请尽快收尾当前工作，不要开启新的长任务！',
-    '若还需要继续，请简要说明当前进度，等用户确认后再继续。',
-  ].join('')
-  for (const sessionId of sessionIds) {
+    `【谷价】本次谷价时段将于 ${formatLocal(endMs, config.displayZone)} 结束。`,
+    '请优先完成当前步骤，保存工作成果，暂缓新的长任务。',
+    '如果无法及时完成，请记录当前进度和剩余工作。',
+  ].join('\n')
+  for (const sessionId of targets) {
+    if (!running.has(sessionId)) continue
+    // Listing sessions and prompting earlier targets can outlast the window.
+    const time = now()
+    if (!isActive() || !reminderDue(endMs, time)) return
+    if (sent.has(sessionId)) continue
+    sent.add(sessionId) // A timeout may still mean the Host accepted the request.
     try {
       await controller.prompt({
-        requestId: `valley-reminder-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        requestId: `valley-reminder-${endMs}-${sessionId}`,
         sessionId,
         mode: 'queue',
         content: [{ type: 'text', text }],
-      }, AbortSignal.timeout(15_000))
+      }, AbortSignal.timeout(Math.min(15_000, endMs - time)))
       debugReminder('prompted', sessionId)
     } catch (error) {
       debugReminder('prompt failed', sessionId, String(error))
-      // A closed, archived, or restarting Session must not break the others.
     }
   }
 }
 
 /**
- * Poll for valley-window ends and remind the affected Sessions once each.
- *
- * State is in memory only: a plugin reload primes the latest end without
- * reminding, so restarting never replays an old window.
- * @param {object} ctx - Scoped plugin context.
- * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
+ * Run on the price refresh clock, after applying the latest hours. Queue repair
+ * is independent of the optional message. Late loads never replay a notice.
  */
-function startWindowEndReminder(ctx, config) {
-  if (!config.windowEndReminder || typeof ctx.effect !== 'function') return
-  let lastEnd = mostRecentWindowEnd(config, Date.now())
-  const tick = () => {
-    const now = Date.now()
-    const end = mostRecentWindowEnd(config, now)
-    if (end === null || (lastEnd !== null && end <= lastEnd)) return
-    lastEnd = end
-    if (now - end > REMINDER_MAX_LATENESS_MS) return
-    void remindWindowEnd(ctx, config, end)
+function createWindowMonitor(ctx, config, now = Date.now) {
+  const startedAt = now()
+  const notices = new Map()
+  let expectedEnd = null
+  return async ({ initial = false, changed = false, isActive = () => true } = {}) => {
+    const time = now()
+    for (const end of notices.keys()) if (end <= time) notices.delete(end)
+    const { windows, timeZone } = config
+    if (!windows.length) {
+      expectedEnd = null
+      return
+    }
+    const margin = Math.round(config.minWindowRemainingSeconds * 1000)
+    // Look one poll ahead so a task just inside the margin can be moved in time.
+    // No single daily or cross-midnight rule spans more than two local days.
+    const lookahead = Math.min(2 * 86_400_000, Math.max(REMINDER_LEAD_MS, margin + WINDOWS_REFRESH_MS))
+    const end = continuousValleyEnd(time, time + lookahead, windows, timeZone)
+    const closing = end !== null && end <= time + lookahead && !valleyState(end, windows, timeZone)
+    const crossed = expectedEnd !== null && expectedEnd <= time && !valleyState(expectedEnd, windows, timeZone)
+    const protectTail = closing && end - time <= margin + WINDOWS_REFRESH_MS
+    const dueEnd = crossed ? expectedEnd : (protectTail ? end : null)
+    const sweep = (initial && config.repairOnStart) || (changed && config.repairOnWindowChange)
+    const notify = config.windowEndReminder && closing && config.peakSource !== 'unavailable'
+      && startedAt <= end - REMINDER_LEAD_MS && reminderDue(end, time)
+    if (sweep || dueEnd !== null || notify) {
+      const queued = await serializeWrite(ctx, async () => {
+        if (!isActive()) return null
+        const tasks = await readQueue(ctx, config)
+        if (!isActive()) return null
+        if (sweep || dueEnd !== null) {
+          const report = await repairSeats(ctx, config, {
+            queued: tasks, nowMs: now(), closingEnd: sweep ? null : dueEnd, isActive,
+          })
+          noteRepair(config, report)
+        }
+        return tasks
+      })
+      if (!queued) return
+      expectedEnd = end
+      if (notify && isActive() && reminderDue(end, now())) {
+        if (!notices.has(end)) notices.set(end, new Set())
+        await remindWindowEnd(ctx, config, queued, end, notices.get(end), now, isActive)
+      }
+    } else {
+      expectedEnd = end
+    }
   }
-  ctx.effect(() => {
-    const timer = setInterval(tick, REMINDER_TICK_MS)
-    timer.unref?.()
-    return () => clearInterval(timer)
-  })
 }
 
 /** Largest JSON body one panel request may carry. */
@@ -987,6 +1025,173 @@ async function readJsonBody(req) {
   return text.trim() === '' ? {} : JSON.parse(text)
 }
 
+/** Format one schedule snapshot. The panel and valley_queue use the same projection. */
+function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
+  const summary = { ...queueSummary(ours, config.maxQueued), budget: null }
+  const next = config.windows.length && summary.active < config.maxQueued
+    ? planAroundClaims({ ...config, nowMs: now, count: 1, claimed }).slots[0] ?? null
+    : null
+  const items = ours
+    .filter(task => args?.active === false || task.status === 'active')
+    .map(task => {
+      const pin = parsePin(task.title)
+      const item = {
+        id: task.id,
+        title: pin.title,
+        status: task.status,
+        scheduledAt: task.scheduledAt,
+        scheduledAtLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
+        createdAt: task.createdAt ?? null,
+        lastDelivery: task.lastDelivery ?? null,
+        agentPreset: task.target?.create?.agentPreset ?? null,
+        cwd: task.target?.create?.cwd ?? null,
+        // A task that pins a model or a permission runs in a Session the
+        // queue created up front, so the pins survive in the title and the
+        // Session is known even before the task fires.
+        model: pin.model,
+        permission: pin.permission,
+        sessionId: task.target?.sessionId ?? null,
+      }
+      // A fired task never comes back to the queue, so its only durable
+      // trace is the Host delivery receipt: the Session it started and when
+      // the inbox accepted it. Without this an ended task looks like it
+      // vanished. Delivery proves the message was delivered, not that the
+      // Session finished — `receipt` is what says whether it did.
+      if (typeof task.lastDelivery?.deliveredAt === 'string') {
+        item.delivery = {
+          deliveredAt: task.lastDelivery.deliveredAt,
+          deliveredAtLocal: formatLocal(Date.parse(task.lastDelivery.deliveredAt), config.displayZone),
+          targetSessionId: task.lastDelivery.targetSessionId ?? null,
+        }
+      }
+      // The panel asks for `detail` so a user can read what a task will do
+      // before it fires unattended; the model-facing default stays terse.
+      if (args?.detail === true) item.prompt = task.prompt ?? ''
+      return item
+    })
+  return {
+    summary,
+    // The panel strips the queue prefix from row titles: the page already
+    // implies "valley queue", and the prefix would otherwise show up as
+    // hardcoded Chinese inside the English copy.
+    titlePrefix: config.titlePrefix,
+    total: items.length,
+    estimate: null,
+    // Where a task added right now would start: the preview the panel shows
+    // above the form, measured against the tasks that are already armed.
+    nextSlot: next === null
+      ? null
+      : {
+        at: new Date(next.at).toISOString(),
+        atLocal: formatLocal(next.at, config.displayZone),
+        windowStartLocal: formatLocal(next.windowStart, config.displayZone),
+        windowEndLocal: formatLocal(next.windowEnd, config.displayZone),
+      },
+    activeCount: summary.active,
+    items,
+  }
+}
+
+/** No receipts or historical estimates exist before the first delivery. */
+async function taskHistory(ctx, tasks) {
+  const ids = deliveredSessionIds(tasks)
+  if (!ids.length) return { traces: null, history: null }
+  const traces = await readSessionTraces(ctx)
+  return { traces, history: averageTaskCost(traces, ids) }
+}
+
+/** Start the daily reading and history together, sharing the sample for both summaries. */
+async function queueCosts(ctx, config, tasks, items) {
+  const sample = taskHistory(ctx, tasks)
+  const [{ history, traces }, budget] = await Promise.all([sample, readBudget(ctx, config, tasks, sample)])
+  const receipts = []
+  if (traces) {
+    for (const item of items) {
+      const receipt = receiptFor(traces, item.delivery?.targetSessionId)
+      if (receipt) receipts.push([item.id, receipt])
+    }
+  }
+  return {
+    budget, receipts,
+    estimate: history === null ? null : { costUsd: history.costUsd, samples: history.samples },
+  }
+}
+
+function attachQueueCosts(queue, { budget, receipts, estimate, unavailable }) {
+  if (unavailable) queue.costsUnavailable = true
+  queue.summary.budget = budget
+  queue.estimate = estimate
+  const byId = new Map(receipts)
+  for (const item of queue.items) if (byId.has(item.id)) item.receipt = byId.get(item.id)
+  return queue
+}
+
+// Optional panel reads have a deadline. Admission always performs its own
+// check and never relies on these display values.
+async function panelRead(operation, fallback) {
+  let timer
+  try {
+    return await Promise.race([
+      operation,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(fallback), 4_000)
+        timer.unref?.()
+      }),
+    ])
+  } catch {
+    return fallback
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** One schedule read and one clock for the complete panel, even on cold start. */
+async function sendPanelState(ctx, config, tools, req, res) {
+  const tasks = await readQueue(ctx, config)
+  const now = Date.now()
+  const claimed = claimedInstants(tasks)
+  const queue = queueInfo(config, tasks, now, { active: false, detail: true }, claimed)
+  const state = {
+    ok: true,
+    window: { ...windowInfo(config, now, claimed), budget: null },
+    queue,
+    workspaces: listWorkspaces(ctx),
+    defaultDirectory: defaultDirectoryOf(ctx),
+    taskDefaults: { cwd: config.cwd, model: config.defaultModel, permission: config.defaultPermission },
+    canPickDirectory: canPickDirectory(ctx),
+  }
+  // Only the panel opts into progressive responses. Existing HTTP clients and
+  // Hosts without streaming support still receive one complete JSON object.
+  const stream = req.headers?.accept?.includes('application/x-ndjson') && typeof res.write === 'function'
+  if (stream) {
+    res.writeHead(200, {
+      'content-type': 'application/x-ndjson; charset=utf-8',
+      'cache-control': 'no-store', vary: 'Accept',
+    })
+    res.write(JSON.stringify(state) + '\n')
+  }
+  const choices = panelRead(tools.options.execute({}), null)
+  const costs = panelRead(queueCosts(ctx, config, tasks, queue.items), {
+    budget: null, estimate: null, receipts: [], unavailable: true,
+  })
+  if (stream) {
+    const send = data => {
+      if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(data) + '\n')
+    }
+    await Promise.all([
+      choices.then(value => send({ choices: value })),
+      costs.then(value => send({ costs: value })),
+    ])
+    if (!res.destroyed) res.end()
+    return
+  }
+  state.choices = await choices
+  const details = await costs
+  state.window.budget = details.budget
+  attachQueueCosts(queue, details)
+  writeJson(res, 200, state)
+}
+
 /**
  * Serve the sidebar panel's endpoints, delegating to the agent tools so the
  * panel and the agent share one implementation.
@@ -995,8 +1200,7 @@ async function readJsonBody(req) {
  *   preview: object, repair: object, options: object}} tools - Registered tools.
  * @param {import('node:http').IncomingMessage} req - Incoming request.
  * @param {import('node:http').ServerResponse} res - Response.
- * @param {object} [ctx] - Scoped plugin context, for the Host services the form
- *   needs (workspaces, the folder chooser). Absent in a harness.
+ * @param {object} [ctx] - Scoped plugin context for queue and workspace reads.
  * @returns {Promise<void>}
  */
 async function handleHttp(config, tools, req, res, ctx) {
@@ -1018,25 +1222,7 @@ async function handleHttp(config, tools, req, res, ctx) {
   try {
     if (path === '/api/valley-queue/state') {
       if (req.method !== 'GET') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
-      const [window, queue, choices] = await Promise.all([
-        tools.window.execute({}),
-        tools.queue.execute({ active: false, detail: true }),
-        // The panel offers these two pickers next to the task form. They ride on
-        // the poll the panel already makes instead of a second request.
-        tools.options.execute({}),
-      ])
-      writeJson(res, 200, {
-        ok: true,
-        window,
-        queue,
-        choices,
-        // The form asks for a workspace, not a path: it needs the registered
-        // list plus what "follow the Host" would resolve to, and it rides on the
-        // poll the panel already makes instead of a second request.
-        workspaces: listWorkspaces(ctx),
-        defaultDirectory: defaultDirectoryOf(ctx),
-        canPickDirectory: canPickDirectory(ctx),
-      })
+      await sendPanelState(ctx, config, tools, req, res)
       return
     }
     if (path === '/api/valley-queue/enqueue') {
@@ -1183,6 +1369,10 @@ async function handleHttp(config, tools, req, res, ctx) {
     }
     writeJson(res, 404, { ok: false, error: 'not-found' })
   } catch (error) {
+    if (res.headersSent) {
+      if (!res.destroyed && !res.writableEnded) res.end()
+      return
+    }
     writeJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
   }
 }
@@ -1215,12 +1405,15 @@ function mountHttp(ctx, config, tools) {
 async function selectForTransition(ctx, config, ids, active) {
   const ready = []
   const skipped = []
+  const seen = new Set()
   for (const raw of ids) {
     const id = typeof raw === 'string' ? raw.trim() : ''
     if (id === '') {
       skipped.push({ id: raw, reason: 'invalid_id' })
       continue
     }
+    if (seen.has(id)) continue
+    seen.add(id)
     try {
       const task = await ctx.schedule.view({ id })
       if (task?.code === 'schedule_not_found' || task?.id === undefined) {
@@ -1231,7 +1424,7 @@ async function selectForTransition(ctx, config, ids, active) {
         skipped.push({ id, reason: 'not_queued' })
         continue
       }
-      if (task.status === 'ended') {
+      if (task.lastDelivery || (task.status !== 'active' && task.status !== 'paused')) {
         skipped.push({ id, reason: 'ended' })
         continue
       }
@@ -1276,8 +1469,20 @@ function skipCode(skipped, mixed) {
   if (reasons.size > 1) return mixed
   const [only] = [...reasons]
   if (only === 'not_found' || only === 'not_queued') return 'not_found'
+  if (only === 'queue_full' || only === 'capacity_exceeded') return only
   if (only === 'ended' || only === 'already_active' || only === 'already_paused') return 'no_change'
   return mixed
+}
+
+// A Host can return an error as data, or acknowledge an edit without including
+// the resulting task. Confirm ambiguous responses before consuming a place.
+async function setActive(ctx, task, patch) {
+  const result = await ctx.schedule.edit(editRequest(task, patch))
+  if (result?.code !== undefined) return result.code
+  const expected = patch.active ? 'active' : 'paused'
+  if (result?.id === task.id && result.status === expected) return null
+  const stored = await ctx.schedule.view({ id: task.id })
+  return stored?.id === task.id && stored.status === expected ? null : 'edit_failed'
 }
 
 /**
@@ -1296,7 +1501,11 @@ async function pauseTasks(ctx, config, ids) {
   const changed = []
   for (const task of ready) {
     try {
-      await ctx.schedule.edit(editRequest(task, { active: false }))
+      const reason = await setActive(ctx, task, { active: false })
+      if (reason !== null) {
+        skipped.push({ id: task.id, reason })
+        continue
+      }
       changed.push(task.id)
     } catch (error) {
       skipped.push({ id: task.id, reason: error instanceof Error ? error.message : String(error) })
@@ -1326,34 +1535,33 @@ async function resumeTasks(ctx, config, ids) {
   const changed = []
   const moved = []
   if (ready.length === 0) return { code: skipCode(skipped, 'nothing_changed'), changed, skipped, moved }
-  const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-  const queued = queuedTasks(page, ownershipPrefixes(config))
-  const resuming = new Set(ready.map(task => task.id))
-  // Only the other tasks hold seats: a paused task never counted, and the ones
-  // being resumed give theirs up to be re-checked by the planner.
-  const claimed = claimedInstants(queued.filter(task => !resuming.has(task.id)))
-  const plan = planResume({
-    nowMs: Date.now(),
-    windows: config.windows,
-    timeZone: config.timeZone,
-    staggerSeconds: config.staggerSeconds,
-    minLeadSeconds: config.minLeadSeconds,
-    minWindowRemainingSeconds: config.minWindowRemainingSeconds,
-    maxPerWindow: config.maxPerWindow,
-    claimed,
-    tasks: ready,
-  })
-  const rejected = new Set(plan.rejected.map(entry => entry.id))
+  const queued = await readQueue(ctx, config)
+  const claimed = claimedInstants(queued)
+  const active = new Set(queued.filter(task => task.status === 'active').map(task => task.id))
+  let available = config.maxQueued - active.size
   for (const task of ready) {
-    if (rejected.has(task.id)) {
-      skipped.push({ id: task.id, reason: 'capacity_exceeded' })
+    if (active.has(task.id) || available <= 0) {
+      skipped.push({ id: task.id, reason: active.has(task.id) ? 'already_active' : 'queue_full' })
       continue
     }
-    const placed = plan.placed.find(entry => entry.id === task.id)
+    // A rejected Host edit must leave both the queue place and the exact seat
+    // available to the next requested task. Resuming is not a new creation.
+    const plan = planResume({ ...config, nowMs: Date.now(), claimed, tasks: [task] })
+    if (plan.rejected.length) {
+      skipped.push(...plan.rejected)
+      continue
+    }
+    const [placed] = plan.placed
     const patch = { active: true }
     if (placed !== undefined) patch.timing = { kind: 'at', at: new Date(placed.at).toISOString() }
     try {
-      await ctx.schedule.edit(editRequest(task, patch))
+      const reason = await setActive(ctx, task, patch)
+      if (reason !== null) {
+        skipped.push({ id: task.id, reason })
+        continue
+      }
+      available -= 1
+      claimed.push(placed?.at ?? plan.kept[0].at)
       changed.push(task.id)
       if (placed !== undefined) {
         moved.push({
@@ -1470,6 +1678,7 @@ async function retaskPin(ctx, config, request) {
       && (wantedModel === null || created.appliedModel)
       && (wantedPermission === null || created.appliedPermission)
     if (!honoured) {
+      await discardSessions(ctx, [created.sessionId])
       return { code: 'pin_failed', message: 'this Host did not apply the requested pin', notes: created.notes }
     }
     liveSession = created.sessionId
@@ -1511,8 +1720,11 @@ async function retaskPin(ctx, config, request) {
   const patch = { title: taskTitle(config.titlePrefix, text, String(task.prompt ?? ''), { model: wantedModel, permission: wantedPermission }) }
   if (target !== null) patch.target = target
   try {
-    await ctx.schedule.edit(editRequest(task, patch))
+    const result = await ctx.schedule.edit(editRequest(task, patch))
+    if (result?.code) throw new Error(result.code)
+    if (target) preparedSessions(ctx).set(id, target.sessionId)
   } catch (error) {
+    if (target) await discardSessions(ctx, [target.sessionId])
     return { code: 'schedule_failed', message: error instanceof Error ? error.message : String(error), notes }
   }
   return { id, title: text, model: wantedModel, permission: wantedPermission, sessionId: liveSession, changed: true, notes }
@@ -1548,14 +1760,22 @@ function noteRepair(config, report) {
  * `valley_resume` follows.
  * @param {object} ctx - Scoped plugin context.
  * @param {ReturnType<typeof resolveConfig>} config - Live configuration.
- * @param {{ids?: string[]}} [options] - Restrict the repair to these task ids.
+ * @param {{ids?: string[], queued?: object[], nowMs?: number, closingEnd?: number|null, isActive?: Function}} [options]
  * @returns {Promise<{kept: string[], moved: object[], rejected: object[]}>} Repair report.
  */
 async function repairSeats(ctx, config, options = {}) {
-  const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-  const queued = queuedTasks(page, ownershipPrefixes(config))
+  const queued = options.queued ?? await readQueue(ctx, config)
   const wanted = Array.isArray(options.ids) && options.ids.length > 0 ? new Set(options.ids) : null
-  const candidates = queued.filter(task => task.status === 'active' && (wanted === null || wanted.has(task.id)))
+  const nowMs = options.nowMs ?? Date.now()
+  const closingEnd = options.closingEnd ?? null
+  const candidates = queued.filter(task => {
+    if (task.status !== 'active' || task.lastDelivery || (wanted && !wanted.has(task.id))) return false
+    if (closingEnd === null) return true
+    const at = Date.parse(task.scheduledAt)
+    // Before the boundary protect only the tail. Once it has passed, recover
+    // any missed deliveries, leaving later windows and paused work alone.
+    return at <= closingEnd && (nowMs >= closingEnd || at > closingEnd - config.minWindowRemainingSeconds * 1000)
+  })
   const kept = []
   const moved = []
   const rejected = []
@@ -1564,32 +1784,43 @@ async function repairSeats(ctx, config, options = {}) {
   // Seats held by tasks outside the repair set are not ours to move.
   const claimed = claimedInstants(queued.filter(task => task.status === 'active' && !candidateIds.has(task.id)))
   const plan = planResume({
-    nowMs: Date.now(),
+    nowMs,
     windows: config.windows,
     timeZone: config.timeZone,
     staggerSeconds: config.staggerSeconds,
-    minLeadSeconds: config.minLeadSeconds,
+    minLeadSeconds: closingEnd === null ? config.minLeadSeconds
+      : Math.max(config.minLeadSeconds, (closingEnd - nowMs) / 1000),
     minWindowRemainingSeconds: config.minWindowRemainingSeconds,
     maxPerWindow: config.maxPerWindow,
     claimed,
     tasks: candidates,
-    // Repair is not admission: a task due in 30 seconds is already fine, and
-    // moving it would churn the schedule (and emit a change notice) for nothing.
-    // Only seats that are genuinely in the past are stale here.
-    keepFromMs: Date.now() + 1000,
-    // Likewise the wind-down margin: a seat that sits in the valley right now is
-    // not stale just because the window closes in a few minutes. Moving it would
-    // delay the work, which is the opposite of what the user asked for.
-    keepLimitMs: 0,
+    reserveExisting: true,
+    // A valid seat already due soon need not meet the lead for new tasks.
+    // The wind-down margin still applies when a price change shortens a window.
+    keepFromMs: Math.max(nowMs + 1000, closingEnd ?? nowMs),
   })
   for (const entry of plan.kept) kept.push(entry.id)
   for (const entry of plan.rejected) rejected.push({ id: entry.id, reason: entry.reason })
   for (const placed of plan.placed) {
+    if (options.isActive && !options.isActive()) break
     const task = candidates.find(candidate => candidate.id === placed.id)
     if (task === undefined) continue
     try {
+      // A scheduled task can fire or be paused between the poll and this edit.
+      // Re-read automatic moves, then retain the Host's optimistic version check.
+      let current = task
+      if (options.queued && typeof ctx.schedule.view === 'function') {
+        current = await ctx.schedule.view({ id: task.id })
+        if (options.isActive && !options.isActive()) break
+        if (current?.id !== task.id || current.status !== 'active' || current.lastDelivery ||
+            !ownsTitle(current.title, config) || current.scheduledAt !== task.scheduledAt ||
+            (task.updatedAt && current.updatedAt !== task.updatedAt)) {
+          rejected.push({ id: placed.id, reason: 'task_changed' })
+          continue
+        }
+      }
       const patch = { active: true, timing: { kind: 'at', at: new Date(placed.at).toISOString() } }
-      const result = await ctx.schedule.edit(editRequest(task, patch))
+      const result = await ctx.schedule.edit(editRequest(current, patch))
       if (result?.code !== undefined) {
         rejected.push({ id: placed.id, reason: result.code })
         continue
@@ -1615,6 +1846,11 @@ async function repairSeats(ctx, config, options = {}) {
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
  */
 function registerTools(ctx, config) {
+  const writeTool = definition => defineTool({
+    ...definition,
+    execute: (...args) => serializeWrite(ctx, () => definition.execute(...args)),
+  })
+
   const windowTool = defineTool({
     name: 'valley_window',
     description: 'Report the configured model off-peak price ("valley") windows: whether the current instant is inside one, when it ends, when the next one starts, and how many staggered tasks each window can still take. Read-only.',
@@ -1626,12 +1862,7 @@ function registerTools(ctx, config) {
       // The reported capacity has to match what the next enqueue can actually
       // book, so the armed tasks claim their instants first. The same list feeds
       // the budget estimate, which averages what those delivered tasks cost.
-      let ours = []
-      try {
-        ours = queuedTasks(await ctx.schedule.list({ limit: LIST_LIMIT }), ownershipPrefixes(config))
-      } catch {
-        ours = []
-      }
+      const ours = await readQueue(ctx, config)
       return {
         ...windowInfo(config, now, claimedInstants(ours)),
         budget: await readBudget(ctx, config, ours),
@@ -1678,12 +1909,13 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(optionsTool)
 
-  const enqueueTool = defineTool({
+  const enqueueTool = writeTool({
     name: 'valley_enqueue',
     description: [
       'Queue tasks so they run automatically inside the next model off-peak price window.',
       'Each task becomes one durable Host scheduled task that creates a fresh Session at its own staggered instant.',
-      'A batch fills the remaining capacity of the current window first and spills into later windows; it is refused when the batch exceeds maxQueued or maxTasksPerDay.',
+      `Submit at most ${config.maxTasks} tasks per call. Queue, daily or budget checks reject the entire batch. An enabled budget requires a readable daily total.`,
+      'When only some tasks fit, report scheduled and unscheduled counts and their 1-based taskNumber values. Never resubmit the successful entries. Check rollbackFailed IDs before retrying a failed creation.',
       'A task can pin the model it runs on (`model`, as "provider/model") and the permission preset it runs under (`permission`); ask the user before pinning either, since both change what the task may do.',
       'Only call this when the user explicitly asks to schedule or queue work for the cheap window.',
     ].join(' '),
@@ -1738,7 +1970,11 @@ function registerTools(ctx, config) {
       const tasks = Array.isArray(args.tasks) ? args.tasks : []
       if (tasks.length === 0) return { code: 'invalid_input', message: 'tasks must contain at least one task' }
       if (tasks.length > config.maxTasks) {
-        return { code: 'invalid_input', message: `at most ${config.maxTasks} tasks per call are allowed` }
+        const limits = batchLimits(tasks.length, config.maxTasks)
+        return {
+          code: 'invalid_input', ...limits,
+          message: `At most ${config.maxTasks} tasks per call. Submit these tasks in ${limits.requiredBatches} batches. No tasks were queued.`,
+        }
       }
 
       const prepared = []
@@ -1764,8 +2000,8 @@ function registerTools(ctx, config) {
         prepared.push({
           prompt,
           title: taskTitle(config.titlePrefix, task?.title, prompt, { model: modelLabel(model), permission }),
-          cwd: (typeof task?.cwd === 'string' && task.cwd.trim() !== '') ? task.cwd.trim() : config.cwd,
-          agentPreset: (typeof task?.agentPreset === 'string' && task.agentPreset.trim() !== '') ? task.agentPreset.trim() : config.agentPreset,
+          cwd: typeof task?.cwd === 'string' ? task.cwd.trim() : '',
+          agentPreset: typeof task?.agentPreset === 'string' ? task.agentPreset.trim() : '',
           model,
           permission,
         })
@@ -1774,7 +2010,10 @@ function registerTools(ctx, config) {
       const now = Date.now()
       // A price schedule that marks every hour as peak leaves nothing to plan
       // in: say so instead of arming a task in a window that does not exist.
-      if (config.windows.length === 0) return { code: 'no_valley_window', message: NO_VALLEY_MESSAGE }
+      if (config.windows.length === 0) return {
+        code: 'no_valley_window', message: NO_VALLEY_MESSAGE,
+        ...batchOutcome(prepared, [], 'no_valley_window'),
+      }
       // A permission preset that this Host does not offer would only fail later,
       // when the Session is pinned — and by then the user has stopped looking.
       // The queue checks it while the batch is still a request.
@@ -1797,11 +2036,13 @@ function registerTools(ctx, config) {
           }
         }
       }
-      const page = await ctx.schedule.list({ limit: 500 })
-      const queued = queuedTasks(page, ownershipPrefixes(config))
+      const queued = await readQueue(ctx, config)
       const budget = await readBudget(ctx, config, queued)
       const refusal = checkAdmission(config, queued, prepared.length, now, budget)
-      if (refusal !== null) return refusal
+      if (refusal !== null) return { ...refusal, ...batchOutcome(prepared, [], refusal.code) }
+      // Concurrent read-only previews may already have observed part of this batch.
+      const tally = config.maxTasksPerDay > 0 ? dailyTally(config, now) : null
+      const before = tally?.count ?? 0
 
       const plan = planAroundClaims({
         nowMs: now,
@@ -1814,15 +2055,12 @@ function registerTools(ctx, config) {
         maxPerWindow: config.maxPerWindow,
         claimed: claimedInstants(queued),
       })
-      // A batch that does not fit whole is armed in part instead of being thrown
-      // back at the user: the seats it can take are taken now, and the rest is
-      // reported as `shortfall` together with `scheduled`, so the panel can say
-      // how many tasks actually entered the queue.
+      // Capacity is the only check that can intentionally admit a prefix.
       if (plan.slots.length === 0) {
         return {
           code: 'capacity_exceeded',
-          message: `no task fits the next ${plan.windows.length} off-peak window(s); reduce the stagger or free a seat`,
-          shortfall: prepared.length,
+          message: 'No task fits in the planning horizon. Free a seat or retry later.',
+          ...batchOutcome(prepared, [], 'capacity_exceeded'),
           windows: plan.windows.map(window => ({
             startLocal: formatLocal(window.start, config.displayZone),
             endsAtLocal: formatLocal(window.end, config.displayZone),
@@ -1831,20 +2069,13 @@ function registerTools(ctx, config) {
         }
       }
       const accepted = prepared.slice(0, plan.slots.length)
-      const shortfall = prepared.length - accepted.length
 
-      const agentCwd = typeof args?.cwd === 'string' && args.cwd !== ''
-        ? args.cwd
-        : exec?.agent?.session?.header?.cwd
-      // The panel reaches this tool over HTTP, where there is no calling Agent to
-      // inherit a preset from, so a batch-level preset replaces it. Without one
-      // the panel's tasks would silently run under the Host default while the same
-      // request from an Agent inherits that Agent's preset.
-      const presetFallback = config.agentPreset !== ''
-        ? undefined
-        : (typeof args?.agentPreset === 'string' && args.agentPreset !== ''
-          ? args.agentPreset
-          : composedPresetOf(exec?.agent))
+      // A specific task can override its batch. Only consult plugin defaults
+      // when neither specifies a workspace or preset, including for pinned sessions.
+      const agentCwd = (typeof args?.cwd === 'string' ? args.cwd.trim() : '')
+        || config.cwd || exec?.agent?.session?.header?.cwd
+      const presetFallback = (typeof args?.agentPreset === 'string' ? args.agentPreset.trim() : '')
+        || config.agentPreset || composedPresetOf(exec?.agent)
       // A pinned model or permission lives on the Session, not on the scheduled
       // task, so those Sessions are created and configured before the first task
       // is armed: a batch that cannot honour its pins refuses as a whole rather
@@ -1864,13 +2095,12 @@ function registerTools(ctx, config) {
           ? `model ${modelLabel(task.model)}`
           : task.permission !== null && !preparedSession.appliedPermission ? `permission ${task.permission}` : ''
         if (refused !== '') {
-          // Sessions prepared earlier in this loop are abandoned with the batch:
-          // a task that never arms must not leave an empty Session behind.
-          const discarded = await discardSessions(ctx, sessions.values())
+          const discarded = await discardSessions(ctx, [...sessions.values(), preparedSession.sessionId])
           return {
             code: 'pin_failed',
             message: `tasks[${index}] asked for ${refused}, which this Host did not apply`,
             notes: preparedSession.notes,
+            ...batchOutcome(prepared, [], i => i === index ? 'pin_failed' : 'not_attempted'),
             discarded,
           }
         }
@@ -1895,11 +2125,18 @@ function registerTools(ctx, config) {
               ? { kind: 'session', sessionId: pinned }
               : { kind: 'new', create },
           }, exec?.agent?.session?.id, exec?.signal)
+          if (entry?.code !== undefined || typeof entry?.id !== 'string' || !entry.id.trim()) {
+            throw new Error(entry?.code ?? 'Host did not confirm schedule creation')
+          }
+          const scheduledAt = Number.isFinite(Date.parse(entry.scheduledAt))
+            ? entry.scheduledAt : new Date(slot.at).toISOString()
+          if (pinned) preparedSessions(ctx).set(entry.id, pinned)
           created.push({
+            taskNumber: index + 1,
             id: entry.id,
-            title: entry.title,
-            scheduledAt: entry.scheduledAt,
-            scheduledAtLocal: formatLocal(Date.parse(entry.scheduledAt), config.displayZone),
+            title: entry.title ?? task.title,
+            scheduledAt,
+            scheduledAtLocal: formatLocal(Date.parse(scheduledAt), config.displayZone),
             windowStartLocal: formatLocal(slot.windowStart, config.displayZone),
             agentPreset: create.agentPreset ?? null,
             cwd: create.cwd ?? null,
@@ -1911,32 +2148,40 @@ function registerTools(ctx, config) {
           for (const entry of created) {
             try {
               const removed = await ctx.schedule.edit({ id: entry.id, action: 'delete' })
-              if (removed?.deleted === true) rolledBack.push(entry.id)
+              if (removed?.deleted === true && removed.code === undefined) {
+                rolledBack.push(entry.id)
+                preparedSessions(ctx).delete(entry.id)
+              }
             } catch {
               // Rollback is best effort; the original failure stays the answer.
             }
           }
-          // Those Sessions were created for tasks that no longer exist, so they
-          // are archived along with the rollback instead of lingering as empty
-          // conversations the user never asked for.
-          const discarded = await discardSessions(ctx, sessions.values())
+          const retained = created.filter(entry => !rolledBack.includes(entry.id))
+          if (tally) tally.count = Math.max(tally.count, before + retained.length)
+          const unused = [...sessions].filter(([i]) => !created[i] || rolledBack.includes(created[i].id))
+          const discarded = await discardSessions(ctx, unused.map(([, sessionId]) => sessionId))
           return {
             code: 'schedule_failed',
             message: error instanceof Error ? error.message : String(error),
             rolledBack,
+            rollbackFailed: retained.map(entry => entry.id),
+            ...batchOutcome(prepared, retained, i => {
+              if (i < index) return 'rolled_back'
+              if (i === index) return 'create_failed'
+              return i < accepted.length ? 'not_attempted' : 'capacity_exceeded'
+            }),
             discarded,
           }
         }
       }
 
-      if (config.maxTasksPerDay > 0) dailyTally(config, now).count += created.length
+      if (tally) tally.count = Math.max(tally.count, before + created.length)
 
       return {
         timeZone: config.displayZone, windowZone: config.timeZone,
         scheduledFrom: valleyState(now, config.windows, config.timeZone) === null ? 'next_valley' : 'current_valley',
         budget,
-        scheduledCount: created.length,
-        shortfall,
+        ...batchOutcome(prepared, created, 'capacity_exceeded'),
         windows: plan.windows.map(window => ({
           startUtc: new Date(window.start).toISOString(),
           startLocal: formatLocal(window.start, config.displayZone),
@@ -1944,16 +2189,16 @@ function registerTools(ctx, config) {
           endsAtLocal: formatLocal(window.end, config.displayZone),
           capacity: window.capacity,
         })),
-        scheduled: created,
       }
     },
   })
   ctx.tools.register(enqueueTool)
 
-  const cancelTool = defineTool({
+  const cancelTool = writeTool({
     name: 'valley_cancel',
     description: [
       'Remove queued tasks by id, or clear the whole pending queue with `all`.',
+      'Removing ended records leaves their sessions intact. Only confirmed empty, idle, unused sessions prepared here may be archived on cancellation.',
       'Refuses ids that are not valley-queue tasks (title prefix check), so unrelated scheduled tasks are never deleted.',
     ].join(' '),
     parameters: {
@@ -1979,8 +2224,7 @@ function registerTools(ctx, config) {
       // The first action after a restart may be a deletion. Count today's
       // existing tasks while they are still on the Host list.
       if (args?.all === true || config.maxTasksPerDay > 0) {
-        const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-        const queued = queuedTasks(page, ownershipPrefixes(config))
+        const queued = await readQueue(ctx, config)
         if (config.maxTasksPerDay > 0) dailyTally(config, Date.now(), queued)
         if (args?.all === true) {
           // Clear only pending work, preserving ended tasks and their receipts.
@@ -1991,6 +2235,7 @@ function registerTools(ctx, config) {
       const deleted = []
       const skipped = []
       const orphaned = []
+      const preserve = new Set()
       for (const raw of ids) {
         const id = typeof raw === 'string' ? raw.trim() : ''
         if (id === '') {
@@ -2007,20 +2252,35 @@ function registerTools(ctx, config) {
             skipped.push({ id, reason: 'not_queued' })
             continue
           }
-          const result = await ctx.schedule.edit({ id, action: 'delete' })
-          if (result?.deleted === true) {
+          const pending = (task.status === 'active' || task.status === 'paused') && !task.lastDelivery
+          if (args.all === true && !pending) {
+            skipped.push({ id, reason: 'ended' })
+            continue
+          }
+          const removal = { id, action: 'delete' }
+          if (typeof task.updatedAt === 'string') removal.expectedUpdatedAt = task.updatedAt
+          const result = await ctx.schedule.edit(removal)
+          if (result?.deleted === true && result.code === undefined) {
             deleted.push(id)
-            // A pinned task owns a Session this plugin created for it. Deleting
-            // the task leaves that conversation with nothing to run, so it is
-            // archived here rather than left in the sidebar as an empty shell.
-            const sessionId = task?.target?.kind === 'session' ? task.target.sessionId : null
-            if (typeof sessionId === 'string' && sessionId !== '') orphaned.push(sessionId)
+            const sessionId = preparedSessions(ctx).get(id)
+            preparedSessions(ctx).delete(id)
+            if (pending && sessionId && task.target?.kind === 'session' && task.target.sessionId === sessionId) {
+              orphaned.push(sessionId)
+            } else {
+              // Deleting related history in the same call must not remove the
+              // last evidence that the conversation was used or shared.
+              preserve.add(task.target?.sessionId)
+              preserve.add(task.lastDelivery?.targetSessionId)
+            }
           } else skipped.push({ id, reason: result?.code ?? 'not_deleted' })
         } catch (error) {
           skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
         }
       }
-      const discarded = await discardSessions(ctx, orphaned)
+      for (const [id, sessionId] of preparedSessions(ctx)) {
+        if (preserve.has(sessionId)) preparedSessions(ctx).delete(id)
+      }
+      const discarded = await discardSessions(ctx, orphaned.filter(id => !preserve.has(id)))
       return { deleted, skipped, discarded }
     },
   })
@@ -2042,100 +2302,14 @@ function registerTools(ctx, config) {
     output: { schema: { type: 'object' }, render: renderJson },
     isConcurrencySafe: () => true,
     async execute(args) {
-      const now = Date.now()
-      const page = await ctx.schedule.list({ limit: 500 })
-      const ours = queuedTasks(page, ownershipPrefixes(config))
-      const active = ours.filter(task => task.status === 'active')
-      const planned = config.windows.length === 0
-        ? { slots: [], windows: [] }
-        : planAroundClaims({
-          nowMs: now,
-          count: 1,
-          windows: config.windows,
-          timeZone: config.timeZone,
-          staggerSeconds: config.staggerSeconds,
-          minLeadSeconds: config.minLeadSeconds,
-          minWindowRemainingSeconds: config.minWindowRemainingSeconds,
-          maxPerWindow: config.maxPerWindow,
-          claimed: claimedInstants(ours),
-        })
-      const summary = { ...queueSummary(ours, config.maxQueued), budget: await readBudget(ctx, config, ours) }
-      const next = planned.slots[0] ?? null
-      // One snapshot serves every row: the panel polls this tool every few
-      // seconds and a per-row Host read would turn a fifty-task list into a
-      // hundred service calls.
-      const traces = await readSessionTraces(ctx)
-      const delivered = ours.filter(task => typeof task.lastDelivery?.targetSessionId === 'string')
-      const history = averageTaskCost(traces, deliveredSessionIds(delivered))
-      const items = ours
-        .filter(task => args?.active === false || task.status === 'active')
-        .map(task => {
-          const pin = parsePin(task.title)
-          const item = {
-            id: task.id,
-            title: pin.title,
-            status: task.status,
-            scheduledAt: task.scheduledAt,
-            scheduledAtLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
-            createdAt: task.createdAt ?? null,
-            lastDelivery: task.lastDelivery ?? null,
-            agentPreset: task.target?.create?.agentPreset ?? null,
-            cwd: task.target?.create?.cwd ?? null,
-            // A task that pins a model or a permission runs in a Session the
-            // queue created up front, so the pins survive in the title and the
-            // Session is known even before the task fires.
-            model: pin.model,
-            permission: pin.permission,
-            sessionId: task.target?.sessionId ?? null,
-          }
-          // A fired task never comes back to the queue, so its only durable
-          // trace is the Host delivery receipt: the Session it started and when
-          // the inbox accepted it. Without this an ended task looks like it
-          // vanished. Delivery proves the message was delivered, not that the
-          // Session finished — `receipt` is what says whether it did.
-          if (typeof task.lastDelivery?.deliveredAt === 'string') {
-            item.delivery = {
-              deliveredAt: task.lastDelivery.deliveredAt,
-              deliveredAtLocal: formatLocal(Date.parse(task.lastDelivery.deliveredAt), config.displayZone),
-              targetSessionId: task.lastDelivery.targetSessionId ?? null,
-            }
-            const receipt = receiptFor(traces, task.lastDelivery.targetSessionId)
-            if (receipt !== null) item.receipt = receipt
-          }
-          // The panel asks for `detail` so a user can read what a task will do
-          // before it fires unattended; the model-facing default stays terse.
-          if (args?.detail === true) item.prompt = task.prompt ?? ''
-          return item
-        })
-      return {
-        summary,
-        // The panel strips the queue prefix from row titles: the page already
-        // implies "valley queue", and the prefix would otherwise show up as
-        // hardcoded Chinese inside the English copy.
-        titlePrefix: config.titlePrefix,
-        total: items.length,
-        // What the most recent delivered tasks actually cost, averaged over the last
-        // RUN_SAMPLE_LIMIT priced runs. `null` when nothing has run yet: the panel
-        // then says there is no reference instead of quoting a price nobody measured.
-        estimate: history === null ? null : { costUsd: history.costUsd, samples: history.samples },
-        // Where a task added right now would start: the preview the panel shows
-        // above the form, measured against the tasks that are already armed.
-        nextSlot: next === null
-          ? null
-          : {
-            at: new Date(next.at).toISOString(),
-            atLocal: formatLocal(next.at, config.displayZone),
-            windowStartLocal: formatLocal(next.windowStart, config.displayZone),
-            windowEndLocal: formatLocal(next.windowEnd, config.displayZone),
-          },
-        activeCount: active.length,
-        items,
-      }
+      const ours = await readQueue(ctx, config)
+      const queue = queueInfo(config, ours, Date.now(), args)
+      return attachQueueCosts(queue, await queueCosts(ctx, config, ours, queue.items))
     },
   })
   ctx.tools.register(queueTool)
 
-  const pauseTool = defineTool({
+  const pauseTool = writeTool({
     name: 'valley_pause',
     description: 'Pause queued valley tasks: they keep their entry on the Host task page but are no longer delivered until resumed, and the seat they held becomes free for new work. Only affects tasks this plugin queued.',
     parameters: {
@@ -2156,9 +2330,9 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(pauseTool)
 
-  const resumeTool = defineTool({
+  const resumeTool = writeTool({
     name: 'valley_resume',
-    description: 'Resume paused valley tasks. A task whose planned instant is still free keeps it; one whose seat was taken while it slept is moved to the earliest free off-peak seat and re-armed in the same write. Only affects tasks this plugin queued.',
+    description: 'Resume paused tasks in request order up to maxQueued. An unavailable seat moves to a later free valley slot. Skipped tasks remain paused. Resuming does not spend daily creation quota.',
     parameters: {
       ids: {
         type: 'array',
@@ -2177,7 +2351,7 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(resumeTool)
 
-  const retaskTool = defineTool({
+  const retaskTool = writeTool({
     name: 'valley_retask',
     description: [
       'Change what a queued task runs as, without moving it: pin a different model or permission preset on the Session it will use, or clear a pin.',
@@ -2209,7 +2383,7 @@ function registerTools(ctx, config) {
 
   const previewTool = defineTool({
     name: 'valley_preview',
-    description: 'Preview where the next N queued tasks would start, without creating anything: the planned instants, the off-peak windows they use, and whether the batch would be refused by the queue, daily, or budget limits. Read-only.',
+    description: 'Estimate 1–50 tasks without creating them. Report the available times, any shortfall and any admission refusal. If requiresSplit is true, explain the maxTasksPerBatch limit and requiredBatches. This preview never splits or submits work.',
     parameters: {
       count: {
         type: 'integer',
@@ -2222,14 +2396,14 @@ function registerTools(ctx, config) {
       const requested = Number.isSafeInteger(args.count) ? args.count : 1
       const count = Math.max(1, Math.min(MAX_TASKS_PER_CALL, requested))
       const now = Date.now()
-      const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-      const queued = queuedTasks(page, ownershipPrefixes(config))
+      const queued = await readQueue(ctx, config)
       const budget = await readBudget(ctx, config, queued)
       if (config.windows.length === 0) {
         return {
           timeZone: config.displayZone,
           windowZone: config.timeZone,
           count,
+          ...batchLimits(count, config.maxTasks),
           admissionRefused: { code: 'no_valley_window', message: NO_VALLEY_MESSAGE },
           shortfall: count,
           slots: [],
@@ -2252,7 +2426,9 @@ function registerTools(ctx, config) {
       return {
         timeZone: config.displayZone, windowZone: config.timeZone,
         count,
-        admissionRefused: refusal === null ? null : { code: refusal.code, message: refusal.message },
+        ...batchLimits(count, config.maxTasks),
+        admissionRefused: refusal ? { code: refusal.code, message: refusal.message }
+          : plan.slots.length ? null : { code: 'capacity_exceeded', message: 'No task fits in the planning horizon.' },
         shortfall: plan.shortfall,
         slots: plan.slots.map(slot => ({
           at: new Date(slot.at).toISOString(),
@@ -2271,7 +2447,7 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(previewTool)
 
-  const repairTool = defineTool({
+  const repairTool = writeTool({
     name: 'valley_repair',
     description: 'Re-seat queued valley tasks that no longer sit in an off-peak seat: tasks left in the past because the Host was asleep, tasks pushed into peak time by a changed price schedule, and tasks whose instant is now held by another task. Each moved task keeps its own instant as the floor, so a repair never runs a task earlier than the user planned. A task that is still inside a valley window is left where it is even when the window is about to close, because delaying work that is about to run helps nobody. Read-only when nothing needs moving.',
     parameters: {
@@ -2301,7 +2477,7 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(repairTool)
 
-  const budgetTool = defineTool({
+  const budgetTool = writeTool({
     name: 'valley_budget',
     description: 'Read the effective daily budget or override it until the plugin reloads. Use valley_window to see measured spend and the remaining allowance.',
     parameters: {
@@ -2330,7 +2506,6 @@ function registerTools(ctx, config) {
   })
   ctx.tools.register(budgetTool)
 
-  startWindowEndReminder(ctx, config)
   mountHttp(ctx, config, {
     window: windowTool,
     enqueue: enqueueTool,
@@ -2359,24 +2534,9 @@ export function apply(ctx, rawConfig) {
   const config = { ...base, staticBase: base }
   ctx.inject(['schedule'], scoped => {
     registerTools(scoped, config)
-    const sweep = async () => {
-      if (config.windows.length === 0) return
-      const report = await repairSeats(scoped, config)
-      noteRepair(config, report)
-    }
-    const { ready } = startConfigRefresh(scoped, config, base, {
-      // The price sheet moving while the plugin runs is the case a start-up
-      // sweep cannot cover, so the same repair runs whenever the hours change.
-      onWindowsChanged: base.repairOnWindowChange === false ? undefined : sweep,
+    startConfigRefresh(scoped, config, base, {
+      onRefresh: createWindowMonitor(scoped, config),
     })
-    // Once the windows are derived, re-seat whatever the last session left in a
-    // seat it can no longer run in: the Host may have been off through the
-    // task's instant, or the price sheet may have moved the window since.
-    if (base.repairOnStart !== false) ready.then(async () => {
-      if (config.windows.length === 0) return
-      const report = await repairSeats(scoped, config)
-      noteRepair(config, report)
-    }).catch(() => {})
   })
 }
 
@@ -2389,16 +2549,14 @@ export const testing = {
   pauseTasks,
   pinTag,
   readBudget,
-  mostRecentWindowEnd,
+  createWindowMonitor,
   refreshConfig,
-  remindWindowEnd,
   repairSeats,
   resolveConfig,
   resumeTasks,
   retaskPin,
-  summarizeSessions,
+  runningSessionIds,
   startConfigRefresh,
   taskTitle,
   windowSignature,
-  windowSpanEndingAt,
 }

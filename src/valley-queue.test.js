@@ -150,6 +150,17 @@ test('the budget guard refuses only on facts when nothing has been measured', ()
   assert.equal(spent.estimatedCostUsd, 0)
 })
 
+test('plans and the live valley check agree on second-precision boundaries', () => {
+  const windows = normalizeWindows([{ start: '00:30:45', end: '01:30:15' }])
+  const input = { ...plan, windows, timeZone: 'UTC', nowMs: Date.parse('2026-12-25T23:59:00Z'), count: 1 }
+  const [first] = planAroundClaims(input).slots
+  assert.equal(new Date(first.at).toISOString(), '2026-12-26T00:30:45.000Z')
+  assert.equal(new Date(first.windowEnd).toISOString(), '2026-12-26T01:30:15.000Z')
+  assert.ok(valleyState(first.at, windows, 'UTC'))
+  assert.equal(valleyState(first.at - 1000, windows, 'UTC'), null)
+  assert.equal(valleyState(first.windowEnd, windows, 'UTC'), null)
+})
+
 test('a batch without claims fills the next window from its start', () => {
   const result = planAroundClaims({ ...plan, nowMs: afternoon, count: 2 })
   assert.equal(result.shortfall, 0)
@@ -208,15 +219,53 @@ test('a window packed to its closing tail spills the batch into the next one', (
   assert.equal(result.windows[0].capacity, 0)
 })
 
+test('one window shares its cap across claims, the lead and all new starts', () => {
+  const start = Date.parse('2026-11-17T16:30:00.000Z')
+  const end = start + 8 * 3_600_000
+  const nowMs = start + 15 * 60_000
+  const claimed = [start, end]
+  const options = { ...plan, nowMs, maxPerWindow: 2, claimed }
+  assert.equal(freeSeats({ ...options, fromMs: nowMs + 60_000, toMs: end, windowStart: start }), 1)
+  const batch = planAroundClaims({ ...options, count: 2 })
+  assert.deepEqual(batch.slots.map(s => s.windowStart), [start, start + 86_400_000])
+  assert.deepEqual(batch.windows.map(w => w.capacity), [0, 1])
+  assert.equal(planAroundClaims({ ...options, count: 1, maxPerWindow: 1 }).slots[0].windowStart, start + 86_400_000)
+})
+
+test('keeping the original time on resume and repair also observes the cap', () => {
+  const start = Date.parse('2026-11-17T16:30:00.000Z')
+  for (const reserveExisting of [false, true]) {
+    const result = planResume({
+      ...plan, maxPerWindow: 1, nowMs: afternoon, claimed: [start], reserveExisting,
+      tasks: [{ id: 'other', scheduledAt: new Date(start + 900_000).toISOString() }],
+    })
+    assert.deepEqual(result.kept, [])
+    assert.equal(result.placed[0].at, start + 86_400_000)
+  }
+})
+
+test('the resume horizon counts windows even when they are a week apart', () => {
+  const first = Date.parse('2026-11-17T16:30:00.000Z')
+  const week = 7 * 86_400_000
+  const options = {
+    ...plan, nowMs: afternoon, maxPerWindow: 1,
+    windows: normalizeWindows([{ start: '00:30', end: '08:30', weekdays: [3] }]),
+    tasks: [{ id: 'paused', scheduledAt: new Date(first).toISOString() }],
+    claimed: [first, first + week, first + 2 * week],
+  }
+  const preview = planAroundClaims({ ...options, count: 1 })
+  assert.equal(preview.slots[0].at, first + 3 * week)
+  assert.equal(planResume(options).placed[0].at, preview.slots[0].at)
+})
+
 test('a capped horizon starts one task per window and keeps the order', () => {
   // Twenty tasks with a cap of one per window need twenty windows, and the plan
   // only looks MAX_HORIZON_WINDOWS ahead. The cap therefore has to hold at
-  // placement time — a span hands out a new seat on every query, so without the
-  // per-window counter the batch quietly put several tasks in one window — and
-  // the part that has no window left must come back as shortfall.
+  // placement time. All fourteen available windows must be considered, and
+  // the remaining tasks must come back as a shortfall.
   const result = planAroundClaims({ ...plan, maxPerWindow: 1, nowMs: afternoon, count: 20 })
   assert.equal(result.slots.length + result.shortfall, 20)
-  assert.equal(result.shortfall > 0, true)
+  assert.equal(result.shortfall, 6)
   const instants = result.slots.map(slot => slot.at)
   assert.deepEqual(instants, [...instants].sort((left, right) => left - right))
   for (const instant of instants) assert.equal(valleyState(instant, deepseek, SHANGHAI) !== null, true)
@@ -261,11 +310,7 @@ test('resuming a task whose seat another batch took moves it to the next free se
   assert.deepEqual(result.placed[0].previousAt, Date.parse('2026-11-17T16:30:00.000Z'))
 })
 
-test('a seat still inside the valley is kept even when the window is about to close', () => {
-  // 00:10 UTC is still inside the 16:30-00:30 window, but inside the 30-minute
-  // wind-down margin (the window must stop accepting new work by 00:00 UTC).
-  // Admission would refuse to *place* work there; a seat that already exists is a
-  // different question, and a repair must not delay work that is about to run.
+test('repair moves late starts but keeps seats inside uninterrupted cheap time', () => {
   const late = Date.parse('2026-11-18T00:10:00.000Z')
   const input = {
     ...plan,
@@ -277,9 +322,12 @@ test('a seat still inside the valley is kept even when the window is about to cl
   assert.deepEqual(margin.kept, [])
   assert.equal(margin.placed.length, 1)
 
-  const relaxed = planResume({ ...input, keepLimitMs: 0 })
-  assert.deepEqual(relaxed.kept.map(entry => entry.at), [late])
-  assert.deepEqual(relaxed.placed, [])
+  assert.equal(new Date(margin.placed[0].at).toISOString(), '2026-11-18T16:30:00.000Z')
+  const adjoining = planResume({
+    ...input, windows: normalizeWindows([{ start: '00:30', end: '08:30' }, { start: '08:30', end: '10:00' }]),
+  })
+  assert.deepEqual(adjoining.kept.map(entry => entry.at), [late])
+  assert.deepEqual(adjoining.placed, [])
 })
 
 test('resuming outside the valley moves the task into the next window', () => {

@@ -222,6 +222,23 @@ export function valleyState(nowMs, windows, timeZone) {
 }
 
 /**
+ * Follow adjacent or overlapping spans until a real break in cheap time, or
+ * until the requested instant is covered. A finite horizon also handles 24/7.
+ * @returns {number|null} Exclusive end reached, or null if the start is peak.
+ */
+export function continuousValleyEnd(fromMs, throughMs, windows, timeZone) {
+  if (!Number.isFinite(fromMs) || !Number.isFinite(throughMs)) return null
+  let span = valleyState(fromMs, windows, timeZone)
+  if (span === null) return null
+  while (span.end < throughMs) {
+    const next = valleyState(span.end, windows, timeZone)
+    if (next === null) break
+    span = next
+  }
+  return span.end
+}
+
+/**
  * Find the first configured window start at or after one instant.
  * @param {number} nowMs - Absolute instant in milliseconds.
  * @param {ReturnType<typeof normalizeWindows>} windows - Normalized windows.
@@ -244,6 +261,8 @@ export function nextValleyStart(nowMs, windows, timeZone, minLeadMs = 0) {
       const start = wallTimeToUtc({ ...day, ...window.start }, timeZone)
       if (start < earliest) continue
       if (best === null || start < best.start) best = { start, window }
+      // Later days of this rule cannot improve its earliest matching start.
+      break
     }
   }
   return best
@@ -273,12 +292,13 @@ export function startOfLocalDay(ms, timeZone) {
 }
 
 /**
- * Render one clock field as `HH:mm` text.
- * @param {{hour: number, minute: number}} clock - Parsed clock time.
- * @returns {string} `HH:mm` text.
+ * Keep second precision for rules that would change if rounded to a minute.
+ * @param {{hour: number, minute: number, second?: number}} clock - Parsed clock time.
+ * @returns {string} HH:mm or HH:mm:ss.
  */
 export function clockText(clock) {
-  return `${String(clock.hour).padStart(2, '0')}:${String(clock.minute).padStart(2, '0')}`
+  const time = `${String(clock.hour).padStart(2, '0')}:${String(clock.minute).padStart(2, '0')}`
+  return clock.second ? `${time}:${String(clock.second).padStart(2, '0')}` : time
 }
 
 /**

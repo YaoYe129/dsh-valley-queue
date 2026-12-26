@@ -15,17 +15,52 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Show the queue and off-peak hours on the first response chunk. Fetch
+  choices, receipts and spending concurrently. The panel shares a single
+  schedule snapshot and billing sample, preserves drafts, and accepts
+  complete JSON from older hosts. Budget checks still read current totals.
+- Stop the slot search when enough openings are found. Skip receipt reads
+  before the first delivery and defer optional display-name lookups.
+
+- The default 15-minute margin protects queued work near a transition to
+  peak pricing. Missed and late tasks move forward when a slot is available.
+  Repair protects existing reservations and skips delivered and paused tasks.
+- Wrap-up messages are now opt-in. The price check queues one message about
+  five minutes before a real switch to peak pricing, only for confirmed
+  running sessions from the same continuous off-peak period. Missed messages
+  are skipped. An explicit `windowEndReminder: true` remains enabled.
+
+- Budget editing and slot previews now open below their summaries, with
+  inline validation and the same button order as the task editor. Removal
+  and bulk clearing use one confirmation at a time.
+- The Pending tab includes paused tasks. The chart lists queued and paused
+  counts separately. Expanded rows reveal the full title and estimated cost
+  even when the panel is too narrow for the cost column.
+- Island, Aurora and Sunset each have dedicated light and dark colors for the
+  panel, dialogs, focus rings, and selection menus. The workspace picker shows
+  its folder path. The model and permission controls share the same layout
+  when adding a task and editing an existing task.
+- **Add task** opens with the cursor in the task description. The name is
+  optional and defaults to the first line. The dialog shows the estimated
+  start and cost. A task can fill a gap in the schedule, so the dialog no
+  longer predicts its position from the queue length.
+- The header and empty state keep their add buttons. Queue totals appear
+  on the tabs. The summary and dialog show remaining space in the current
+  or next window, with no separate capacity figure in the spending chart.
+- **Price tiers and spending** groups recurring hours by day, lists holiday dates
+  on demand, and separates the hourly schedule from seven days of actual spend.
+  Days without spending no longer show positive bars. Both views follow the
+  selected palette and light or dark mode.
 - The gradient summary shows the off-peak window and countdown, the estimated
   start time for a new task, remaining capacity and today’s budget. Expand
   **Price tiers and spending** for the 24-hour chart, average task cost, budget
   estimate and seven-day spending history.
 - Click a task title or its arrow to see details. **Slot preview** remains in
   the list footer.
-- The panel reads on a cadence that follows the queue instead of one fixed 15 seconds: every
-  4 seconds while a task is running, every 5 seconds in the last 90 seconds before a window
-  turns over, and every 15 seconds when nothing is happening. A failed read falls back to the
-  slowest cadence. The header now says "auto refresh · 15s max" instead of promising a fixed
-  beat, and the footer's sync time carries seconds, so a read that took 40 ms is visible.
+- The panel still refreshes every 4 seconds during execution, every 5 seconds
+  near a window change and every 15 seconds when idle or after a failed
+  read. The footer shows connection status and the last sync time, including
+  seconds. The refresh interval and fixed queue instructions are hidden.
 - The model picker groups its choices by provider instead of listing one flat column of
   `provider/model` strings. Two routes can serve the same model id — an account route and a
   self-hosted one — and a flat list made the reader work the boundary out of the prefix while
@@ -47,6 +82,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Honour explicit task and batch directories and agent presets before plugin
+  defaults. Show the effective default folder, model and permission on entry.
+- Suppress predicted start times when the pending queue is full. Keep seconds
+  in configured window rules, schedule comparisons and panel labels.
+
+- Deleting ended schedules preserves their conversations. Cancellation and
+  rollback only archive verified blank, idle, unreferenced sessions created
+  by the current plugin instance.
+- Preview, enqueue, resume, repair and panel capacity share the per-window cap
+  across batches and Host schedule pages. Queue writes run in order. Resuming
+  counts only successful updates against the pending limit.
+- An enabled budget now blocks new submissions when today's spend cannot be
+  read. The dialog keeps the draft for retry. A zero reading remains valid.
+- Previews show the configured batch size and the number of calls required.
+  Partial submissions identify scheduled and unscheduled inputs by number.
+  Failed creates list confirmed rollbacks and IDs that need verification.
+- The price chart, tooltips and accessible summary follow the exact minute
+  boundaries, including overnight windows that start on the previous day.
+  Full calendar days have an explicit all-day label.
+- Failed reads show a retry control and distinguish stale data from an
+  empty queue. A rejected submission keeps its explanation inside the dialog.
+- Slot previews no longer change invalid counts silently or display a previous
+  result after an edit. Task details distinguish the session from its delivery time.
 - The budget shown in the panel now governs both preview and enqueue, even when
   the configured limit was zero. Edits stay local to the plugin instance. The
   editor preserves the input currency and rejects invalid amounts. A missing
@@ -61,8 +119,7 @@ All notable changes to this project are documented here. The format follows
   `modelController.catalog()` (falling back to `sessionController.modelCatalog()` on older
   Hosts), the panel reads provider names from the new `models.catalog` remote endpoint (with
   the old `session.modelCatalog` as a fallback, retrying if the namespace is still mounting),
-  and the declared DSH engine range now includes 0.3.x. Queueing, scheduling, budgets,
-  reminders and model/permission pins are unchanged.
+  and the declared DSH engine range now includes 0.3.x.
 - A provider whose route id is a generated key (`power-copy-copy-copy-copy-copy`) is no longer
   printed at the reader when the Host has a display name configured for it.
 

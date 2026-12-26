@@ -239,7 +239,8 @@ async function mount(options = {}) {
     calls.push(call)
     /* Awaited, so a test can hold one answer back and prove the panel keeps the
        newest one — an immediate resolve behaves exactly as before. */
-    const payload = await respond(call)
+    const payload = await respond(call, init)
+    if (payload instanceof Response) return payload
     return { ok: true, status: 200, json: async () => payload }
   }
 
@@ -342,29 +343,137 @@ async function mount(options = {}) {
 /* the dashboard                                                       */
 /* ------------------------------------------------------------------ */
 
+/** Hold individual parts of the initial response, including across a UTF-8 boundary. */
+function panelStream(extra = {}) {
+  let channel
+  const response = new Response(new ReadableStream({ start(controller) { channel = controller } }), {
+    headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+  })
+  const send = value => {
+    const bytes = new TextEncoder().encode(JSON.stringify(value) + '\n')
+    const split = bytes.findIndex(byte => byte >= 0xe0) + 1
+    channel.enqueue(bytes.slice(0, split))
+    channel.enqueue(bytes.slice(split))
+  }
+  const { choices, ...state } = PAYLOAD
+  send({ ok: true, ...state, ...extra, queue: {
+    ...state.queue, summary: { budget: null }, estimate: null,
+    items: state.queue.items.map(({ receipt, ...item }) => item),
+  } })
+  return {
+    response, choices: () => send({ choices }),
+    costs: () => send({ costs: {
+      budget: PAYLOAD.queue.summary.budget, estimate: PAYLOAD.queue.estimate,
+      receipts: [['schedule-2', PAYLOAD.queue.items[1].receipt]],
+    } }),
+    close: () => channel.close(),
+  }
+}
+
+test('the first snapshot is usable before costs or choices arrive and preserves the draft', async () => {
+  const stream = panelStream()
+  const page = await mount({ respond: (call, init) => {
+    assert.match(init.headers.accept, /application\/x-ndjson/)
+    return stream.response
+  } })
+  assert.match(page.text(), /写周报/)
+  assert.match(page.text(), /正在读取花费/)
+  assert.doesNotMatch(page.text(), /今日花费.*稍后重试|读不到今日花费|暂无花费记录|¥0\.00|正在读取队列/)
+  assert.equal(nodes(page.tree).some(node => String(node.props.className).includes('vq-new')), false)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.match(page.text(), /正在读取执行身份/)
+  const prompt = () => nodes(page.tree).find(n => n.props.id === 'vq-task-prompt')
+  await page.act(() => prompt().props.onInput({ target: { value: '尚未发送' } }))
+  await page.act(stream.choices)
+  assert.doesNotMatch(page.text(), /正在读取执行身份/)
+  assert.match(page.text(), /正在读取花费/)
+  await page.act(() => { stream.costs(); stream.close() })
+  assert.equal(prompt().props.value, '尚未发送')
+  assert.doesNotMatch(page.text(), /正在读取花费|读不到今日花费/)
+  assert.match(page.text(), /¥14\.69/)
+  assert.equal(page.calls.length, 1)
+})
+
+test('plugin defaults and second-precision rules are accurate before the slow catalog arrives', async () => {
+  const taskDefaults = { cwd: 'D:/plugin', model: 'test/my-model', permission: 'read-only' }
+  const window = { ...PAYLOAD.window, windows: [{ start: '00:30:45', end: '01:30:15' }] }
+  const stream = panelStream({ taskDefaults, window })
+  const page = await mount({ respond: () => stream.response })
+  assert.ok(nodes(page.tree).some(node => node.props?.['data-tip'] === '00:30:45–01:00 · 谷价'))
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const workspace = nodes(page.tree).find(node => node.type === 'select' && node.props?.['aria-label'] === '工作区')
+  assert.equal(workspace.props['aria-description'], 'D:/plugin')
+  assert.match(page.text(), /插件默认目录/)
+  assert.match(page.text(), /my-model.*仅可查看/)
+  await page.act(() => { stream.choices(); stream.costs(); stream.close() })
+  await page.act(() => clickable(page.tree, '执行身份'))
+  assert.match(page.text(), /插件默认 · .*my-model/)
+  assert.match(page.text(), /插件默认 · 仅可查看/)
+  assert.match(page.text(), /加入任务时会预建会话/)
+})
+
+test('a full waiting queue suppresses stale estimates from older hosts', async () => {
+  const window = { ...PAYLOAD.window, policy: { maxQueued: 1 } }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.equal(textOf(nodes(page.tree).find(n => n.props?.id === 'vq-dialog-sub')), '队列已排满')
+})
+
+test('a write while the first snapshot is incomplete invalidates all later parts of that read', async () => {
+  const stream = panelStream()
+  let reads = 0
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/enqueue')) return { ok: true, result: { scheduledCount: 1 } }
+    if (++reads === 1) return stream.response
+    return { ...PAYLOAD, queue: { ...PAYLOAD.queue, items: [{ ...PAYLOAD.queue.items[0], id: 'new', title: '新排期' }] } }
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const prompt = nodes(page.tree).find(n => n.props.id === 'vq-task-prompt')
+  await page.act(() => prompt.props.onInput({ target: { value: '新排期' } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(reads, 2)
+  assert.match(page.text(), /新排期/)
+  await page.act(() => { stream.costs(); stream.choices(); stream.close() })
+  assert.match(page.text(), /新排期/)
+  assert.doesNotMatch(page.text(), /写周报/)
+})
+
+test('a truncated initial response retains the queue and offers a fresh retry', async () => {
+  const stream = panelStream()
+  let reads = 0
+  const page = await mount({ respond: () => ++reads === 1 ? stream.response : PAYLOAD })
+  await page.act(stream.close)
+  assert.match(page.text(), /写周报/)
+  assert.match(page.text(), /同步失败/)
+  assert.doesNotMatch(page.text(), /正在读取花费/)
+  await page.act(() => clickable(page.tree, '重试'))
+  assert.doesNotMatch(page.text(), /同步失败/)
+  assert.match(page.text(), /¥14\.69/)
+})
+
 test('renders the hero, the band, the budget and the queue', async () => {
   const page = await mount()
   const text = page.text()
 
   assert.match(text, /谷价队列/, 'page title')
-  assert.match(text, /自动刷新 · 最长 15 秒/, 'the header promises a ceiling, not a fixed beat')
+  assert.doesNotMatch(text, /自动刷新|窗口开启后按排队顺序执行/, 'no permanent refresh or footer instructions')
   assert.match(text, /谷价 · 执行中/, 'the hero knows the window is open')
   assert.match(text, /00:20:00/, 'the countdown starts from the payload clock')
-  assert.match(text, /本窗口剩余容量/, 'hero stat one')
-  assert.match(text, /当前排队/, 'hero stat two')
-  assert.match(text, /最近均花费/, 'hero stat three')
+  assert.match(text, /本窗口剩余容量 3 个任务/, 'the hero shows remaining seats for the open window')
+  assert.match(text, /当前排队/, 'the details report how many tasks are queued')
   assert.match(text, /今天 周四 · 11月19日/, 'the hero shows today in the local zone')
 
   const band = nodes(page.tree).find(node => String(node.props?.className ?? '') === 'vq-band')
   assert.ok(band, 'the 24 hour band is rendered')
-  assert.equal(flat(band.props.children).length, 24, 'exactly 24 segments')
-  const tiers = nodes(band).filter(node => String(node.props?.className ?? '').includes('vq-seg')).map(node => node.props['data-tier'])
-  assert.equal(tiers.length, 24)
-  assert.equal(tiers[0], 'valley', '00:00 counts as off-peak: the window starts at 00:30 and covers half of it')
-  assert.equal(tiers[1], 'valley')
-  assert.equal(tiers[8], 'valley', '08:00 is half covered by the 08:30 end')
-  assert.equal(tiers[9], 'peak')
-  assert.match(String(band.props['aria-label']), /今日 24 小时价段分布：00-09 谷价，09-24 峰价/, 'the band carries a text summary')
+  const hours = nodes(band).filter(node => node.props.className === 'vq-hour')
+  assert.equal(hours.length, 24)
+  const slices = hour => nodes(hour).filter(node => node.props.className === 'vq-seg')
+  for (const hour of hours) {
+    assert.equal(slices(hour).reduce((sum, part) => sum + part.props.style.flexGrow, 0), 60)
+  }
+  assert.deepEqual(slices(hours[0]).map(n => n.props['data-tip']), ['00:00–00:30 · 峰价', '00:30–01:00 · 谷价'])
+  assert.deepEqual(slices(hours[8]).map(n => n.props['data-tip']), ['08:00–08:30 · 谷价', '08:30–09:00 · 峰价'])
+  assert.equal(band.props['aria-label'], '今日 24 小时价段分布：00:00–00:30 · 峰价，00:30–08:30 · 谷价，08:30–24:00 · 峰价')
   const mark = nodes(page.tree).find(node => String(node.props?.className ?? '').includes('vq-band-now'))
   assert.ok(mark, 'the current moment is marked on the band')
   assert.ok(String(mark.props?.style?.left).endsWith('%'))
@@ -376,12 +485,17 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.match(text, /按最近 3 次完成的真实花费/, 'the estimate names its source')
   assert.match(text, /还能排约/, 'the affordable count is labelled')
   assert.match(text, /1 个任务/, 'and carries the number')
-  assert.match(text, /均值 ¥8\.64 \/ 个 · 窗口容量上限 5 个/, 'the footnote ties both caps together')
+  const stats = nodes(page.tree).find(node => node.props.className === 'vq-spend-stats')
+  assert.match(textOf(stats), /最近均花费 ¥8\.64 \/ 个/, 'the measured average includes its unit')
+  assert.doesNotMatch(text, /窗口容量上限/, 'the next window is not a capacity limit for the current one')
+  const bars = nodes(page.tree).filter(node => node.props.className === 'vq-sb')
+  assert.equal(bars.length, 1, 'days with no spend have no positive bars')
+  assert.equal(bars[0].props.style.height, '100%')
   assert.match(text, /近 7 日花费/, 'the seven day sparkline is present')
   assert.match(text, /合计 ¥3\.02/, 'it sums the finished runs it can see')
 
   assert.match(text, /全部/, 'tab one')
-  assert.match(text, /等待中/, 'tab two')
+  assert.match(text, /未执行/, 'tab two')
   assert.match(text, /已结束/, 'tab three')
   assert.match(text, /写周报/, 'the live task is listed without its prefix')
   assert.match(text, /#1\b/, 'the row carries a short task id next to the name')
@@ -389,11 +503,89 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.match(text, /≈ ¥8\.64/, 'a waiting task shows the estimate')
   assert.match(text, /已连接/, 'the footer reports the connection')
   assert.match(text, /上次同步 08:10:00/, 'the sync time carries the seconds the Host sent')
-  assert.match(text, /窗口开启后按排队顺序执行/, 'and how the queue runs')
 
   assert.doesNotMatch(text, /undefined/, 'no undefined leaks into the DOM')
   assert.doesNotMatch(text, /NaN/, 'no NaN leaks into the DOM')
   assert.doesNotMatch(text, /session-/, 'session ids are shortened before display')
+})
+
+test('the all-day weekend view groups equivalent schedules, keeps holiday dates and draws a zero baseline', async () => {
+  const dates = ['09-25', '09-26', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'].map(day => '2026-' + day)
+  const window = {
+    ...PAYLOAD.window,
+    nowLocal: '2026-12-26 16:09:00',
+    nowWindow: '2026-12-26 16:09:00',
+    windowZone: 'Asia/Shanghai',
+    windows: [
+      { start: '00:00', end: '09:00', weekdays: [1, 2, 3, 4, 5] },
+      { start: '12:00', end: '14:00', weekdays: [5, 4, 3, 2, 1] },
+      { start: '18:00', end: '00:00', weekdays: [1, 2, 3, 4, 5] },
+      { start: '00:00', end: '00:00', weekdays: [0, 6] },
+      { start: '00:00', end: '00:00', dates },
+    ],
+    currentValley: { startLocal: '2026-12-26 00:00', endsAtLocal: '2026-12-27 00:00', capacityRemaining: 90 },
+    nextValley: { capacity: 286 },
+    policy: { dailyBudgetUsd: 0 },
+  }
+  const queue = { items: [], activeCount: 0, estimate: { samples: 1, costUsd: 0.035 } }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
+  const details = nodes(page.tree).find(node => node.props.className === 'vq-insights')
+  const content = nodes(details)
+  assert.deepEqual(content.filter(node => node.props.className === 'vq-rule').map(textOf).slice(0, 2),
+    ['周一至周五 00:00–09:00 12:00–14:00 18:00–00:00', '周末 全天'])
+  assert.equal(content.filter(node => node.props.className === 'vq-rule').length, 3)
+  const holidays = content.find(node => node.type === 'details' && node.props.className === 'vq-dates')
+  assert.equal(textOf(nodes(holidays).find(node => node.type === 'summary')), '9 天')
+  assert.deepEqual(nodes(holidays).filter(node => node.type === 'time').map(node => node.props.dateTime), dates)
+  assert.equal(content.filter(node => node.props['data-tier'] === 'valley').length, 24)
+  assert.match(textOf(details), /现在 16:09/)
+  assert.match(textOf(details), /全天 · 24 小时/)
+  assert.match(textOf(nodes(page.tree).find(node => node.props.className === 'vq-hero')), /全天 · 24 小时/)
+  assert.doesNotMatch(page.text(), /00:00\s*–\s*00:00/)
+  assert.match(textOf(details), /合计 ¥0\.00 近 7 日暂无花费记录/)
+  assert.match(textOf(details), /最近均花费 ¥0\.25 \/ 个/)
+  assert.match(page.text(), /本窗口剩余容量 90 个任务/)
+  assert.doesNotMatch(page.text(), /窗口容量上限|286 个任务/)
+  assert.equal(content.filter(node => node.props.className === 'vq-sb').length, 0)
+  const days = content.filter(node => node.props.className === 'vq-day')
+  assert.equal(days.length, 7)
+  assert.equal(days.at(-1).props['aria-label'], '2026-12-26 · ¥0.00')
+})
+
+test('price rules keep separate date sets, non-contiguous days and the window clock', async () => {
+  const window = {
+    ...PAYLOAD.window, nowLocal: '2026-11-19 16:01', nowWindow: '2026-11-20 00:01', timeZone: 'UTC', windowZone: 'Asia/Shanghai',
+    windows: [
+      { start: '00:00', end: '05:00', weekdays: [1, 3, 5] },
+      { start: '10:00', end: '11:00', dates: ['2026-11-20'] },
+      { start: '12:00', end: '13:00', dates: ['2026-11-21'] },
+    ],
+  }
+  const page = await mount({ locale: 'en-US', respond: () => ({ ...PAYLOAD, window }) })
+  const block = nodes(page.tree).find(node => node.props['aria-label'] === 'Today by price tier')
+  const rules = nodes(block).filter(node => node.props.className === 'vq-rule')
+  assert.deepEqual(rules.map(textOf),
+    ['Mon, Wed, Fri 00:00–05:00', 'Holidays 10:00–11:00 1 day 2026-11-20', 'Holidays 12:00–13:00 1 day 2026-11-21'])
+  assert.match(textOf(block), /Asia\/Shanghai/)
+  assert.match(textOf(block), /now 00:01/)
+  const segments = nodes(block).filter(node => node.props.className === 'vq-seg')
+  assert.equal(segments[10].props['data-tier'], 'valley')
+  assert.equal(segments[12].props['data-tier'], 'peak')
+})
+
+test('the chart merges overlaps and clips overnight rules to their actual start dates', async () => {
+  const windows = [
+    { start: '22:15', end: '00:10', dates: ['2026-11-18'] },
+    { start: '00:05', end: '01:05', weekdays: [4] },
+    { start: '07:45', end: '08:15', weekdays: [4] },
+    { start: '21:55', end: '06:00', weekdays: [4] },
+  ]
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window: { ...PAYLOAD.window, windows } }) })
+  const band = byAria(page.tree, '今日 24 小时价段分布')
+  assert.equal(band.props['aria-label'],
+    '今日 24 小时价段分布：00:00–01:05 · 谷价，01:05–07:45 · 峰价，07:45–08:15 · 谷价，08:15–21:55 · 峰价，21:55–24:00 · 谷价')
+  const tail = nodes(band).find(node => node.props['data-tip'] === '21:55–22:00 · 谷价')
+  assert.equal(tail.props.style.flexGrow, 5)
 })
 
 test('with no finished run the panel quotes no price at all', async () => {
@@ -411,7 +603,7 @@ test('with no finished run the panel quotes no price at all', async () => {
   })
   const text = await pageText(page)
 
-  assert.match(text, /最近均花费/, 'the hero still names the stat')
+  assert.match(text, /最近均花费 —/, 'the spending card leaves an unknown average blank')
   assert.match(text, /还没有完成过任务，暂无参考/, 'the budget card says why it has nothing to show')
   assert.doesNotMatch(text, /还能排约/, 'no affordable count is invented from nothing')
   assert.doesNotMatch(text, /≈/, 'no waiting row quotes a price nobody measured')
@@ -426,6 +618,16 @@ function budgetInput(page) {
   return input.props
 }
 
+test('a missing receipt never turns into a zero or complete seven-day bill', async () => {
+  const missing = { ...PAYLOAD.queue.items[1], id: 'unknown', receipt: { state: 'done', costUsd: null } }
+  for (const items of [[missing], [missing, PAYLOAD.queue.items[1]]]) {
+    const page = await mount({ respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items } }) })
+    const card = nodes(page.tree).find(node => node.props.className === 'vq-chart vq-spend')
+    assert.match(textOf(card), items.length === 1 ? /花费暂不可用/ : /已知 ¥3\.02/)
+    assert.doesNotMatch(textOf(card), /合计|暂无花费记录/)
+  }
+})
+
 test('a missing ledger reading preserves the budget and never reports zero spend', async () => {
   const queue = { ...PAYLOAD.queue, summary: { budget: null }, estimate: null }
   const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
@@ -439,6 +641,46 @@ test('a missing ledger reading preserves the budget and never reports zero spend
   const disabled = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
   assert.match(disabled.text(), /未设置每日预算/)
   assert.doesNotMatch(disabled.text(), /读不到今日花费/)
+})
+
+test('the budget warning stays in the dialog and a retry sends the same draft', async () => {
+  const queue = { ...PAYLOAD.queue, summary: { budget: null }, estimate: null }
+  let ready = false
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/enqueue')) return ready ? { ok: true, result: { scheduledCount: 1 } }
+      : { ok: false, result: { code: 'budget_unavailable' } }
+    return ready ? PAYLOAD : { ...PAYLOAD, queue }
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const dialog = () => nodes(page.tree).find(node => node.props.role === 'dialog')
+  assert.match(textOf(dialog()), /无法读取今日花费.*稍后重试/)
+  const prompt = () => nodes(dialog()).find(node => node.props.id === 'vq-task-prompt')
+  await page.act(() => prompt().props.onInput({ target: { value: 'keep my draft' } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  await page.settle()
+  assert.match(textOf(dialog()), /无法读取今日花费.*稍后重试/)
+  assert.equal(prompt().props.value, 'keep my draft')
+  ready = true
+  await page.act(() => clickable(page.tree, '排入队列'))
+  await page.settle()
+  assert.equal(dialog(), undefined)
+  const requests = page.calls.filter(call => call.url.endsWith('/enqueue'))
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].body, requests[1].body)
+})
+
+test('preview explains a missing daily reading in both languages', async () => {
+  for (const [locale, label, pattern] of [
+    ['zh-CN', '排期预览', /无法读取今日花费.*稍后重试/],
+    ['en-US', 'Slot preview', /spend is unavailable.*retry/i],
+  ]) {
+    const page = await mount({ locale, respond: call => call.url.endsWith('/preview')
+      ? { ok: true, result: { admissionRefused: { code: 'budget_unavailable' }, slots: [] } } : PAYLOAD })
+    await page.act(() => clickable(page.tree, label))
+    const editor = () => nodes(page.tree).find(n => n.props.className === 'vq-editor vq-preview')
+    await page.act(() => nodes(editor()).find(node => node.type === 'button').props.onClick())
+    assert.match(textOf(editor()), pattern)
+  }
 })
 
 test('budget edits keep their currency and refresh even during an older read', async () => {
@@ -491,6 +733,21 @@ test('paused tasks release room against the queue limit', async () => {
   const queue = { ...PAYLOAD.queue, items, activeCount: 1 }
   const page = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
   assert.match(page.text(), /本窗口剩余容量 1 个任务/)
+  assert.match(page.text(), /当前排队 1 个任务 已暂停 1 个任务/)
+  assert.match(page.text(), /未执行 2/)
+})
+
+test('budget errors stay beside the field, and Escape cancels without a write', async () => {
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await page.act(() => budgetInput(page).onInput({ target: { value: '-1' } }))
+  const editor = nodes(page.tree).find(node => node.props.id === 'vq-budget-edit')
+  const message = nodes(editor).find(node => node.props.role === 'alert')
+  assert.equal(textOf(message), '预算不能小于 0')
+  assert.ok(budgetInput(page)['aria-describedby'].includes(message.props.id))
+  await page.act(() => editor.props.onKeyDown({ key: 'Escape' }))
+  assert.doesNotMatch(page.text(), /预算不能小于|每日预算 \(CNY\)/)
+  assert.equal(page.calls.filter(c => c.url.endsWith('/budget')).length, 0)
 })
 
 test('tabs filter the rows and the ended group starts collapsed', async () => {
@@ -502,6 +759,7 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
 
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   assert.match(page.text(), /整理本周进展/, 'the detail panel shows the prompt')
+  assert.match(textOf(nodes(page.tree).find(node => node.props.className === 'vq-detail')), /预估花费 ≈ ¥8\.64/)
   assert.match(page.text(), /模型 deepseek \/ deepseek-reasoner/, 'and the pinned model, under the supplier that serves it')
   assert.match(page.text(), /仅可查看/, 'and the permission, in the words the settings page uses')
 
@@ -512,13 +770,14 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   assert.match(page.text(), /¥3\.02/, 'and what it actually cost')
 
   await page.act(() => clickable(rowOf(page.tree, '跑测试'), '详情'))
-  assert.match(page.text(), /投递到会话 xyz/, 'the delivery names the session without its prefix')
+  assert.match(page.text(), /目标会话 xyz/, 'the delivery names the session without its prefix')
+  assert.equal(page.text().match(/投递时间/g)?.length, 1)
 
   await page.act(() => clickable(page.tree, '已结束'))
   assert.match(page.text(), /跑测试/)
   assert.doesNotMatch(page.text(), /写周报/, 'the ended tab hides live rows')
 
-  await page.act(() => clickable(page.tree, '等待中'))
+  await page.act(() => clickable(page.tree, '未执行'))
   assert.match(page.text(), /写周报/)
   assert.doesNotMatch(page.text(), /跑测试/, 'the waiting tab hides the ended rows')
 
@@ -529,15 +788,19 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
 test('the add-task dialog validates, submits and toasts', async () => {
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))
-  assert.match(page.text(), /任务名称/, 'the dialog opened')
+  assert.match(page.text(), /任务名称（选填）/, 'the name is optional')
   assert.doesNotMatch(page.text(), /执行方式/, 'one execution mode needs no picker')
   assert.doesNotMatch(page.text(), /立即执行/, 'the undeliverable peak-time option is gone')
-  // The Host sends `nextSlot.atLocal` and no `position`; a new task lands right
-  // after the two tasks already armed, so the line must name both.
-  assert.match(page.text(), /下一个窗口：今天 12:00 开始 · 队列第 3 位/, 'the form says when the next task would start')
+  const dialog = nodes(page.tree).find(node => node.props.role === 'dialog')
+  const plan = nodes(dialog).find(node => node.props.className === 'vq-plan')
+  assert.deepEqual(nodes(plan).filter(node => node.type === 'dd').map(textOf), ['今天 12:00', '≈ ¥8.64'])
+  assert.doesNotMatch(textOf(dialog), /队列位置|第 \d+ 位/)
+  assert.match(textOf(dialog), /本窗口剩余容量 3 个任务 · 今日剩余 ¥14\.69/)
 
   await page.act(() => clickable(page.tree, '排入队列'))
-  assert.match(page.text(), /请填写任务名称/, 'an empty name is refused')
+  assert.match(page.text(), /请填写任务内容/)
+  assert.doesNotMatch(page.text(), /请填写任务名称/)
+  assert.equal(nodes(page.tree).find(n => n.props.id === 'vq-task-prompt').props['aria-invalid'], 'true')
   assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 0, 'and nothing is sent')
 
   const name = nodes(page.tree).find(node => node.type === 'input' && node.props?.id === 'vq-task-name')
@@ -556,6 +819,63 @@ test('the add-task dialog validates, submits and toasts', async () => {
   assert.match(await pageText(page), /已排入|已加入队列/, 'a toast confirms the queue')
 })
 
+test('a prompt alone is enough, including when the optional name contains only spaces', async () => {
+  for (const title of ['', '   ']) {
+    const page = await mount()
+    await page.act(() => clickable(page.tree, '加入任务'))
+    const field = id => nodes(page.tree).find(n => n.props.id === id)
+    assert.equal(field('vq-task-prompt').props.autoFocus, true)
+    assert.equal(field('vq-task-name').props.placeholder, '留空时使用任务内容的第一行')
+    if (title) await page.act(() => field('vq-task-name').props.onInput({ target: { value: title } }))
+    await page.act(() => field('vq-task-prompt').props.onChange({ target: { value: ' \n  ' } }))
+    await page.act(() => clickable(page.tree, '排入队列'))
+    assert.match(page.text(), /请填写任务内容/)
+    assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+    await page.act(() => field('vq-task-prompt').props.onInput({ target: { value: '  整理周报\n按项目分组  ' } }))
+    assert.doesNotMatch(page.text(), /请填写任务内容/)
+    await page.act(() => field('vq-task-prompt').props.onKeyDown({ key: 'Enter', metaKey: true }))
+    const requests = page.calls.filter(call => call.url.endsWith('/enqueue'))
+    assert.deepEqual(requests.map(call => JSON.parse(call.body)), [{ tasks: [{ prompt: '整理周报\n按项目分组' }] }])
+  }
+})
+
+test('the dialog leaves start and cost unknown when no slot or estimate is available', async () => {
+  const queue = { ...PAYLOAD.queue, nextSlot: null, estimate: null }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const dialog = nodes(page.tree).find(node => node.props.role === 'dialog')
+  assert.match(textOf(dialog), /暂时无法预计开始时间/)
+  assert.match(textOf(dialog), /预计开始 — 预计花费 —/)
+  assert.doesNotMatch(textOf(dialog), /NaN|undefined|null|第 3 位|≈/)
+})
+
+test('IME confirmation leaves the draft intact, then Ctrl+Enter sends the selected identity once', async () => {
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const name = () => nodes(page.tree).find(node => node.props.id === 'vq-task-name')
+  const prompt = () => nodes(page.tree).find(node => node.props.id === 'vq-task-prompt')
+  await page.act(() => name().props.onInput({ target: { value: '写周报' } }))
+  await page.act(() => prompt().props.onChange({ target: { value: '整理本周进展' } }))
+  await page.act(() => clickable(page.tree, '执行身份'))
+  const picker = label => nodes(page.tree).find(node => node.type === 'select' && node.props['aria-label'] === label)
+  await page.act(() => picker('模型').props.onChange({ target: { value: 'workbuddy/glm-5.4' } }))
+  await page.act(() => picker('权限').props.onChange({ target: { value: 'read-only' } }))
+  await page.act(() => clickable(page.tree, '执行身份'))
+  assert.equal(textOf(nodes(page.tree).find(node => node.props.className === 'vq-selection')), 'GLM 5.4 · WorkBuddy · 仅可查看')
+  await page.act(() => name().props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true } }))
+  await page.act(() => prompt().props.onKeyDown({ key: 'Enter', ctrlKey: true, keyCode: 229 }))
+  const overlay = nodes(page.tree).find(node => node.props.className === 'vq-overlay')
+  await page.act(() => overlay.props.onKeyDown({ key: 'Escape', isComposing: true }))
+  assert.equal(name().props.value, '写周报')
+  assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 0)
+  await page.act(() => prompt().props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  const enqueued = page.calls.filter(call => call.url.endsWith('/enqueue'))
+  assert.equal(enqueued.length, 1)
+  assert.deepEqual(JSON.parse(enqueued[0].body), {
+    tasks: [{ title: '写周报', prompt: '整理本周进展', model: 'workbuddy/glm-5.4', permission: 'read-only' }],
+  })
+})
+
 test('the dialog picks a workspace instead of typing a folder', async () => {
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))
@@ -569,6 +889,9 @@ test('the dialog picks a workspace instead of typing a folder', async () => {
 
   const workspace = nodes(page.tree).find(node => node.type === 'select' && node.props?.['aria-label'] === '工作区')
   assert.ok(workspace, 'the workspace is a select')
+  assert.equal(workspace.props['aria-description'], PAYLOAD.defaultDirectory)
+  assert.deepEqual(nodes(workspace).filter(node => node.type === 'option').map(node => node.props['data-detail']),
+    [PAYLOAD.defaultDirectory, ...PAYLOAD.workspaces.map(item => item.path)], 'the menu distinguishes folders with the same name')
   const values = flat(workspace.props.children ?? null)
     .filter(entry => typeof entry !== 'string' && entry.type === 'option')
     .map(entry => entry.props.value)
@@ -647,6 +970,12 @@ test('creating a workspace refuses an empty folder', async () => {
 
   assert.equal(page.calls.filter(call => call.url.endsWith('/workspace')).length, 0, 'nothing is sent')
   assert.match(page.text(), /请填写目录路径/, 'the empty folder is refused')
+  const pathField = () => nodes(page.tree).find(node => node.props.id === 'vq-ws-path')
+  assert.equal(pathField().props['aria-invalid'], 'true')
+  assert.equal(pathField().props['aria-describedby'], 'vq-ws-error')
+  await page.act(() => pathField().props.onChange({ target: { value: 'O:/weekly' } }))
+  assert.equal(pathField().props['aria-invalid'], undefined)
+  assert.doesNotMatch(page.text(), /请填写目录路径/)
 })
 
 async function pageText(page) {
@@ -659,6 +988,10 @@ test('escape and the mask close the dialog', async () => {
   await page.act(() => clickable(page.tree, '加入任务'))
   assert.match(page.text(), /任务名称/)
   const overlay = nodes(page.tree).find(node => String(node.props?.className ?? '').includes('vq-overlay'))
+  await page.act(() => overlay.props.onKeyDown({ key: 'Escape', target: { closest: selector => selector.includes('option') } }))
+  assert.match(page.text(), /任务名称/, 'Escape inside an option is for the picker only')
+  await page.act(() => overlay.props.onKeyDown({ key: 'Escape', defaultPrevented: true }))
+  assert.match(page.text(), /任务名称/, 'an already handled Escape does not close the dialog')
   await page.act(() => overlay.props.onKeyDown({ key: 'Escape', stopPropagation() {} }))
   assert.doesNotMatch(page.text(), /任务名称/, 'escape closes the dialog')
 
@@ -667,6 +1000,88 @@ test('escape and the mask close the dialog', async () => {
   const target = {}
   await page.act(() => mask.props.onMouseDown({ target, currentTarget: target }))
   assert.doesNotMatch(page.text(), /任务名称/, 'clicking the mask closes it')
+})
+
+test('slot preview rejects invalid input, clears old results, and only requests the visible count', async () => {
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/preview')) return PAYLOAD
+    return { result: { slots: [{ atLocal: '2026-11-19 11:11' }, { atLocal: '2026-11-19 11:16' }] } }
+  } })
+  await page.act(() => clickable(page.tree, '排期预览'))
+  const preview = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-preview')
+  const input = () => nodes(preview()).find(node => node.type === 'input')
+  const run = () => nodes(preview()).find(node => node.type === 'button')
+  const edit = value => page.act(() => input().props.onChange({ target: { value } }))
+  await edit('2')
+  await page.act(() => run().props.onClick())
+  assert.match(textOf(preview()), /2 个任务 今天 11:11 → 今天 11:16/)
+  await edit('3')
+  assert.doesNotMatch(textOf(preview()), /11:11/)
+  for (const value of ['0', '51', '-2', '2.5', '']) {
+    await edit(value)
+    assert.equal(input().props['aria-invalid'], true)
+    assert.equal(run().props.disabled, true)
+    assert.match(textOf(preview()), /请输入 1 到 50 之间的整数/)
+    await page.act(() => run().props.onClick())
+  }
+  await edit('50')
+  assert.equal(run().props.disabled, false)
+  assert.deepEqual(page.calls.filter(c => c.url.endsWith('/preview')).map(c => JSON.parse(c.body)), [{ count: 2 }])
+})
+
+test('preview shows the per-call limit, split count and the unscheduled part in both languages', async () => {
+  for (const [locale, label, split, partial] of [
+    ['zh-CN', '排期预览', /单批最多 20 个，需分 2 批提交/, /前 13 个可排，后 3 个暂无空位/],
+    ['en-US', 'Slot preview', /20 per batch.*2 batches/, /first 13 fit.*last 3/],
+  ]) {
+    const page = await mount({ locale, respond: call => {
+      if (!call.url.endsWith('/preview')) return PAYLOAD
+      const { count } = JSON.parse(call.body)
+      const slots = Array.from({ length: count === 16 ? 13 : count }, () => ({ atLocal: '2026-11-19 11:11' }))
+      return { ok: true, result: { slots, maxTasksPerBatch: 20, requiredBatches: Math.ceil(count / 20) } }
+    } })
+    await page.act(() => clickable(page.tree, label))
+    const editor = () => nodes(page.tree).find(n => n.props.className === 'vq-editor vq-preview')
+    const preview = async value => {
+      await page.act(() => nodes(editor()).find(n => n.type === 'input').props.onChange({ target: { value } }))
+      await page.act(() => nodes(editor()).find(n => n.type === 'button').props.onClick())
+    }
+    await preview('21')
+    assert.match(textOf(editor()), split)
+    await preview('16')
+    assert.doesNotMatch(textOf(editor()), split)
+    assert.match(textOf(editor()), partial)
+    assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  }
+})
+
+test('preview shows the Host admission refusal even if tentative times were returned', async () => {
+  const page = await mount({ respond: call => call.url.endsWith('/preview')
+    ? { ok: true, result: { admissionRefused: { code: 'queue_full' }, slots: [{ atLocal: '2026-11-19 11:11' }] } }
+    : PAYLOAD })
+  await page.act(() => clickable(page.tree, '排期预览'))
+  const editor = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-preview')
+  await page.act(() => clickable(editor(), '预览'))
+  assert.match(textOf(editor()), /队列已排满/)
+  assert.doesNotMatch(textOf(editor()), /11:11/)
+})
+
+test('only one queue action opens at once and Escape restores focus without cancelling a task', async () => {
+  const page = await mount()
+  const action = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-confirm')
+  await page.act(() => clickable(page.tree, '排期预览'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '移除'))
+  assert.match(textOf(action()), /取消 确认移除/)
+  assert.doesNotMatch(page.text(), /每次预览/)
+  const clear = nodes(page.tree).find(node => node.type === 'button' && textOf(node) === '清空未执行')
+  let focused = false
+  await page.act(() => clear.props.onClick({ currentTarget: { focus: () => { focused = true } } }))
+  assert.match(textOf(action()), /取消 确认清空/)
+  assert.doesNotMatch(page.text(), /确认移除/)
+  await page.act(() => action().props.onKeyDown({ key: 'Escape' }))
+  assert.equal(focused, true)
+  assert.equal(action(), undefined)
+  assert.equal(page.calls.filter(c => c.url.endsWith('/cancel')).length, 0)
 })
 
 test('removing a task asks once and posts the id', async () => {
@@ -724,10 +1139,13 @@ test('the pin pickers group models by provider and name permissions in Chinese',
     'both of the second provider models sit under its one header',
   )
   assert.deepEqual(
-    nodes(model).filter(node => node.type === 'option').map(option => option.props.value),
+    nodes(model).filter(node => node.type === 'option' && !node.props.hidden).map(option => option.props.value),
     ['', 'deepseek-account/DeepSeek-V4-Pro', 'workbuddy/hy4std', 'workbuddy/glm-5.4'],
     'following the Host still comes first, and every model keeps its own value',
   )
+  const oldRoute = nodes(model).find(node => node.type === 'option' && node.props.hidden)
+  assert.equal(oldRoute.props.value, PAYLOAD.queue.items[0].model, 'an old pin is preserved even when the current picker no longer offers it')
+  assert.equal(model.props.value, oldRoute.props.value)
 
   /* The Host sends preset keys. The panel says what they mean, and a preset it
      does not know keeps the name it was given instead of leaking a raw key. */
@@ -736,6 +1154,7 @@ test('the pin pickers group models by provider and name permissions in Chinese',
     ['跟随宿主', '仅可查看', '工作区内修改', '完全权限', '自动审查', 'Audit only'],
   )
   assert.doesNotMatch(textOf(permission), /read-only|workspace-write|danger-full-access/, 'no preset key reaches the reader')
+  assert.equal(nodes(permission).find(node => node.props.value === 'audit-only').props['data-detail'], 'Only reads the repository.')
 })
 
 test('names providers from the model catalog when /state carries ids only', async () => {
@@ -815,10 +1234,11 @@ test('names providers through the 0.3 models catalog', async () => {
     groups: [{ id: 'power-copy-copy-copy-copy-copy', name: 'jcj', models: [] }],
   }
   let legacyReads = 0
+  let catalogReads = 0
   const page = await mount({
     respond: () => bare,
     remote: {
-      models: { catalog: async () => ({ ok: true, value: catalog }) },
+      models: { catalog: async () => { catalogReads++; return { ok: true, value: catalog } } },
       session: {
         modelCatalog: async () => {
           legacyReads += 1
@@ -828,6 +1248,7 @@ test('names providers through the 0.3 models catalog', async () => {
     },
   })
   await page.act(() => {})
+  assert.equal(catalogReads, 0, 'mounting alone does not fetch a second catalog')
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
 
@@ -839,6 +1260,7 @@ test('names providers through the 0.3 models catalog', async () => {
     ['jcj'],
     'the configured provider name comes from the current catalog endpoint',
   )
+  assert.equal(catalogReads, 1)
   assert.equal(legacyReads, 0, 'a working current endpoint does not ask the legacy controller')
 })
 
@@ -940,6 +1362,38 @@ test('the palette starts on Island and follows the saved choice across locales',
   await english.act(() => clickable(english.tree, 'Sunset'))
   assertPalette(english, 'sunset', 'en')
   assert.equal(page.storage.get('vq-palette'), 'sunset')
+})
+
+test('workspace and identity keep their values across all three palettes in both modes', async () => {
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await page.act(() => clickable(page.tree, '执行身份'))
+  const dialog = () => nodes(page.tree).find(el => el.props.role === 'dialog')
+  const controls = () => nodes(dialog()).filter(el => el.type === 'select')
+  const chosen = [PAYLOAD.workspaces[0].path, 'workbuddy/hy4std', 'audit-only']
+  for (const [i, value] of chosen.entries()) {
+    await page.act(() => controls()[i].props.onChange({ target: { value } }))
+  }
+  const requests = page.calls.length
+  for (const [value, name] of [['island', '海岛'], ['aurora', '极光'], ['sunset', '晚霞']]) {
+    await page.act(() => clickable(page.tree, name))
+    for (const theme of ['dark', 'light']) {
+      if (page.tree.props['data-theme'] !== theme) {
+        await page.act(() => byAria(page.tree, theme === 'dark' ? '切换到深色主题' : '切换到浅色主题').props.onClick({}))
+      }
+      assertPalette(page, value)
+      assert.equal(page.tree.props['data-theme'], theme)
+      assert.deepEqual(controls().map(node => node.props.value), chosen)
+      assert.equal(controls()[1].props['aria-description'], 'WorkBuddy')
+      assert.equal(controls()[2].props['aria-description'], 'Only reads the repository.')
+      const faces = nodes(dialog()).filter(node => node.props.className === 'vq-choice-face')
+      assert.equal(faces.length, 3)
+      assert.match(textOf(faces[0]), /插件 目录：O:/)
+      assert.match(textOf(faces[1]), /模型 · WorkBuddy Hy4/)
+      assert.match(textOf(faces[2]), /权限 Audit only/)
+    }
+  }
+  assert.equal(page.calls.length, requests, 'display preferences do not submit the draft')
 })
 
 test('an unknown palette falls back to Island independently of theme and currency', async () => {
@@ -1166,6 +1620,21 @@ test('the countdown keeps the seconds the host sent', async () => {
   assert.doesNotMatch(text, /00:20:00/, 'the seconds the Host sent are not rounded away')
 })
 
+test('a failed first read never invents an empty queue, budget or price tier, and can retry', async () => {
+  let offline = true
+  const page = await mount({ respond: () => {
+    if (offline) throw new Error('offline')
+    return PAYLOAD
+  } })
+  assert.match(page.text(), /暂时无法读取队列/)
+  assert.doesNotMatch(page.text(), /已连接|队列空着|未设置每日预算|峰价 · 等待中|谷价 · 执行中/)
+  offline = false
+  await page.act(() => clickable(page.tree, '重试'))
+  assert.match(page.text(), /已连接/)
+  assert.match(page.text(), /写周报/)
+  assert.doesNotMatch(page.text(), /暂时无法读取队列|同步失败/)
+})
+
 test('a failed refresh does not claim the data is up to date', async () => {
   let offline = false
   const page = await mount({
@@ -1180,6 +1649,9 @@ test('a failed refresh does not claim the data is up to date', async () => {
   const text = await pageText(page)
   assert.match(text, /请求失败/, 'the panel says the read failed')
   assert.doesNotMatch(text, /已刷新/, 'and does not toast that it is up to date')
+  assert.doesNotMatch(text, /已连接/)
+  assert.match(text, /正在显示上次同步的数据/)
+  assert.match(text, /写周报/)
 
   offline = false
   await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
@@ -1194,36 +1666,51 @@ test('every empty view says the right thing', async () => {
 
   assert.match(text, /队列空着/, 'the all view')
   assert.match(text, /加入第一个任务/)
+  assert.equal(nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '清空未执行').props.disabled, true)
   assert.match(text, /峰价 · 等待中/, 'the hero follows the window state')
   assert.match(text, /距窗口开启/, 'and counts down to the next one')
+  assert.match(text, /下个窗口剩余容量 5 个任务/)
+  assert.doesNotMatch(text, /本窗口剩余容量/)
 
   await page.act(() => clickable(page.tree, '加入第一个任务'))
   assert.match(page.text(), /任务名称/, 'the empty-state button opens the dialog')
 })
 
-test('the waiting view has its own empty state', async () => {
+test('the pending view has its own empty state', async () => {
   const live = { queue: { ...PAYLOAD.queue, items: [PAYLOAD.queue.items[1]] }, window: PAYLOAD.window, choices: PAYLOAD.choices }
   const page = await mount({ respond: () => live })
-  await page.act(() => clickable(page.tree, '等待中'))
-  assert.match(page.text(), /没有等待中的任务/)
+  await page.act(() => clickable(page.tree, '未执行'))
+  assert.match(page.text(), /没有未执行的任务/)
   assert.match(page.text(), /现在加入的任务会排在最近的谷价窗口/)
 
   await page.act(() => clickable(page.tree, '已结束'))
   assert.match(page.text(), /跑测试/, 'the ended tab still lists its row')
 })
 
-test('a queued task does not take the add entry out of the queue card', async () => {
-  // PAYLOAD already carries one waiting and one ended task, so the empty state —
-  // and the only in-card "加入任务" button it used to hold — is not rendered at all.
+test('only the main action adds tasks when the queue is populated, with counts on the tabs', async () => {
   const page = await mount()
-  assert.doesNotMatch(page.text(), /加入第一个任务/, 'no empty-state button once a task is queued')
+  assert.doesNotMatch(page.text(), /加入第一个任务|再加入一个/)
+  assert.equal(nodes(page.tree).filter(n => n.type === 'button' && textOf(n) === '加入任务').length, 1)
+  const head = nodes(page.tree).find(n => n.props.className === 'vq-queue-head')
+  assert.equal(textOf(nodes(head).find(n => n.type === 'h2')), '队列')
+  assert.equal(nodes(head).some(n => n.props.className === 'vq-badge'), false)
+  assert.deepEqual(nodes(head).filter(n => n.props.role === 'tab').map(textOf), ['全部 2', '未执行 1', '已结束 1'])
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.match(page.text(), /任务名称（选填）/)
+})
 
-  const head = nodes(page.tree).find(node => String(node.props?.className ?? '').includes('vq-queue-head'))
-  assert.ok(head, 'the queue card still renders its head')
-  assert.match(textOf(head), /再加入一个/, 'the card keeps an add entry of its own')
-
-  await page.act(() => clickable(page.tree, '再加入一个'))
-  assert.match(page.text(), /任务名称/, 'and it opens the same add-task dialog')
+test('the English task form also leaves out queue rank and accepts an unnamed task', async () => {
+  const page = await mount({ locale: 'en-US' })
+  assert.doesNotMatch(page.text(), /Window capacity|Auto refresh|Add another|Runs in queue order/)
+  await page.act(() => clickable(page.tree, 'Add task'))
+  const dialog = nodes(page.tree).find(n => n.props.role === 'dialog')
+  assert.match(textOf(dialog), /Task name \(optional\)/)
+  assert.doesNotMatch(textOf(dialog), /Position/)
+  const prompt = nodes(dialog).find(n => n.props.id === 'vq-task-prompt')
+  await page.act(() => prompt.props.onInput({ target: { value: 'Run the tests' } }))
+  await page.act(() => clickable(page.tree, 'Queue task'))
+  const request = page.calls.find(call => call.url.endsWith('/enqueue'))
+  assert.deepEqual(JSON.parse(request.body), { tasks: [{ prompt: 'Run the tests' }] })
 })
 
 test('errors from the host become readable text', async () => {
@@ -1238,6 +1725,14 @@ test('errors from the host become readable text', async () => {
   await page.act(() => clickable(page.tree, '排入队列'))
   await page.settle()
   assert.match(await pageText(page), /队列已排满/, 'the error code is mapped to copy')
+  const dialog = () => nodes(page.tree).find(node => node.props.role === 'dialog')
+  const feedback = () => nodes(dialog()).find(node => node.props.role === 'alert')
+  assert.match(textOf(feedback()), /队列已排满/)
+  assert.doesNotMatch(textOf(nodes(page.tree).find(node => node.props.className === 'vq-toast')), /队列已排满/)
+  await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+  assert.match(textOf(feedback()), /队列已排满/)
+  await page.act(() => dialog().props.onChange())
+  assert.equal(feedback(), undefined)
   assert.doesNotMatch(await pageText(page), /undefined/, 'never to undefined')
 })
 

@@ -151,9 +151,9 @@ export async function readModelCatalog(ctx) {
   // `modelController.catalog()`. Prefer the current owner and keep the previous
   // one as a fallback so a Host on either side of that move keeps its picker.
   for (const [service, method] of [['modelController', 'catalog'], ['sessionController', 'modelCatalog']]) {
-    const controller = ctx?.get?.(service)
-    if (controller === undefined || typeof controller?.[method] !== 'function') continue
     try {
+      const controller = ctx?.get?.(service)
+      if (typeof controller?.[method] !== 'function') continue
       const raw = await controller[method]()
       if (raw === null || typeof raw !== 'object') continue
       const catalog = flattenCatalog(raw)
@@ -175,9 +175,9 @@ export async function readModelCatalog(ctx) {
  * @returns {{defaultPreset: string | null, options: Array<{value: string, name: string, description: string}>} | null}
  */
 export function readPermissionCatalog(ctx) {
-  const service = ctx?.get?.('permissionPresets')
-  if (service === undefined || typeof service.catalog !== 'function') return null
   try {
+    const service = ctx?.get?.('permissionPresets')
+    if (typeof service?.catalog !== 'function') return null
     const catalog = service.catalog()
     const options = Array.isArray(catalog?.options) ? catalog.options : []
     return {
@@ -216,40 +216,46 @@ export async function readSessionTraces(ctx) {
   }
   const sessions = new Map()
   const billing = new Map()
-  const controller = ctx?.get?.('sessionController')
-  if (controller !== undefined && typeof controller.list === 'function') {
+  // Neither receipt source depends on the other. A missing service only
+  // removes its own part of the result.
+  const readSessions = async () => {
     try {
-      const page = await controller.list({})
-      const items = Array.isArray(page?.items)
-        ? page.items
-        : Array.isArray(page?.sessions) ? page.sessions : []
-      for (const item of items) {
-        const id = item?.sessionId ?? item?.id
-        if (typeof id !== 'string' || id === '') continue
-        sessions.set(id, { running: item?.running === true, blank: item?.blank === true })
+      const controller = ctx?.get?.('sessionController')
+      if (typeof controller?.list === 'function') {
+        const page = await controller.list({})
+        const items = Array.isArray(page?.items)
+          ? page.items
+          : Array.isArray(page?.sessions) ? page.sessions : []
+        for (const item of items) {
+          const id = item?.sessionId ?? item?.id
+          if (typeof id !== 'string' || id === '') continue
+          sessions.set(id, { running: item?.running === true, blank: item?.blank === true })
+        }
       }
     } catch {
-      // A Host that cannot list Sessions still delivers; the receipt just stays
-      // empty instead of turning the queue call into an error.
+      // Optional Host services may fail during lookup as well as during a read.
     }
   }
-  const meter = ctx?.get?.('costMeter')
-  if (meter !== undefined && typeof meter.getTopSessions === 'function') {
+  const readBilling = async () => {
     try {
-      const top = await meter.getTopSessions(300, 'recent', 'desc')
-      const rows = Array.isArray(top?.sessions) ? top.sessions : []
-      for (const row of rows) {
-        const id = row?.id ?? row?.sessionId
-        if (typeof id !== 'string' || id === '') continue
-        billing.set(id, {
-          costUsd: typeof row?.cost === 'number' && Number.isFinite(row.cost) ? row.cost : null,
-          apiCostUsd: typeof row?.apiCost === 'number' && Number.isFinite(row.apiCost) ? row.apiCost : null,
-        })
+      const meter = ctx?.get?.('costMeter')
+      if (typeof meter?.getTopSessions === 'function') {
+        const top = await meter.getTopSessions(300, 'recent', 'desc')
+        const rows = Array.isArray(top?.sessions) ? top.sessions : []
+        for (const row of rows) {
+          const id = row?.id ?? row?.sessionId
+          if (typeof id !== 'string' || id === '') continue
+          billing.set(id, {
+            costUsd: typeof row?.cost === 'number' && Number.isFinite(row.cost) ? row.cost : null,
+            apiCostUsd: typeof row?.apiCost === 'number' && Number.isFinite(row.apiCost) ? row.apiCost : null,
+          })
+        }
       }
     } catch {
-      // No ledger: the receipt shows the Session state without money.
+      // A missing receipt must not prevent the panel from displaying the queue.
     }
   }
+  await Promise.all([readSessions(), readBilling()])
   const traces = { sessions, billing }
   if (key !== null) traceCache.set(key, { at: Date.now(), traces })
   return traces
@@ -447,8 +453,8 @@ export async function applyTaskPin(ctx, sessionId, options) {
  *
  * The schedule service can only name `cwd` and `agentPreset` on the Session it
  * creates, so a task that pins a model or a permission preset has to own its
- * Session up front. Anything that fails here is reported as a note instead of
- * failing the batch: the task text is still worth running on the Host defaults.
+ * Session up front. The caller checks both flags and rolls back if a requested
+ * setting could not be applied.
  * @param {object} ctx - Host context.
  * @param {{cwd?: string, agentPreset?: string, model?: object | null, permission?: string | null}} options
  *   Session shape the task asked for.

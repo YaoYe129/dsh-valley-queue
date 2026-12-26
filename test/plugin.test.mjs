@@ -171,6 +171,26 @@ test('valley_enqueue lets the caller name a directory and preset instead of inhe
   assert.equal(fallback.created[0].target.create.agentPreset, 'default')
 })
 
+test('explicit task and panel choices take precedence over defaults in fresh and pinned sessions', async () => {
+  const controller = fakeController()
+  const settings = { windows: allDay, cwd: 'D:/default', agentPreset: 'configured' }
+  const { ctx, tools, created } = harness(settings, { sessionController: controller })
+  const response = fakeResponse()
+  const body = {
+    cwd: ' D:/panel ', agentPreset: 'selected',
+    tasks: [{ prompt: 'one' }, { prompt: 'two', cwd: 'D:/own', agentPreset: 'own' },
+      { prompt: 'three', model: 'test/model' }],
+  }
+  await testing.handleHttp(testing.resolveConfig(settings), apiOf(tools),
+    fakeRequest({ method: 'POST', url: '/api/valley-queue/enqueue', body }), response, ctx)
+  assert.equal(JSON.parse(response.record.body).ok, true)
+  assert.deepEqual(created[0].target.create, { cwd: 'D:/panel', agentPreset: 'selected' })
+  assert.deepEqual(created[1].target.create, { cwd: 'D:/own', agentPreset: 'own' })
+  assert.deepEqual(controller.created, [{ cwd: 'D:/panel', agentPreset: 'selected' }])
+  await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'four' }], cwd: ' ' }, { agent })
+  assert.deepEqual(created[3].target.create, { cwd: 'D:/default', agentPreset: 'configured' })
+})
+
 test('valley_enqueue rejects empty and oversized batches', async () => {
   const { tools } = harness({ maxTasks: 2, windows: allDay })
   assert.equal((await tools.get('valley_enqueue').execute({ tasks: [] }, { agent })).code, 'invalid_input')
@@ -178,6 +198,29 @@ test('valley_enqueue rejects empty and oversized batches', async () => {
     tasks: [{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c' }],
   }, { agent })
   assert.equal(oversized.code, 'invalid_input')
+  assert.equal(oversized.maxTasksPerBatch, 2)
+  assert.equal(oversized.requiredBatches, 2)
+  assert.equal(oversized.requiresSplit, true)
+})
+
+test('preview separates the 50-task forecast from the configured submission limit', async () => {
+  for (const [configured, count, limit, batches] of [[20, 20, 20, 1], [20, 21, 20, 2], [7, 50, 7, 8], [100, 50, 50, 1]]) {
+    const { tools, created } = harness({ windows: allDay, maxTasks: configured, maxQueued: 60 })
+    const preview = await tools.get('valley_preview').execute({ count })
+    assert.equal(preview.admissionRefused, null)
+    assert.equal(preview.maxTasksPerBatch, limit)
+    assert.equal(preview.requiredBatches, batches)
+    assert.equal(preview.requiresSplit, batches > 1)
+    assert.equal(preview.slots.length, count)
+    assert.equal((await tools.get('valley_window').execute({})).policy.maxTasks, limit)
+    if (batches > 1) {
+      const tasks = Array.from({ length: count }, () => ({ prompt: 'x' }))
+      const refusal = await tools.get('valley_enqueue').execute({ tasks }, { agent })
+      assert.equal(refusal.code, 'invalid_input')
+      assert.equal(refusal.requiredBatches, batches)
+    }
+    assert.equal(created.length, 0)
+  }
 })
 
 test('valley_enqueue refuses a batch that would exceed maxQueued', async () => {
@@ -220,6 +263,9 @@ test('a failing create rolls back tasks already armed', async () => {
   assert.equal(result.code, 'schedule_failed')
   assert.match(result.message, /quota exceeded/)
   assert.deepEqual(result.rolledBack, ['schedule-1'])
+  assert.deepEqual(result.rollbackFailed, [])
+  assert.equal(result.scheduledCount, 0)
+  assert.deepEqual(result.unscheduled.map(item => item.reason), ['rolled_back', 'create_failed'])
   assert.equal(created.length, 1)
   assert.equal(scheduled.length, 0)
 })
@@ -237,6 +283,7 @@ test('a failed batch archives the Sessions it created up front', async () => {
       permissionPresets: { catalog: () => ({ options: [{ value: 'read-only' }] }), set() {} },
       sessionController: {
         async create() { return { sessionId: 'session-new-1' } },
+        async list() { return { items: [{ sessionId: 'session-new-1', blank: true, running: false }] } },
         async selectModel() {},
         async resolveAgent() { return {} },
       },
@@ -252,20 +299,119 @@ test('a failed batch archives the Sessions it created up front', async () => {
   assert.deepEqual(registry.archived, ['session-new-1'])
 })
 
-test('valley_cancel archives the Session a pinned task would have used', async () => {
-  const registry = { archived: [], async archiveSession(id) { this.archived.push(id) } }
-  const { tools, scheduled } = harness({}, { workspaceRegistry: registry })
-  scheduled.push({
-    id: 's1',
-    title: '【谷价】pinned',
-    status: 'active',
-    scheduledAt: '2026-11-17T16:30:00.000Z',
-    target: { kind: 'session', sessionId: 'session-held', create: {} },
+function trackCreated(host) {
+  const create = host.ctx.schedule.create
+  host.ctx.schedule.create = async request => {
+    const entry = await create(request)
+    host.scheduled.push(entry)
+    return entry
+  }
+  return host
+}
+
+test('a Host creation error code and incomplete rollback identify exactly what remains', async () => {
+  const { tools, ctx, scheduled } = trackCreated(harness({ windows: allDay }))
+  const create = ctx.schedule.create
+  const edit = ctx.schedule.edit
+  ctx.schedule.create = request => scheduled.length === 2 ? { code: 'host_rejected' } : create(request)
+  ctx.schedule.edit = request => request.id === 'schedule-2' ? { deleted: false, code: 'conflict' } : edit(request)
+  const tasks = Array.from({ length: 4 }, () => ({ title: 'same', prompt: 'x' }))
+  const result = await tools.get('valley_enqueue').execute({ tasks }, { agent })
+  assert.equal(result.code, 'schedule_failed')
+  assert.equal(result.message, 'host_rejected')
+  assert.deepEqual(result.rolledBack, ['schedule-1'])
+  assert.deepEqual(result.rollbackFailed, ['schedule-2'])
+  assert.deepEqual(scheduled.map(task => task.id), result.rollbackFailed)
+  assert.equal(result.scheduledCount, 1)
+  assert.equal(result.unscheduledCount, 3)
+  assert.deepEqual(result.scheduled.map(task => task.taskNumber), [2])
+  assert.deepEqual(result.unscheduled.map(task => [task.taskNumber, task.reason]),
+    [[1, 'rolled_back'], [3, 'create_failed'], [4, 'not_attempted']])
+})
+
+async function pinnedQueue() {
+  const archived = []
+  const sessionController = fakeController()
+  const state = { sessionId: 'session-new-1', blank: true, running: false }
+  sessionController.list = async () => ({ items: [state] })
+  const host = harness({ windows: allDay }, {
+    sessionController, workspaceRegistry: { archiveSession: async id => archived.push(id) },
   })
+  trackCreated(host)
+  const result = await host.tools.get('valley_enqueue').execute({
+    tasks: [{ prompt: 'review', model: 'deepseek/deepseek-chat' }],
+  }, { agent })
+  assert.equal(result.scheduledCount, 1)
+  const cancel = (args = { ids: ['schedule-1'] }) => host.tools.get('valley_cancel').execute(args)
+  return { ...host, sessionController, state, archived, cancel }
+}
+
+test('cancel and clear only archive verified empty, idle, undelivered plugin sessions', async () => {
+  for (const status of ['active', 'paused']) {
+    const host = await pinnedQueue()
+    host.scheduled[0].status = status
+    const result = await host.cancel(status === 'active' ? undefined : { all: true })
+    assert.deepEqual(result.deleted, ['schedule-1'])
+    assert.deepEqual(result.discarded, ['session-new-1'])
+    assert.deepEqual(host.archived, ['session-new-1'])
+  }
+})
+
+test('deleting history or cancelling uncertain, used or shared targets leaves sessions intact', async () => {
+  for (const change of [
+    h => { h.scheduled[0].status = 'ended' },
+    h => { h.scheduled[0].lastDelivery = { targetSessionId: h.state.sessionId } },
+    h => { h.state.blank = false },
+    h => { h.state.running = true },
+    h => { h.state.status = 'idle'; h.state.state = 'running' },
+    h => { h.state.status = 'idle'; h.state.running = 'unknown' },
+    h => { delete h.state.blank },
+    h => { delete h.state.running },
+    h => { h.sessionController.list = async () => { throw new Error('offline') } },
+    h => { h.scheduled.push({ ...h.scheduled[0], title: 'another schedule', id: 'other' }) },
+    h => { h.scheduled[0].target.sessionId = h.state.sessionId = 'user-session' },
+  ]) {
+    const host = await pinnedQueue()
+    change(host)
+    assert.deepEqual((await host.cancel()).deleted, ['schedule-1'])
+    assert.deepEqual(host.archived, [], String(change))
+  }
+})
+
+test('removing shared history and pending entries together never archives a delivered session', async () => {
+  for (const together of [true, false]) {
+    const host = await pinnedQueue()
+    host.scheduled.push(delivered('history', '07:45', { targetSessionId: host.state.sessionId }))
+    if (together) await host.cancel({ ids: ['schedule-1', 'history'] })
+    else {
+      await host.cancel({ ids: ['history'] })
+      await host.cancel()
+    }
+    assert.equal(host.scheduled.length, 0)
+    assert.deepEqual(host.archived, [])
+  }
+})
+
+test('a prefixed schedule after reload does not prove ownership of a blank conversation', async () => {
+  const archived = []
+  const { tools, scheduled } = harness({}, {
+    workspaceRegistry: { archiveSession: async id => archived.push(id) },
+    sessionController: { list: async () => ({ items: [{ id: 'held', blank: true, running: false }] }) },
+  })
+  scheduled.push(pending('s1', '07:45', { target: { kind: 'session', sessionId: 'held' } }))
   const result = await tools.get('valley_cancel').execute({ ids: ['s1'] })
   assert.deepEqual(result.deleted, ['s1'])
-  assert.deepEqual(result.discarded, ['session-held'])
-  assert.deepEqual(registry.archived, ['session-held'])
+  assert.deepEqual(result.discarded, [])
+  assert.deepEqual(archived, [])
+})
+
+test('a task that finishes during a bulk clear keeps its history', async () => {
+  const host = await pinnedQueue()
+  host.ctx.schedule.view = async () => ({ ...host.scheduled[0], status: 'ended' })
+  const result = await host.cancel({ all: true })
+  assert.deepEqual(result.deleted, [])
+  assert.deepEqual(result.skipped, [{ id: 'schedule-1', reason: 'ended' }])
+  assert.deepEqual(host.archived, [])
 })
 
 test('valley_enqueue rejects a permission the Host does not offer', async () => {
@@ -303,6 +449,36 @@ test('valley_enqueue keeps the seats that fit instead of refusing the batch', as
   assert.equal(result.scheduledCount, 1)
   assert.equal(result.shortfall, 2)
   assert.equal(created.length, 1)
+})
+
+test('a 16-task submission with 13 seats lists the three remaining input positions without retrying them', async () => {
+  const tomorrow = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(Date.now() + 86_400_000))
+  const { tools, created } = trackCreated(harness({
+    windows: [{ start: '00:00', end: '00:00', dates: [tomorrow] }], maxPerWindow: 13,
+  }))
+  const tasks = Array.from({ length: 16 }, (_, i) => ({ title: 'duplicate', prompt: 'private ' + i }))
+  const preview = await tools.get('valley_preview').execute({ count: 16 })
+  assert.equal(preview.shortfall, 3)
+  assert.equal(preview.slots.length, 13)
+  assert.equal(preview.windows[0].capacity, 0)
+  const result = await tools.get('valley_enqueue').execute({ tasks }, { agent })
+  assert.equal(result.code, undefined)
+  assert.equal(result.scheduledCount, 13)
+  assert.equal(result.shortfall, 3)
+  assert.equal(result.unscheduledCount, 3)
+  assert.deepEqual(result.scheduled.map(t => t.taskNumber), Array.from({ length: 13 }, (_, i) => i + 1))
+  assert.deepEqual(result.scheduled.map(t => t.scheduledAt), preview.slots.map(t => t.at))
+  assert.deepEqual(result.unscheduled, [14, 15, 16].map(taskNumber => ({
+    taskNumber, title: '【谷价】duplicate', reason: 'capacity_exceeded',
+  })))
+  assert.equal((await tools.get('valley_preview').execute({ count: 3 })).admissionRefused.code, 'capacity_exceeded')
+  const next = await tools.get('valley_enqueue').execute({ tasks: tasks.slice(13) }, { agent })
+  assert.equal(next.code, 'capacity_exceeded')
+  assert.equal(next.scheduledCount, 0)
+  assert.equal(next.unscheduledCount, 3)
+  assert.equal(created.length, 13)
 })
 
 test('deleting a finished task does not hand back daily quota', async () => {
@@ -471,9 +647,89 @@ test('valley_resume keeps the original seat when it is still free', async () => 
   })
 
   const resumed = await tools.get('valley_resume').execute({ ids: ['q1'] })
+test('a pending reservation on a later Host page still counts toward capacity', async () => {
+  const { ctx, tools, created } = harness({ windows: openFromNow(10, 120), maxQueued: 1, maxPerWindow: 1 })
+  const at = (await tools.get('valley_window').execute({})).nextValley.startUtc
+  const first = Array.from({ length: 500 }, (_, id) => ({ id: String(id), title: 'Other', status: 'ended' }))
+  ctx.schedule.list = async ({ offset = 0 }) => ({
+    items: offset === 0 ? first : [{ id: 'last', title: '【谷价】last', scheduledAt: at, status: 'active' }],
+    offset, total: 501,
+  })
+  assert.equal((await tools.get('valley_window').execute({})).nextValley.capacity, 0)
+  assert.equal((await tools.get('valley_queue').execute({})).nextSlot, null)
+  assert.equal((await tools.get('valley_preview').execute({ count: 1 })).admissionRefused.code, 'queue_full')
+  assert.equal((await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'new' }] }, { agent })).code, 'queue_full')
+  assert.equal(created.length, 0)
+})
+
   assert.deepEqual(resumed.changed, ['q1'])
   assert.deepEqual(resumed.moved, [])
   assert.deepEqual(updated[0].patch, { active: true })
+})
+
+test('sequential and simultaneous calls share active window reservations with the panel', async () => {
+  const { tools, scheduled } = trackCreated(harness({ windows: openFromNow(10, 120), maxPerWindow: 1 }))
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'x' }] }, { agent })
+  const preview = () => tools.get('valley_preview').execute({ count: 1 })
+  const window = () => tools.get('valley_window').execute({})
+  const initial = await window()
+  assert.equal(initial.nextValley.capacity, 1)
+  await enqueue()
+  assert.equal((await window()).nextValley.capacity, 0)
+  const second = await preview()
+  assert.equal(second.windows[0].capacity, 0)
+  await Promise.all([enqueue(), enqueue()])
+  assert.equal(scheduled[1].scheduledAt, second.slots[0].at)
+  const start = Date.parse(initial.nextValley.startUtc)
+  assert.deepEqual(scheduled.map(task => Date.parse(task.scheduledAt) - start), [0, 86_400_000, 172_800_000])
+  await tools.get('valley_pause').execute({ ids: [scheduled[0].id] })
+  assert.equal((await window()).nextValley.capacity, 1)
+  await enqueue()
+  assert.equal(scheduled[3].scheduledAt, initial.nextValley.startUtc)
+  scheduled[3].status = 'ended'
+  assert.equal((await window()).nextValley.capacity, 1)
+})
+
+test('a resume and two enqueues cannot all take the same last queue place', async () => {
+  const { tools, scheduled } = trackCreated(harness({ windows: allDay, maxQueued: 1 }))
+  scheduled.push(pending('sleeping', '00:50', { status: 'paused' }))
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'x' }] }, { agent })
+  const resume = () => tools.get('valley_resume').execute({ ids: ['sleeping'] })
+  const results = await Promise.all([enqueue(), resume(), enqueue()])
+  assert.deepEqual(results.map(r => r.code), [undefined, 'queue_full', 'queue_full'])
+  assert.equal(scheduled[0].status, 'paused')
+  assert.equal(scheduled.length, 2)
+  await tools.get('valley_pause').execute({ ids: [scheduled[1].id] })
+  assert.deepEqual((await resume()).changed, ['sleeping'])
+})
+
+test('an unconfirmed Host reply does not consume the next resume slot', async () => {
+  const { ctx, tools, scheduled } = harness({ windows: allDay, maxQueued: 1 })
+  scheduled.push(pending('missing', '00:50', { status: 'paused' }), pending('valid', '00:50', { status: 'paused' }))
+  const edit = ctx.schedule.edit
+  ctx.schedule.edit = request => request.id === 'missing' ? { updated: false } : edit(request)
+  const result = await tools.get('valley_resume').execute({ ids: ['missing', 'valid'] })
+  assert.deepEqual(result.changed, ['valid'])
+  assert.deepEqual(result.skipped, [{ id: 'missing', reason: 'edit_failed' }])
+})
+
+test('resume consumes capacity only after a confirmed edit and never spends daily creation quota', async () => {
+  const { tools, ctx, scheduled } = trackCreated(harness({ windows: openFromNow(10, 120), maxQueued: 1, maxPerWindow: 1, maxTasksPerDay: 1 }))
+  const at = (await tools.get('valley_window').execute({})).nextValley.startUtc
+  for (const id of ['first', 'second', 'third']) {
+    scheduled.push({ id, title: '【谷价】' + id, status: 'paused', scheduledAt: at })
+  }
+  const edit = ctx.schedule.edit
+  ctx.schedule.edit = request => request.id === 'first' ? { code: 'edit_conflict' } : edit(request)
+  const result = await tools.get('valley_resume').execute({ ids: ['first', 'second', 'second', 'third'] })
+  assert.deepEqual(result.changed, ['second'])
+  assert.deepEqual(result.skipped, [{ id: 'first', reason: 'edit_conflict' }, { id: 'third', reason: 'queue_full' }])
+  assert.deepEqual(result.moved, [])
+  assert.deepEqual(scheduled.map(task => task.status), ['paused', 'active', 'paused'])
+  await tools.get('valley_pause').execute({ ids: ['second'] })
+  assert.equal((await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'new' }] }, { agent })).scheduledCount, 1)
+  await tools.get('valley_pause').execute({ ids: ['schedule-1'] })
+  assert.equal((await tools.get('valley_resume').execute({ ids: ['third'] })).changed.length, 1)
 })
 
 test('valley_preview plans seats without arming anything', async () => {
@@ -534,7 +790,7 @@ test('valley_window reports today spend and budget from costMeter', async () => 
   assert.equal(state.budget.averageRunCostUsd, null)
   assert.equal(state.budget.runSamples, 0)
   assert.equal(state.budget.affordableTasks, null)
-  assert.equal(state.policy.windowEndReminder, true)
+  assert.equal(state.policy.windowEndReminder, false)
 })
 
 test('valley_window omits the budget when costMeter is absent', async () => {
@@ -556,97 +812,279 @@ test('valley_enqueue refuses a batch once the day is spent out', async () => {
   assert.equal(created.length, 0)
 })
 
-test('a costMeter failure does not block a batch', async () => {
-  const costMeter = { getState: async () => { throw new Error('ledger unavailable') } }
-  const { tools, created } = harness({ windows: allDay, dailyBudgetUsd: 1 }, { costMeter })
-  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'a' }] }, { agent })
+test('an unreadable daily ledger blocks only new work under an enabled budget', async () => {
+  for (const costMeter of [undefined, null, {}, { getState: async () => { throw new Error('offline') } },
+    ...[undefined, null, '0', -1, NaN, Infinity].map(cost => ({ getState: async () => ({ today: { cost } }) }))]) {
+    const { tools, created, scheduled } = harness({ windows: allDay, dailyBudgetUsd: 1 }, { costMeter })
+    scheduled.push(pending('waiting', '00:50'))
+    const preview = await tools.get('valley_preview').execute({ count: 1 })
+    assert.equal(preview.admissionRefused.code, 'budget_unavailable')
+    assert.equal(preview.budget, null)
+    const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'a' }] }, { agent })
+    const blocked = await enqueue()
+    assert.equal(blocked.code, 'budget_unavailable')
+    assert.equal(blocked.dailyBudgetUsd, 1)
+    assert.equal(created.length, 0)
+    assert.equal(scheduled[0].status, 'active')
+    assert.equal((await tools.get('valley_queue').execute({})).summary.active, 1)
+    const setBudget = dailyBudgetUsd => tools.get('valley_budget').execute({ dailyBudgetUsd })
+    await setBudget(0)
+    assert.equal((await enqueue()).scheduledCount, 1)
+    await setBudget(null)
+    assert.equal((await enqueue()).code, 'budget_unavailable')
+    assert.equal(created.length, 1)
+  }
+})
+
+test('the panel can still load the queue when the Host cannot resolve the meter', async () => {
+  const { ctx, tools } = harness({ windows: allDay, dailyBudgetUsd: 1 })
+  ctx.get = service => {
+    if (service === 'costMeter') throw new Error('meter not available')
+  }
+  const result = await tools.get('valley_queue').execute({})
+  assert.equal(result.summary.budget, null)
+  assert.equal(result.summary.active, 0)
+  assert.equal((await tools.get('valley_preview').execute({ count: 1 })).admissionRefused.code, 'budget_unavailable')
+})
+
+test('a temporary budget protects admission until a real zero reading returns, with no sample required', async () => {
+  const costMeter = { getTopSessions: async () => { throw new Error('no history') } }
+  const { tools, created } = harness({ windows: allDay, dailyBudgetUsd: 0, maxTasksPerDay: 1 }, { costMeter })
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'a' }] }, { agent })
+  await tools.get('valley_budget').execute({ dailyBudgetUsd: 2 })
+  assert.equal((await enqueue()).code, 'budget_unavailable')
+  costMeter.getState = async () => ({ today: { cost: 0 } })
+  const preview = await tools.get('valley_preview').execute({ count: 1 })
+  assert.equal(preview.admissionRefused, null)
+  assert.equal(preview.budget.averageRunCostUsd, null)
+  assert.equal(preview.budget.spentTodayUsd, 0)
+  assert.equal(preview.budget.remainingUsd, 2)
+  assert.equal((await enqueue()).scheduledCount, 1)
   assert.equal(created.length, 1)
-  assert.equal(result.budget, null)
 })
 
-test('window-end reminder prompts only sessions delivered inside that window', async () => {
-  const prompts = []
-  const sessionController = {
-    prompt: async request => {
-      prompts.push(request)
-      return { accepted: true }
-    },
-    list: async () => ({ sessions: [] }),
-  }
-  const { ctx } = harness({ windows: allDay, windowEndReminder: true }, { sessionController })
-  const config = testing.resolveConfig({ windows: allDay, windowEndReminder: true })
-  const end = testing.mostRecentWindowEnd(config, Date.now())
-  assert.equal(typeof end, 'number')
-  const inside = new Date(end - 60_000).toISOString()
-  const outside = new Date(end - 25 * 60 * 60_000).toISOString()
-  ctx.schedule.list = async () => ({
-    items: [
-      { id: 'a', title: '【谷价】alpha', lastDelivery: { scheduledAt: inside, targetSessionId: 'sess-a' } },
-      { id: 'b', title: '【谷价】beta', lastDelivery: { scheduledAt: outside, targetSessionId: 'sess-b' } },
-      { id: 'c', title: 'unrelated', lastDelivery: { scheduledAt: inside, targetSessionId: 'sess-c' } },
-      { id: 'd', title: '【谷价】gamma' },
-    ],
+// Drive the real refresh/repair path with a fixed UTC clock and an isolated queue.
+const utc = time => Date.parse('2026-11-18T' + time + ':00Z')
+const iso = time => new Date(utc(time)).toISOString()
+const dayWindows = [{ start: '00:30', end: '08:30' }, { start: '12:00', end: '14:00' }]
+function pending(id, time, extra = {}) {
+  return { id, title: '【谷价】' + id, scheduledAt: iso(time), status: 'active', ...extra }
+}
+function delivered(id, time = '07:45', extra = {}) {
+  return pending(id, time, {
+    status: 'ended',
+    lastDelivery: { targetSessionId: id, scheduledAt: iso(time), deliveredAt: iso(time), ...extra },
   })
+}
+function clockHost({ settings = {}, tasks = [], sessions = [], from = '08:10', services = {} } = {}) {
+  let time = utc(from)
+  const requests = []
+  const sessionController = {
+    list: async () => ({ items: sessions }),
+    prompt: async req => { requests.push(req) },
+  }
+  const { ctx, scheduled, updated } = harness({ windows: allDay }, { sessionController, ...services }, tasks)
+  const base = testing.resolveConfig({
+    timeZone: 'UTC', windowsSource: 'config', windows: dayWindows, repairOnStart: false, ...settings,
+  })
+  const config = { ...base }
+  const monitor = testing.createWindowMonitor(ctx, config, () => time)
+  const handle = testing.startConfigRefresh(ctx, config, base, { manual: true, onRefresh: monitor })
+  return {
+    ctx, config, updated, scheduled, sessionController, requests, ready: handle.ready,
+    setTime(value) { time = utc(value) },
+    async tick(value) { await handle.ready; time = utc(value); await handle.tick() },
+  }
+}
 
-  await testing.remindWindowEnd(ctx, config, end)
-  assert.deepEqual(prompts.map(request => request.sessionId), ['sess-a'])
-  assert.equal(prompts[0].mode, 'queue')
-  assert.match(prompts[0].content[0].text, /谷价窗口已结束/)
-  assert.ok(prompts[0].requestId.startsWith('valley-reminder-'))
+test('a real closing margin protects pending work even with reminders off', async () => {
+  const host = clockHost({ tasks: [
+    pending('safe', '08:15'), pending('late', '08:16', { updatedAt: iso('07:00') }),
+    pending('paused', '08:17', { status: 'paused' }), delivered('running', '08:18'),
+    pending('other', '08:20', { title: 'Not ours' }), pending('reserved', '12:00'),
+    pending('received', '08:19', { lastDelivery: { targetSessionId: 'running' } }),
+  ], sessions: [{ id: 'running', running: true }] })
+  await host.ready
+  assert.equal(host.config.windowEndReminder, false)
+  assert.equal(host.updated.length, 0)
+  await host.tick('08:14')
+  assert.deepEqual(host.updated.map(r => r.id), ['late'])
+  assert.equal(host.updated[0].patch.timing.at, iso('12:05'))
+  assert.equal(host.updated[0].expectedUpdatedAt, iso('07:00'))
+  await host.tick('08:25')
+  assert.deepEqual(host.requests, [])
+  assert.equal(host.updated.length, 1)
+  await host.tick('08:30')
+  assert.deepEqual(host.updated.map(r => r.id), ['late', 'safe'])
+  assert.equal(host.updated[1].patch.timing.at, iso('12:10'))
+  assert.equal(host.config.lastRepair.moved, 1)
+  await host.tick('08:31')
+  assert.equal(host.updated.length, 2)
 })
 
-test('a failed reminder does not stop the remaining sessions', async () => {
+test('automatic rollover never re-arms a task the Host just paused or delivered', async () => {
+  const host = clockHost({ tasks: [pending('paused', '08:17'), pending('sent', '08:22')] })
+  await host.ready
+  host.ctx.schedule.view = async ({ id }) => id === 'paused'
+    ? pending('paused', '08:17', { status: 'paused' })
+    : pending('sent', '08:22', { lastDelivery: { targetSessionId: 'live' } })
+  await host.tick('08:15')
+  assert.deepEqual(host.updated, [])
+  assert.equal(host.config.lastRepair.rejected, 2)
+})
+
+test('a full upcoming window keeps its reservation and forces rollover farther ahead', async () => {
+  for (const repairOnStart of [true, false]) {
+    const host = clockHost({
+      settings: { maxPerWindow: 1, repairOnStart },
+      tasks: [pending('late', '08:23'), pending('reserved', '12:00')],
+    })
+    await host.tick('08:15')
+    assert.deepEqual(host.updated.map(r => r.id), ['late'])
+    assert.equal(host.updated[0].patch.timing.at, '2026-11-19T00:30:00.000Z')
+    assert.equal(host.scheduled[1].scheduledAt, iso('12:00'))
+  }
+})
+
+test('price changes apply before the monitor decides whether a reminder is due', async () => {
+  let stop = 8.5
+  const costMeter = { getLocalState: async () => ({
+    config: { peakEnabled: true, peakSchedule: 'daily', peakWindows: [{ start: stop, end: 12 }] },
+  }) }
+  const host = clockHost({ settings: { windowsSource: 'costMeter', windowEndReminder: true },
+    tasks: [delivered('a')], sessions: [{ id: 'a', running: true }], services: { costMeter } })
+  await host.ready
+  stop = 9
+  await host.tick('08:25')
+  assert.equal(host.requests.length, 0)
+  await host.tick('08:55')
+  assert.equal(host.requests.length, 1)
+  assert.match(host.requests[0].content[0].text, /09:00:00/)
+})
+
+test('the Host can sleep over the cutoff and recover missed tasks without late prompts', async () => {
+  const host = clockHost({ tasks: [pending('late', '08:16'), delivered('live')],
+    sessions: [{ sessionId: 'live', status: 'busy' }], settings: { windowEndReminder: true } })
+  await host.tick('08:40')
+  assert.equal(host.updated[0].patch.timing.at, iso('12:00'))
+  assert.equal(host.requests.length, 0)
+})
+
+test('a user can disable the 15-minute tail without disabling the boundary check', async () => {
+  const host = clockHost({ tasks: [pending('late', '08:29')], settings: { minWindowRemainingSeconds: 0 } })
+  await host.tick('08:29')
+  assert.equal(host.updated.length, 0)
+  await host.tick('08:30')
+  assert.equal(host.updated[0].patch.timing.at, iso('12:00'))
+})
+
+test('only explicitly running sessions delivered in this valley get one queued five-minute notice', async () => {
+  const host = clockHost({ settings: { windowEndReminder: true },
+    tasks: [delivered('a'), delivered('b'), delivered('idle'), delivered('unknown'), delivered('blank'),
+      delivered('early', '00:20'), delivered('future', '08:26'), delivered('a', '07:55'),
+      { ...delivered('not-ours'), title: 'Unrelated' },
+      delivered('actual', '00:20', { deliveredAt: iso('01:00') })],
+    sessions: [{ id: 'a', running: true }, { sessionId: 'b', status: 'agent-busy' },
+      { id: 'idle', running: false, state: 'running' }, { id: 'unknown' },
+      { id: 'blank', running: true, blank: true }, { id: 'early', running: true },
+      { id: 'not-ours', running: true }, { id: 'actual', state: 'busy' }, { id: 'future', running: true }],
+  })
+  await host.tick('08:24')
+  assert.deepEqual(host.requests, [])
+  await Promise.all([host.tick('08:25'), host.tick('08:25')])
+  assert.deepEqual(host.requests.map(r => r.sessionId), ['a', 'b', 'actual'])
+  for (const req of host.requests) {
+    assert.equal(req.mode, 'queue')
+    assert.equal(req.requestId, 'valley-reminder-' + utc('08:30') + '-' + req.sessionId)
+    assert.match(req.content[0].text, /08:30:00.*结束/)
+    assert.match(req.content[0].text, /保存工作成果/)
+    assert.doesNotMatch(req.content[0].text, /已结束|从此刻起/)
+  }
+  await host.tick('08:25')
+  await host.tick('08:26')
+  await host.tick('08:29')
+  await host.tick('08:30')
+  assert.deepEqual(host.requests.map(r => r.sessionId), ['a', 'b', 'actual'])
+  host.scheduled.push(delivered('a', '12:15'))
+  await host.tick('13:55')
+  assert.deepEqual(host.requests.slice(3).map(r => r.sessionId), ['a'])
+})
+
+test('an idle-only, empty, failed or unrecognised session list never turns into a broadcast', async () => {
+  const host = clockHost({ settings: { windowEndReminder: true }, tasks: [delivered('a')] })
+  const answers = [
+    { items: [{ id: 'a', status: 'idle' }] }, { sessions: [] }, { items: [{ id: 'a' }] }, null,
+  ]
+  host.sessionController.list = async () => {
+    if (!answers.length) throw new Error('controller unavailable')
+    return answers.shift()
+  }
+  for (let i = 0; i < 5; i++) await host.tick('08:25')
+  assert.equal(answers.length, 0)
+  assert.equal(host.requests.length, 0)
+})
+
+test('timeouts do not retry a possibly accepted reminder or block another session', async () => {
+  const host = clockHost({ settings: { windowEndReminder: true }, tasks: [delivered('a'), delivered('b')] })
+  host.sessionController.list = async () => ({ data: { sessions: [
+    { sessionId: 'a', status: 'running' }, { sessionId: 'b', status: 'running' },
+  ] } })
   const prompted = []
-  const sessionController = {
-    prompt: async request => {
-      if (request.sessionId === 'sess-a') throw new Error('session archived')
-      prompted.push(request.sessionId)
-      return { accepted: true }
-    },
-    list: async () => ({ sessions: [] }),
+  host.sessionController.prompt = async req => {
+    prompted.push(req.sessionId)
+    if (req.sessionId === 'a') throw new Error('timeout')
   }
-  const { ctx } = harness({ windows: allDay }, { sessionController })
-  const config = testing.resolveConfig({ windows: allDay })
-  const end = testing.mostRecentWindowEnd(config, Date.now())
-  const at = new Date(end - 60_000).toISOString()
-  ctx.schedule.list = async () => ({
-    items: [
-      { id: 'a', title: '【谷价】alpha', lastDelivery: { scheduledAt: at, targetSessionId: 'sess-a' } },
-      { id: 'b', title: '【谷价】beta', lastDelivery: { scheduledAt: at, targetSessionId: 'sess-b' } },
-    ],
-  })
-
-  await testing.remindWindowEnd(ctx, config, end)
-  assert.deepEqual(prompted, ['sess-b'])
+  await host.tick('08:25')
+  await host.tick('08:25')
+  assert.deepEqual(prompted, ['a', 'b'])
 })
 
-test('the window-end reminder skips sessions that already finished their turn', async () => {
-  const prompted = []
-  const sessionController = {
-    prompt: async request => {
-      prompted.push(request.sessionId)
-      return { accepted: true }
-    },
-    list: async () => ({
-      sessions: [
-        { sessionId: 'sess-a', status: 'running' },
-        { sessionId: 'sess-b', status: 'idle' },
-      ],
-    }),
+test('no delayed notification after loading late or crossing the end during a slow session read', async () => {
+  const opts = { settings: { windowEndReminder: true }, tasks: [delivered('a')], sessions: [{ id: 'a', running: true }] }
+  const late = clockHost({ ...opts, from: '08:26' })
+  await late.tick('08:29')
+  assert.equal(late.requests.length, 0)
+  const slept = clockHost(opts)
+  await slept.tick('08:29')
+  assert.equal(slept.requests.length, 0)
+  const slow = clockHost(opts)
+  slow.sessionController.list = async () => {
+    slow.setTime('08:31')
+    return { items: opts.sessions }
   }
-  const { ctx } = harness({ windows: allDay }, { sessionController })
-  const config = testing.resolveConfig({ windows: allDay })
-  const end = testing.mostRecentWindowEnd(config, Date.now())
-  const at = new Date(end - 60_000).toISOString()
-  ctx.schedule.list = async () => ({
-    items: [
-      { id: 'a', title: '【谷价】alpha', lastDelivery: { scheduledAt: at, targetSessionId: 'sess-a' } },
-      { id: 'b', title: '【谷价】beta', lastDelivery: { scheduledAt: at, targetSessionId: 'sess-b' } },
-    ],
-  })
+  await slow.tick('08:25')
+  assert.equal(slow.requests.length, 0)
+})
 
-  await testing.remindWindowEnd(ctx, config, end)
-  assert.deepEqual(prompted, ['sess-a'])
+test('continuous and overlapping cheap windows only remind at the true transition', async () => {
+  const host = clockHost({ settings: {
+    windowEndReminder: true,
+    windows: [{ start: '22:00', end: '00:00', dates: ['2026-11-17'] },
+      { start: '00:00', end: '08:30' }, { start: '08:30', end: '10:00' }, { start: '09:45', end: '11:00' }],
+  }, tasks: [delivered('a', '07:00', { deliveredAt: '2026-11-17T23:45:00Z' }), pending('valid', '08:28')],
+    sessions: [{ id: 'a', running: true }] })
+  await host.tick('08:25')
+  await host.tick('08:30')
+  await host.tick('09:55')
+  assert.equal(host.requests.length, 0)
+  assert.equal(host.updated.length, 0)
+  await host.tick('10:55')
+  assert.deepEqual(host.requests.map(r => r.sessionId), ['a'])
+  assert.equal(host.updated.length, 0)
+  const always = clockHost({ settings: { windowEndReminder: true, windows: allDay },
+    tasks: [delivered('a'), pending('b', '23:58')], sessions: [{ id: 'a', running: true }] })
+  await always.tick('23:55')
+  assert.equal(always.requests.length, 0)
+  assert.equal(always.updated.length, 0)
+})
+
+test('an unavailable automatic price table suppresses messages while manual scheduling still works', async () => {
+  const host = clockHost({ settings: { windowEndReminder: true, windowsSource: 'costMeter' },
+    tasks: [delivered('a'), pending('late', '08:20')], sessions: [{ id: 'a', running: true }] })
+  await host.tick('08:25')
+  assert.equal(host.config.peakSource, 'unavailable')
+  assert.equal(host.updated.length, 1)
+  assert.equal(host.requests.length, 0)
 })
 
 /** Build a fake IncomingMessage carrying one JSON body. */
@@ -763,11 +1201,126 @@ test('the panel rejects invalid amounts without clearing the effective budget', 
   assert.equal((await tools.get('valley_budget').execute()).dailyBudgetUsd, 4)
 })
 
+test('one cold panel read sends the real queue before independent optional services finish', async () => {
+  const counts = { list: 0, spend: 0, sessions: 0, history: 0, choices: 0 }
+  const gate = {}
+  const delayed = (name, data) => {
+    counts[name]++
+    return new Promise(resolve => { gate[name] = () => resolve(data) })
+  }
+  const services = {
+    modelController: { catalog: () => delayed('choices', { groups: [] }) },
+    sessionController: { list: () => delayed('sessions', { items: [{ id: 'done', running: false, blank: false }] }) },
+    costMeter: {
+      getState: () => delayed('spend', { today: { cost: 0 } }),
+      getTopSessions: () => delayed('history', { sessions: [{ id: 'done', cost: 0.12 }] }),
+    },
+  }
+  const settings = { windowsSource: 'config', windows: allDay, dailyBudgetUsd: 2, cwd: 'D:/plugin', defaultModel: 'test/one', defaultPermission: 'read-only' }
+  const { ctx, tools, scheduled } = harness(settings, services, [delivered('done')])
+  ctx.schedule.list = async () => { counts.list++; return { items: scheduled, total: scheduled.length } }
+  const req = fakeRequest({ headers: { accept: 'application/x-ndjson, application/json' } })
+  const response = fakeResponse()
+  const parts = []
+  response.write = chunk => { parts.push(JSON.parse(chunk)); return true }
+  const finished = testing.handleHttp(testing.resolveConfig(settings), apiOf(tools), req, response, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(parts.length, 1)
+  assert.equal(parts[0].queue.items[0].id, 'done')
+  assert.equal(parts[0].window.policy.dailyBudgetUsd, 2)
+  assert.equal(parts[0].queue.summary.budget, null)
+  assert.deepEqual(parts[0].taskDefaults, { cwd: 'D:/plugin', model: 'test/one', permission: 'read-only' })
+  assert.deepEqual(counts, { list: 1, spend: 1, sessions: 1, history: 1, choices: 1 })
+  gate.sessions()
+  gate.history()
+  gate.spend()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(parts[1].costs.estimate.costUsd, 0.12)
+  assert.equal(parts[1].costs.budget.spentTodayUsd, 0)
+  assert.equal(parts[1].costs.receipts[0][1].state, 'done')
+  gate.choices()
+  await finished
+  assert.deepEqual(parts[2].choices.models, [])
+  assert.equal(parts.length, 3)
+})
+
+test('a JSON panel read keeps the original shape, sharing one schedule and spending snapshot', async () => {
+  let schedules = 0
+  let totals = 0
+  const settings = { windowsSource: 'config', dailyBudgetUsd: 5 }
+  const { ctx, tools, scheduled } = harness(settings, {
+    costMeter: {
+      getState: async () => ({ today: { cost: ++totals } }),
+      getTopSessions: async () => ({ sessions: [{ id: 'done', cost: 0.24 }] }),
+    },
+  }, [delivered('done')])
+  ctx.schedule.list = async () => { schedules++; return { items: scheduled } }
+  const response = fakeResponse()
+  await testing.handleHttp(testing.resolveConfig(settings), apiOf(tools), fakeRequest(), response, ctx)
+  assert.equal(schedules, 1)
+  assert.equal(totals, 1)
+  const state = JSON.parse(response.record.body)
+  assert.equal(state.window.budget.spentTodayUsd, 1)
+  assert.deepEqual(state.window.budget, state.queue.summary.budget)
+  assert.equal(state.queue.items[0].receipt.costUsd, 0.24)
+  assert.equal(state.queue.estimate.costUsd, 0.24)
+  assert.equal(state.choices.models, null)
+})
+
+test('a stalled catalog or bill cannot keep a panel response open indefinitely', async t => {
+  const held = () => new Promise(() => {})
+  const settings = { windowsSource: 'config', windows: allDay, dailyBudgetUsd: 5 }
+  const { ctx, tools } = harness(settings, {
+    modelController: { catalog: held },
+    costMeter: { getState: held },
+  })
+  const original = globalThis.setTimeout
+  const deadlines = []
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 4_000) return original(fn, ms, ...args)
+    deadlines.push(fn)
+    return { unref() {} }
+  })
+  const response = fakeResponse()
+  const reading = testing.handleHttp(testing.resolveConfig(settings), apiOf(tools), fakeRequest(), response, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(deadlines.length, 2)
+  for (const finish of deadlines) finish()
+  await reading
+  const state = JSON.parse(response.record.body)
+  assert.equal(state.window.policy.dailyBudgetUsd, 5)
+  assert.equal(state.queue.summary.budget, null)
+  assert.equal(state.queue.costsUnavailable, true)
+  assert.equal(state.choices, null)
+})
+
+test('empty and undelivered queues skip receipts, and missing optional services leave state usable', async () => {
+  let receipts = 0
+  const settings = { windowsSource: 'config', windows: allDay }
+  const { ctx, tools, scheduled } = harness(settings)
+  ctx.get = name => {
+    if (name === 'sessionController') return { list() { receipts++; return {} } }
+    if (name === 'costMeter') return { getTopSessions() { receipts++; return {} } }
+    throw new Error('not mounted')
+  }
+  for (const size of [0, 1]) {
+    if (size) scheduled.push(pending('waiting', '00:31'))
+    const response = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig(settings), apiOf(tools), fakeRequest(), response, ctx)
+    const payload = JSON.parse(response.record.body)
+    assert.equal(payload.ok, true)
+    assert.equal(payload.queue.total, size)
+    assert.deepEqual(payload.workspaces, [])
+    assert.equal(payload.choices.permissions, null)
+    assert.equal(receipts, 0)
+  }
+})
+
 test('panel state endpoint reports the window and the queue', async () => {
-  const { tools } = harness({})
+  const { tools, ctx } = harness({})
   const config = testing.resolveConfig({})
   const response = fakeResponse()
-  await testing.handleHttp(config, apiOf(tools), fakeRequest(), response)
+  await testing.handleHttp(config, apiOf(tools), fakeRequest(), response, ctx)
   assert.equal(response.record.status, 200)
   const payload = JSON.parse(response.record.body)
   assert.equal(payload.ok, true)
@@ -842,6 +1395,21 @@ test('panel enqueue endpoint arms a task through the shared tool', async () => {
   assert.equal(payload.result.scheduled.length, 1)
   assert.equal(created.length, 1)
   assert.equal(created[0].title, '【谷价】from panel')
+})
+
+test('panel tasks without a title use the first prompt line and keep the complete instructions', async () => {
+  const { tools, created } = harness({ windows: allDay })
+  const config = testing.resolveConfig({ windows: allDay })
+  const response = fakeResponse()
+  const prompt = '整理周报\n按项目分组'
+  await testing.handleHttp(config, apiOf(tools), fakeRequest({
+    method: 'POST',
+    url: '/api/valley-queue/enqueue',
+    body: { tasks: [{ prompt }] },
+  }), response)
+  assert.equal(JSON.parse(response.record.body).ok, true)
+  assert.equal(created[0].title, '【谷价】整理周报')
+  assert.equal(created[0].prompt, prompt)
 })
 
 test('panel cancel endpoint deletes a queued task', async () => {
@@ -1202,7 +1770,7 @@ test('a price-sheet change re-seats stale tasks while the plugin runs', async ()
   let sweeps = 0
   const handle = testing.startConfigRefresh(ctx, config, base, {
     manual: true,
-    onWindowsChanged: async () => { sweeps += 1 },
+    onRefresh: async ({ changed }) => { if (changed) sweeps += 1 },
   })
   await handle.ready
   // Same sheet: no sweep.
@@ -1223,6 +1791,8 @@ test('the window signature changes only when the hours really move', () => {
   const moved = { ...base, windows: [{ ...base.windows[0], start: { hour: 1, minute: 0 } }] }
   assert.equal(testing.windowSignature(base), testing.windowSignature(same))
   assert.notEqual(testing.windowSignature(base), testing.windowSignature(moved))
+  const seconds = { ...base, windows: [{ ...base.windows[0], start: { ...base.windows[0].start, second: 1 } }] }
+  assert.notEqual(testing.windowSignature(base), testing.windowSignature(seconds))
 })
 
 test('valley_repair leaves a task that is due within the lead time alone', async () => {
@@ -1631,13 +2201,13 @@ test('valley_options reports a Host that cannot enumerate a setting as null', as
 })
 
 test('panel state endpoint carries the picker choices', async () => {
-  const { tools } = harness({}, {
+  const { tools, ctx } = harness({}, {
     sessionController: fakeController(),
     permissionPresets: fakePermissions(),
   })
   const config = testing.resolveConfig({})
   const response = fakeResponse()
-  await testing.handleHttp(config, apiOf(tools), fakeRequest(), response)
+  await testing.handleHttp(config, apiOf(tools), fakeRequest(), response, ctx)
   assert.equal(response.record.status, 200)
   const payload = JSON.parse(response.record.body)
   assert.equal(payload.choices.models.length, 2)
@@ -1669,11 +2239,9 @@ test('panel state endpoint carries the workspaces the form can pick', async () =
 })
 
 test('the panel still renders without a workspace registry', async () => {
-  // handleHttp is also called from a harness with no plugin context at all: the
-  // form must degrade to the host default instead of failing the whole poll.
-  const { tools } = harness({}, {})
+  const { tools, ctx } = harness({}, {})
   const response = fakeResponse()
-  await testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest(), response)
+  await testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest(), response, ctx)
   assert.equal(response.record.status, 200)
   const payload = JSON.parse(response.record.body)
   assert.deepEqual(payload.workspaces, [])

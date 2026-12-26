@@ -62,7 +62,7 @@ const SEARCH_DAYS = 31
  * Turn one normalized window body into an absolute span, either containing the
  * cursor instant or the first span that starts after it.
  * @param {number} cursorMs - Instant to search from.
- * @param {{start: {hour: number, minute: number}, end: {hour: number, minute: number}, weekdays: number[], dates?: string[]}} window - Normalized window.
+ * @param {{start: {hour: number, minute: number, second?: number}, end: {hour: number, minute: number, second?: number}, weekdays: number[], dates?: string[]}} window - Normalized window.
  * @param {string} timeZone - IANA zone name.
  * @param {(ms: number, timeZone: string) => number} offsetOf - Zone offset reader.
  * @param {{day: number, weekday: number}} localDay - Calendar day of the cursor.
@@ -70,8 +70,8 @@ const SEARCH_DAYS = 31
  * @returns {{start: number, end: number, containsCursor: boolean} | null} Absolute span, or null within the search range.
  */
 function spanOf(cursorMs, window, timeZone, offsetOf, localDay, civilDay) {
-  const startOffset = window.start.hour * 3_600_000 + window.start.minute * 60_000
-  const endOffset = window.end.hour * 3_600_000 + window.end.minute * 60_000
+  const startOffset = window.start.hour * 3_600_000 + window.start.minute * 60_000 + (window.start.second ?? 0) * 1000
+  const endOffset = window.end.hour * 3_600_000 + window.end.minute * 60_000 + (window.end.second ?? 0) * 1000
   const crossesMidnight = endOffset <= startOffset
   for (let delta = -1; delta <= SEARCH_DAYS; delta++) {
     const day = civilDay(localDay.year, localDay.month, localDay.day, delta)
@@ -138,18 +138,29 @@ function windowFrom(cursorMs, windows, timeZone, offsetOf, dayOf, civilDay) {
  *   Calendar day reader.
  * @param {(year: number, month: number, day: number, delta: number) => {year: number, month: number, day: number, weekday: number, flat: number}} options.civilDay
  *   Day arithmetic.
-  * @returns {{slots: Array<{at: number, windowStart: number, windowEnd: number}>,
+ * @returns {{slots: Array<{at: number, windowStart: number, windowEnd: number}>,
  *   windows: Array<{start: number, end: number, capacity: number}>, shortfall: number}}
  *   Planned slots in start order, the windows they use, and how many tasks did not fit.
  */
 export function planBatch(options) {
+  const slots = []
+  const windows = []
+  for (const { at, windowStart, windowEnd, step, capacity } of planWindows(options)) {
+    windows.push({ start: at, end: windowEnd, capacity })
+    for (let offset = 0; offset < capacity; offset++) {
+      slots.push({ at: at + offset * step, windowStart, windowEnd })
+    }
+  }
+  return { slots, windows, shortfall: Math.max(0, Math.round(options.count) - slots.length) }
+}
+
+/** Walk only as far as the caller needs. A single-slot preview usually stops after one window. */
+export function *planWindows(options) {
   const staggerMs = Math.max(1000, Math.round(options.staggerSeconds * 1000))
   const minLeadMs = Math.max(0, Math.round(options.minLeadSeconds * 1000))
   const minRemainingMs = Math.max(0, Math.round(options.minWindowRemainingSeconds * 1000))
   const maxPerWindow = Number.isFinite(options.maxPerWindow) ? Math.max(0, Math.round(options.maxPerWindow)) : 0
 
-  const slots = []
-  const planned = []
   let remaining = Math.max(0, Math.round(options.count))
   let cursor = options.nowMs
   let lastAt = Number.NEGATIVE_INFINITY
@@ -172,10 +183,7 @@ export function planBatch(options) {
     if (maxPerWindow > 0) capacity = Math.min(capacity, maxPerWindow)
     capacity = Math.min(capacity, remaining)
     if (capacity > 0) {
-      planned.push({ start, end: window.end, capacity })
-      for (let offset = 0; offset < capacity; offset++) {
-        slots.push({ at: start + offset * staggerMs, windowStart: window.start, windowEnd: window.end })
-      }
+      yield { at: start, windowStart: window.start, windowEnd: window.end, step: staggerMs, capacity }
       lastAt = start + (capacity - 1) * staggerMs
       remaining -= capacity
     }
@@ -183,8 +191,5 @@ export function planBatch(options) {
     // instant itself, because a span that ends exactly there does not contain it.
     cursor = window.end + 1
   }
-
-  const shortfall = Math.max(0, remaining)
-  return { slots, windows: planned, shortfall }
 }
 

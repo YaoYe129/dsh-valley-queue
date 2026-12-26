@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Valley queue",
-    "description": "Queues tasks and runs each one in a fresh session inside the next off-peak price window. Ask the model to queue work, or use the \"Valley queue\" sidebar panel to add, preview, pause, retarget or delete entries; a daily budget and an end-of-window reminder keep spending in check. Needs the Host running to deliver a task, and delivery is a receipt rather than a success verdict.",
+    "description": "Schedule independent sessions during off-peak hours from chat or the sidebar. Preview, pause, retarget or cancel tasks and set a daily budget. The default margin is 15 minutes. Wrap-up messages are optional. Keep the Host running for delivery and check the session for results.",
     "detail": "docs/DETAIL.md"
   }
 }

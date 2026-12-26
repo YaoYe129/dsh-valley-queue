@@ -135,6 +135,8 @@ test('the bundle patch keeps the shipped defaults and documents them', async () 
   assert.match(patch, /name: 'dsh-valley-queue'/)
   assert.match(patch, /id: valley-queue/)
   assert.match(patch, /titlePrefix: '【谷价】'/)
+  assert.match(patch, /^        windowEndReminder: false$/m)
+  assert.match(patch, /^        minWindowRemainingSeconds: 900$/m)
 
   const config = patch.slice(patch.indexOf('config:'))
   const keys = [...config.matchAll(/^ {8}([A-Za-z][\w]*):/gm)].map(match => match[1])

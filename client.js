@@ -50,7 +50,6 @@ window.__ModuleLoader__.load({
         nav: '谷价队列',
         title: '谷价队列',
         subtitle: '提前排好的任务会在下一个谷价窗口开启后，逐个开新会话执行。',
-        live: '自动刷新 · 最长 15 秒',
         toLight: '切换到浅色主题',
         toDark: '切换到深色主题',
         palette: '面板配色',
@@ -60,10 +59,12 @@ window.__ModuleLoader__.load({
         toUSD: '切换为 USD',
         toCNY: '切换为 CNY',
         refresh: '刷新',
-        refreshHint: '页面自动刷新，最多 15 秒一次；任务运行中或窗口即将切换时更勤快',
         add: '加入任务',
-        addMore: '再加入一个',
         loading: '正在读取队列…',
+        readingCosts: '正在读取花费…',
+        costsMissing: '花费暂不可用',
+        knownCosts: amount => '已知 ' + amount,
+        readingChoices: '正在读取执行身份…',
         working: '正在处理…',
 
         inside: '谷价 · 执行中',
@@ -73,6 +74,7 @@ window.__ModuleLoader__.load({
         toStart: '距窗口开启',
         remaining: '窗口剩余',
         duration: (hours, start, end) => `窗口时长 ${hours} 小时（${start}–${end}）`,
+        fullDay: '全天 · 24 小时',
         nowMark: time => `现在 ${time}`,
         dateLine: (weekday, month, day) => `今天 ${weekday} · ${month}月${day}日`,
         dayToday: '今天',
@@ -81,15 +83,17 @@ window.__ModuleLoader__.load({
         everyday: '每日',
         allDay: '全天',
         specJoin: '，',
-        holidaySpec: dates => `节假日（${dates}）`,
-        windowSpec: (spec, zone) => `${spec}（${zone}）`,
+        holidays: '节假日',
+        dateCount: n => n + ' 天',
+        weekend: '周末',
+        weekdayRange: (first, last) => first + '至' + last,
         weekdayNames: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
 
         bandTitle: '今日价段分布',
         valley: '谷价',
         peak: '峰价',
         bandSummary: parts => `今日 24 小时价段分布：${parts}`,
-        specLine: (spec, source) => `谷价时段：${spec} · ${source}`,
+        scheduleTitle: '谷价时段',
         sourceAuto: '跟随峰价表',
         sourceConfig: '使用插件配置',
         sourceUnavailable: '峰价表不可用，暂用插件配置',
@@ -97,6 +101,8 @@ window.__ModuleLoader__.load({
         lastRepair: (when, moved) => `上次重排：${when}，改了 ${moved} 个`,
 
         statRoom: '本窗口剩余容量',
+        nextRoom: '下个窗口剩余容量',
+        availableRoom: '剩余容量',
         statQueued: '当前排队',
         statCost: '最近均花费',
         unitTask: ' 个任务',
@@ -113,9 +119,7 @@ window.__ModuleLoader__.load({
         estimateHistory: n => `按最近 ${n} 次完成的真实花费`,
         estimateNone: '还没有完成过任务，暂无参考',
         affordable: n => `还能排约 ${n} 个任务`,
-        affordablePre: '还能排约 ',
-        affordableSuf: ' 个任务',
-        footnote: (money, max, s = '$') => `均值 ${s}${money} / 个 · 窗口容量上限 ${max} 个`,
+        noSpend: '近 7 日暂无花费记录',
         spendTitle: '近 7 日花费',
         spendTotal: (money, s = '$') => `合计 ${s}${money}`,
         budgetEdit: '修改预算',
@@ -126,11 +130,13 @@ window.__ModuleLoader__.load({
         budgetEditSaved: '预算已更新',
         budgetEditFailed: '保存失败，请重试',
         budgetEditHint: '设为 0 不限制，留空恢复默认值。',
+        budgetNegative: '预算不能小于 0',
+        budgetInvalid: '请输入有效金额，最多保留两位小数',
         budgetDailyPh: '0 = 不限制',
 
         queue: '队列',
         tabAll: '全部',
-        tabLive: '等待中',
+        tabLive: '未执行',
         tabEnded: '已结束',
         colTask: '任务',
         colStatus: '状态',
@@ -148,15 +154,18 @@ window.__ModuleLoader__.load({
         emptyAllTitle: '队列空着',
         emptyAllBody: '把任务排进来，系统会在谷价窗口开启后按顺序逐个执行。',
         emptyAllCta: '加入第一个任务',
-        emptyLiveTitle: '没有等待中的任务',
+        emptyLiveTitle: '没有未执行的任务',
         emptyLiveBody: '现在加入的任务会排在最近的谷价窗口，按顺序执行。',
         emptyLiveCta: '加入任务',
         emptyEndedTitle: '还没有已结束的任务',
         emptyEndedBody: '任务执行完成后会归档到这里，可随时查看。',
 
         footConnected: '已连接',
+        syncFailed: '同步失败',
+        stateUnavailable: '暂时无法读取队列',
+        stale: '正在显示上次同步的数据',
+        retry: '重试',
         footSync: time => `上次同步 ${time}`,
-        footHint: '窗口开启后按排队顺序执行',
 
         detail: '详情',
         detailHide: '收起',
@@ -166,7 +175,6 @@ window.__ModuleLoader__.load({
         del: '删除',
         confirmRemove: '确认移除',
         confirmDelete: '确认删除',
-        back: '返回',
         openSession: '打开会话',
         retask: '改模型／权限',
 
@@ -174,7 +182,6 @@ window.__ModuleLoader__.load({
         cwdLabel: '工作区',
         workspaceFollowHost: '跟随宿主默认',
         workspacePathLine: path => `目录：${path}`,
-        workspaceDefaultLine: path => `跟随宿主：${path}`,
         workspaceNew: '新建工作区',
         workspaceCancel: '取消新建',
         workspacePathLabel: '目录',
@@ -216,49 +223,54 @@ window.__ModuleLoader__.load({
         estimateLabel: '预估花费',
         scheduledLabel: '计划时间',
         deliveredLabel: '投递时间',
-        deliveredTo: id => `投递到会话 ${id}`,
+        sessionLabel: '目标会话',
         neverDelivered: '没有投递记录',
         receipt: { running: '执行中', pending: '等待开始', done: '已结束', unknown: '状态未知' },
         pausedNote: '恢复时重新排期',
 
         retaskTitle: '改模型／权限',
-        retaskModel: '模型',
-        retaskPermission: '权限',
         retaskSave: '保存',
         retaskCancel: '取消',
         retaskHint: '只影响这个任务执行时用的会话，不改变它的排队时间。',
         retaskSame: '和现在一样，没有改动',
         retaskSaved: '已更新执行身份',
         followHost: '跟随宿主',
+        configuredFolder: '插件默认目录',
+        configuredChoice: value => '插件默认 · ' + value,
+        configuredPinHint: '留空的选项沿用插件配置。加入任务时会预建会话。',
 
         dialogTitle: '加入任务',
-        dialogSub: '任务会按顺序排进谷价窗口，窗口开启后自动执行。',
-        nameLabel: '任务名称',
-        namePlaceholder: '例如：竞品周报摘要',
+        dialogSub: '任务将在可用的谷价时段自动启动。',
+        nameLabel: '任务名称（选填）',
+        namePlaceholder: '留空时使用任务内容的第一行',
         promptLabel: '任务内容',
         promptPlaceholder: '写清要做什么、验收标准…',
-        nextSlotLine: (when, pos) => `下一个窗口：${when} 开始 · 队列第 ${pos} 位`,
-        nextSlotLineNone: '会排进最近的可用谷价窗口',
-        pinToggle: '执行身份（可选）',
+        plannedStart: '预计开始',
+        taskEstimate: '预计花费',
+        nextSlotLineNone: '暂时无法预计开始时间',
+        pinToggle: '执行身份',
+        pinOptional: '可选',
         pinHint: '选模型或权限后，这个任务会预先建好会话；不选则到点新建会话。',
         panelInheritHint: '面板入队不继承当前对话：工作区只能在这里选，否则新会话跑在宿主默认目录上。',
         submit: '排入队列',
         cancel: '取消',
         close: '关闭',
-        nameRequired: '请填写任务名称',
         promptRequired: '请填写任务内容',
-        footRoom: n => `剩余容量 ${n} 个`,
         footLeft: (money, s) => `今日剩余 ${s}${money}`,
         footFull: '窗口与队列都已排满',
 
         preview: '排期预览',
-        previewCount: '数量',
+        removeQuestion: name => '移除“' + name + '”？',
+        deleteQuestion: name => '删除“' + name + '”的记录？',
         previewRun: '预览',
-        previewTitle: '如果现在加入',
-        previewSlots: (n, first, last) => (n > 1 ? `${n} 个任务：${first} 起，到 ${last} 止` : `1 个任务：${first} 执行`),
-        previewRefused: why => `排不进去：${why}`,
-        previewShortfall: n => `只能排下 ${n} 个`,
-        previewHint: `最多一次看 ${50} 个`,
+        previewTitle: '任务数量',
+        previewSlots: n => n + ' 个任务',
+        previewRefused: why => '无法排期 · ' + why,
+        previewShortfall: (count, missed) => `前 ${count} 个可排，后 ${missed} 个暂无空位`,
+        previewBatch: limit => `单批最多 ${limit} 个`,
+        previewSplit: (limit, batches) => `单批最多 ${limit} 个，需分 ${batches} 批提交`,
+        previewHint: '每次预览 1–50 个任务',
+        previewInvalid: '请输入 1 到 50 之间的整数',
 
         clear: '清空未执行',
         confirmClear: '确认清空',
@@ -276,7 +288,7 @@ window.__ModuleLoader__.load({
 
         added: when => `已排入${when}的窗口`,
         addedSimple: '已加入队列',
-        addedPartial: (count, missed) => `已加入 ${count} 个，还有 ${missed} 个排不下`,
+        addedPartial: (count, missed) => `已排入前 ${count} 个。后 ${missed} 个未排，请只重试未排的任务。`,
         refreshed: '已刷新 · 数据为最新',
         cancelled: '已移除',
         cancelledMany: n => `已移除 ${n} 个任务`,
@@ -295,7 +307,8 @@ window.__ModuleLoader__.load({
           queue_full: '队列已排满',
           daily_limit: '今天排得太多了',
           budget_exceeded: '超出今日预算',
-          capacity_exceeded: '这个谷价窗口已经排不下更多任务',
+          budget_unavailable: '无法读取今日花费。核验预算后才能入队，请稍后重试。',
+          capacity_exceeded: '接下来的谷价时段都没有可用空位',
           no_valley_window: '峰价表把每个小时都算作峰价，现在没有谷价时段可排',
           invalid_input: '任务内容不合法',
           'cwd-empty': '请填写目录路径',
@@ -334,7 +347,6 @@ window.__ModuleLoader__.load({
         nav: 'Valley queue',
         title: 'Valley queue',
         subtitle: 'Queued work starts as a fresh session, one by one, once the next off-peak window opens.',
-        live: 'Auto refresh · 15s max',
         toLight: 'Switch to light theme',
         toDark: 'Switch to dark theme',
         palette: 'Panel colors',
@@ -344,10 +356,12 @@ window.__ModuleLoader__.load({
         toUSD: 'Switch to USD',
         toCNY: 'Switch to CNY',
         refresh: 'Refresh',
-        refreshHint: 'The page refreshes itself — 15 seconds at most, sooner while a run is in flight or a window is about to turn over.',
         add: 'Add task',
-        addMore: 'Add another',
         loading: 'Reading the queue…',
+        readingCosts: 'Reading spending data…',
+        costsMissing: 'Spending data unavailable',
+        knownCosts: amount => 'Recorded ' + amount,
+        readingChoices: 'Loading model and permission choices…',
         working: 'Working…',
 
         inside: 'Off-peak · running',
@@ -357,6 +371,7 @@ window.__ModuleLoader__.load({
         toStart: 'Starts in',
         remaining: 'Window left',
         duration: (hours, start, end) => `${hours}h window (${start}–${end})`,
+        fullDay: 'All day · 24h',
         nowMark: time => `now ${time}`,
         dateLine: (weekday, month, day) => `today ${weekday} · ${month}/${day}`,
         dayToday: 'today',
@@ -365,22 +380,26 @@ window.__ModuleLoader__.load({
         everyday: 'Daily',
         allDay: 'all day',
         specJoin: ', ',
-        holidaySpec: dates => `holiday (${dates})`,
-        windowSpec: (spec, zone) => `${spec} (${zone})`,
+        holidays: 'Holidays',
+        dateCount: n => n + (n === 1 ? ' day' : ' days'),
+        weekend: 'Weekend',
+        weekdayRange: (first, last) => first + '–' + last,
         weekdayNames: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
 
         bandTitle: 'Today by price tier',
         valley: 'Off-peak',
         peak: 'Peak',
         bandSummary: parts => `Today's 24 hours by price tier: ${parts}`,
-        specLine: (spec, source) => `Off-peak hours: ${spec} · ${source}`,
+        scheduleTitle: 'Off-peak hours',
         sourceAuto: 'follows the peak table',
         sourceConfig: 'from plugin config',
         sourceUnavailable: 'peak table unavailable, using plugin config',
         noWindows: 'The peak table marks every hour as peak — there is no off-peak slot to queue into',
         lastRepair: (when, moved) => `Last repair: ${when}, moved ${moved}`,
 
-        statRoom: 'Seats left',
+        statRoom: 'Seats left this window',
+        nextRoom: 'Seats left next window',
+        availableRoom: 'Seats left',
         statQueued: 'Queued now',
         statCost: 'Avg. recent cost',
         unitTask: '',
@@ -397,9 +416,7 @@ window.__ModuleLoader__.load({
         estimateHistory: n => `Averaged from the last ${n} finished runs`,
         estimateNone: 'Nothing has finished yet, so there is no reference cost',
         affordable: n => `Room for about ${n} more`,
-        affordablePre: 'Room for about ',
-        affordableSuf: ' more',
-        footnote: (money, max, s = '$') => `${s}${money} avg / task · ${max} tasks per window`,
+        noSpend: 'No spend recorded in the last 7 days',
         spendTitle: 'Last 7 days',
         spendTotal: (money, s = '$') => `${s}${money} total`,
         budgetEdit: 'Edit budget',
@@ -410,11 +427,13 @@ window.__ModuleLoader__.load({
         budgetEditSaved: 'Budget updated',
         budgetEditFailed: 'Save failed. Please try again.',
         budgetEditHint: 'Set to 0 for no limit. Leave empty to restore the default.',
+        budgetNegative: 'The budget cannot be negative.',
+        budgetInvalid: 'Enter an amount with up to two decimal places.',
         budgetDailyPh: '0 = no limit',
 
         queue: 'Queue',
         tabAll: 'All',
-        tabLive: 'Waiting',
+        tabLive: 'Pending',
         tabEnded: 'Ended',
         colTask: 'Task',
         colStatus: 'Status',
@@ -432,15 +451,18 @@ window.__ModuleLoader__.load({
         emptyAllTitle: 'The queue is empty',
         emptyAllBody: 'Queue a task and it runs, in order, as soon as an off-peak window opens.',
         emptyAllCta: 'Add the first task',
-        emptyLiveTitle: 'Nothing is waiting',
+        emptyLiveTitle: 'No pending tasks',
         emptyLiveBody: 'Anything you add now lands in the next off-peak window and runs in order.',
         emptyLiveCta: 'Add task',
         emptyEndedTitle: 'Nothing has finished yet',
         emptyEndedBody: 'Finished runs are archived here so you can check them later.',
 
         footConnected: 'Connected',
+        syncFailed: 'Sync failed',
+        stateUnavailable: 'Could not load the queue',
+        stale: 'Showing data from the last successful sync',
+        retry: 'Retry',
         footSync: time => `last sync ${time}`,
-        footHint: 'Runs in queue order once the window opens',
 
         detail: 'Details',
         detailHide: 'Hide',
@@ -450,7 +472,6 @@ window.__ModuleLoader__.load({
         del: 'Delete',
         confirmRemove: 'Confirm remove',
         confirmDelete: 'Confirm delete',
-        back: 'Back',
         openSession: 'Open session',
         retask: 'Model / permission',
 
@@ -458,7 +479,6 @@ window.__ModuleLoader__.load({
         cwdLabel: 'Workspace',
         workspaceFollowHost: 'Follow the host default',
         workspacePathLine: path => `Folder: ${path}`,
-        workspaceDefaultLine: path => `Host default: ${path}`,
         workspaceNew: 'New workspace',
         workspaceCancel: 'Cancel',
         workspacePathLabel: 'Folder',
@@ -494,53 +514,58 @@ window.__ModuleLoader__.load({
         estimateLabel: 'Estimate',
         scheduledLabel: 'Scheduled',
         deliveredLabel: 'Delivered',
-        deliveredTo: id => `Delivered to session ${id}`,
+        sessionLabel: 'Target session',
         neverDelivered: 'Never delivered',
         receipt: { running: 'Running', pending: 'Waiting to start', done: 'Ended', unknown: 'State unknown' },
         pausedNote: 'rescheduled on resume',
 
         retaskTitle: 'Model / permission',
-        retaskModel: 'Model',
-        retaskPermission: 'Permission',
         retaskSave: 'Save',
         retaskCancel: 'Cancel',
         retaskHint: 'Only changes the session this task runs in — its queue slot stays put.',
         retaskSame: 'Same as now, nothing changed',
         retaskSaved: 'Execution identity updated',
         followHost: 'Follow the host',
+        configuredFolder: 'Plugin default folder',
+        configuredChoice: value => 'Plugin default · ' + value,
+        configuredPinHint: 'Blank fields use the plugin defaults. A session is created when you queue the task.',
 
         dialogTitle: 'Add task',
-        dialogSub: 'Tasks are queued for off-peak windows and start by themselves when one opens.',
-        nameLabel: 'Task name',
-        namePlaceholder: 'e.g. weekly competitor digest',
+        dialogSub: 'The task starts automatically in an available off-peak window.',
+        nameLabel: 'Task name (optional)',
+        namePlaceholder: 'Defaults to the first line of the task content',
         promptLabel: 'Task content',
         promptPlaceholder: 'What to do, and what done looks like…',
-        nextSlotLine: (when, pos) => `Next window: starts ${when} · queue position ${pos}`,
-        nextSlotLineNone: 'Queued for the nearest off-peak window',
-        pinToggle: 'Execution identity (optional)',
+        plannedStart: 'Est. start',
+        taskEstimate: 'Est. cost',
+        nextSlotLineNone: 'The estimated start time is currently unavailable.',
+        pinToggle: 'Execution identity',
+        pinOptional: 'Optional',
         pinHint: 'Pin a model or permission and the session is created up front; leave them alone and it is created when the task starts.',
         panelInheritHint: 'A task added here does not inherit this conversation: pick the workspace here, or the new session runs in the Host default folder.',
         submit: 'Queue task',
         cancel: 'Cancel',
         close: 'Close',
-        nameRequired: 'Give the task a name',
         promptRequired: 'Describe what the task should do',
-        footRoom: n => `${n} seats left`,
         footLeft: (money, s) => `${s}${money} left today`,
         footFull: 'Window and queue are both full',
 
         preview: 'Slot preview',
-        previewCount: 'Count',
+        removeQuestion: name => 'Remove “' + name + '” from the queue?',
+        deleteQuestion: name => 'Delete the record for “' + name + '”?',
         previewRun: 'Preview',
-        previewTitle: 'If you add',
-        previewSlots: (n, first, last) => (n > 1 ? `${n} tasks: ${first} → ${last}` : `1 task: ${first}`),
-        previewRefused: why => `No seat: ${why}`,
-        previewShortfall: n => `only ${n} fit`,
-        previewHint: 'up to 50 at a time',
+        previewTitle: 'Task count',
+        previewSlots: n => n === 1 ? '1 task' : n + ' tasks',
+        previewRefused: why => 'Cannot schedule · ' + why,
+        previewShortfall: (count, missed) => `The first ${count} fit. No room for the last ${missed}.`,
+        previewBatch: limit => `Up to ${limit} per batch`,
+        previewSplit: (limit, batches) => `Up to ${limit} per batch. Submit in ${batches} batches.`,
+        previewHint: 'Preview 1–50 tasks at a time',
+        previewInvalid: 'Enter a whole number from 1 to 50.',
 
-        clear: 'Clear waiting',
+        clear: 'Clear pending',
         confirmClear: 'Confirm clear',
-        clearQuestion: n => `Clear ${n} waiting tasks? Ended records stay.`,
+        clearQuestion: n => `Clear ${n} pending tasks? Ended records stay.`,
 
         repair: 'Re-seat',
         repairHint: 'Moves tasks that expired, fell out of an off-peak window, or collide with another task to the nearest off-peak seat.',
@@ -554,7 +579,7 @@ window.__ModuleLoader__.load({
 
         added: when => `Queued for ${when}`,
         addedSimple: 'Queued',
-        addedPartial: (count, missed) => `Queued ${count}; ${missed} did not fit`,
+        addedPartial: (count, missed) => `Queued the first ${count}. Retry only the last ${missed}.`,
         refreshed: 'Refreshed · up to date',
         cancelled: 'Removed',
         cancelledMany: n => `Removed ${n} tasks`,
@@ -573,7 +598,8 @@ window.__ModuleLoader__.load({
           queue_full: 'The queue is full',
           daily_limit: 'Too many tasks today',
           budget_exceeded: "Over today's budget",
-          capacity_exceeded: 'This off-peak window has no seats left',
+          budget_unavailable: "Today's spend is unavailable. New tasks cannot be queued until the budget can be checked. Please retry shortly.",
+          capacity_exceeded: 'No free slots in the upcoming off-peak windows',
           no_valley_window: 'The peak table marks every hour as peak — nothing to queue into',
           invalid_input: 'That task content is not valid',
           'cwd-empty': 'Name a folder path',
@@ -619,32 +645,38 @@ window.__ModuleLoader__.load({
 .vq-page[data-palette="island"],.vq-palette[data-palette="island"]{
   --vq-a:#809dff;--vq-b:#4dc9f1;--vq-c:#5de4bc;--vq-d:#c3e776;--vq-e:#ffca68;
   --action:linear-gradient(110deg,#9db8ff,#7edbf5 48%,#9aefba);
-  --bg:#131c21;--ink:#edf9fa;--ink-2:#bfdbdf;--ink-3:#a2bec4;--link:#8de6e4;--vq-glint:#d4fff3;
+  --bg:#111b20;--panel:#152127;--menu:#1c2e35;--accent:#86e0ee;--accent-alt:#a4e5b0;
+  --ink:#edf9fa;--ink-2:#bfdbdf;--ink-3:#a2bec4;--link:#8de6e4;--vq-glint:#d4fff3;
 }
 .vq-page[data-theme="light"][data-palette="island"],.vq-page[data-theme="light"] .vq-palette[data-palette="island"]{
   --vq-a:#4476fa;--vq-b:#09afd8;--vq-c:#0cc398;--vq-d:#aed843;--vq-e:#ffb639;
   --action:linear-gradient(110deg,#3a4eb1,#096e9e 48%,#017860);
-  --bg:#feffff;--ink:#152d37;--ink-2:#395763;--ink-3:#536b73;--link:#006676;
+  --bg:#f5fafb;--panel:#fdffff;--menu:#fff;--accent:#056b8b;--accent-alt:#15744f;
+  --ink:#142c36;--ink-2:#324f5c;--ink-3:#49616c;--link:#006674;--vq-glint:#fff;
 }
 .vq-page[data-palette="aurora"],.vq-palette[data-palette="aurora"]{
   --vq-a:#40deb9;--vq-b:#779dff;--vq-c:#b090ff;--vq-d:#ff92b5;--vq-e:#ffbb72;
   --action:linear-gradient(110deg,#7ad9ff,#96acff 48%,#ddb2ff);
-  --bg:#161820;--ink:#f3f5fc;--ink-2:#c6cce0;--ink-3:#aab4cf;--link:#aec4ff;--vq-glint:#b1cbff;
+  --bg:#141622;--panel:#1a1d2e;--menu:#23283e;--accent:#95baff;--accent-alt:#dbb1fc;
+  --ink:#f3f5fc;--ink-2:#ccd1e9;--ink-3:#aeb8d6;--link:#b2c6ff;--vq-glint:#c2cdff;
 }
 .vq-page[data-theme="light"][data-palette="aurora"],.vq-page[data-theme="light"] .vq-palette[data-palette="aurora"]{
   --vq-a:#19c7b1;--vq-b:#4385fa;--vq-c:#915df3;--vq-d:#fb80af;--vq-e:#ffb35d;
   --action:linear-gradient(110deg,#1368c3,#4c50c9 48%,#9940b6);
-  --bg:#fff;--ink:#1b2337;--ink-2:#465269;--ink-3:#5b677e;--link:#364ead;
+  --bg:#f7f8ff;--panel:#fdfdff;--menu:#fff;--accent:#3558b8;--accent-alt:#7840af;
+  --ink:#1b2337;--ink-2:#404c65;--ink-3:#525f77;--link:#3547a5;--vq-glint:#fff;
 }
 .vq-page[data-palette="sunset"],.vq-palette[data-palette="sunset"]{
   --vq-a:#9d96ff;--vq-b:#e282fa;--vq-c:#ff829f;--vq-d:#ffa766;--vq-e:#ffda7f;
   --action:linear-gradient(110deg,#c9acff,#ff9dc2 48%,#ffbf8a);
-  --bg:#1e1921;--ink:#fff1ed;--ink-2:#e1cad9;--ink-3:#c5aebc;--link:#ffaccb;--vq-glint:#ffe4dc;
+  --bg:#201820;--panel:#281f29;--menu:#362835;--accent:#ffadd0;--accent-alt:#ffca99;
+  --ink:#fff1ed;--ink-2:#ecd1de;--ink-3:#cfaec0;--link:#ffb0cd;--vq-glint:#ffe4dc;
 }
 .vq-page[data-theme="light"][data-palette="sunset"],.vq-page[data-theme="light"] .vq-palette[data-palette="sunset"]{
   --vq-a:#7669fb;--vq-b:#c14cc4;--vq-c:#f3517b;--vq-d:#ff8a34;--vq-e:#ffca40;
   --action:linear-gradient(110deg,#7041b4,#b32f71 48%,#bf461c);
-  --bg:#fffefd;--ink:#302339;--ink-2:#5d4758;--ink-3:#705d6b;--link:#963463;
+  --bg:#fff8f6;--panel:#fffefd;--menu:#fff;--accent:#9c3771;--accent-alt:#99451d;
+  --ink:#302339;--ink-2:#593f51;--ink-3:#6a5363;--link:#92315f;--vq-glint:#fff8e9;
 }
 .vq-page{
   --font-sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
@@ -652,28 +684,39 @@ window.__ModuleLoader__.load({
   --r-card:15px;--r-md:10px;--r-sm:7px;
   --ease:cubic-bezier(.18,.84,.25,1);
   --spectrum:linear-gradient(102deg,var(--vq-a),var(--vq-b) 32%,var(--vq-c) 59%,var(--vq-d) 86%,var(--vq-e));
-  --glass:rgba(18,21,33,.84);--panel:var(--bg);
-  --panel-hi:color-mix(in srgb,var(--ink) 4%,var(--bg));
-  --panel-hover:color-mix(in srgb,var(--ink) 7%,transparent);
+  --glass:color-mix(in srgb,var(--bg) 85%,transparent);
+  --veil:color-mix(in srgb,var(--bg) 45%,rgba(0,0,0,.43));
+  --panel-hi:color-mix(in srgb,var(--accent) 6%,var(--panel));
+  --panel-hover:color-mix(in srgb,var(--accent) 10%,transparent);
+  --selected:color-mix(in srgb,var(--accent) 15%,var(--menu));
+  --ring:color-mix(in srgb,var(--accent) 50%,var(--line));
+  --control:color-mix(in srgb,var(--ink) 3.5%,var(--panel));
+  --control-edge:color-mix(in srgb,var(--ink) 14%,transparent);
   --line:color-mix(in srgb,var(--ink) 9%,transparent);
   --line-2:color-mix(in srgb,var(--ink) 17%,transparent);
-  --track:color-mix(in srgb,var(--bg) 80%,var(--vq-b));
+  --track:color-mix(in srgb,var(--bg) 82%,var(--vq-b));
   --amber:#ffd499;--amber-dot:#ffb561;--mint:#81ecc1;--mint-dot:#70e5be;--red:#ff9c9e;
   --red-soft:color-mix(in srgb,var(--red) 12%,transparent);
-  --bar-valley:#48c6ae;--bar-peak:#d58775;
   --btn-primary-ink:#172034;--shadow-pop:0 24px 60px -20px rgba(0,0,0,.8);
   position:relative;height:100%;overflow:auto;color-scheme:dark;background:var(--bg);color:var(--ink);
   font-family:var(--font-sans);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;
-  transition:background-color .23s,color .23s,--vq-a .33s,--vq-b .33s,--vq-c .33s,--vq-d .33s,--vq-e .33s;
+  /* Swap text and surface colors in the same frame. Only the gradient stops
+     interpolate, so the foreground stays legible during a mode change. */
+  transition:--vq-a .33s,--vq-b .33s,--vq-c .33s,--vq-d .33s,--vq-e .33s;
 }
 .vq-page[data-theme="light"]{
-  color-scheme:light;--glass:rgba(255,255,255,.8);--vq-glint:#fff;
+  color-scheme:light;--glass:rgba(255,255,255,.83);--veil:color-mix(in srgb,var(--ink) 27%,transparent);
+  --control:var(--menu);--control-edge:color-mix(in srgb,var(--ink) 19%,transparent);
+  --selected:color-mix(in srgb,var(--vq-b) 12%,var(--menu));
+  --line:color-mix(in srgb,var(--ink) 12%,transparent);--line-2:color-mix(in srgb,var(--ink) 21%,transparent);
   --amber:#734817;--amber-dot:#e8932b;--mint:#08654e;--mint-dot:#079977;--red:#b43838;
-  --bar-valley:#27a894;--bar-peak:#e18d7a;
   --btn-primary-ink:#fff;--shadow-pop:0 30px 70px -24px rgba(18,21,24,.35);
 }
 .vq-page *{box-sizing:border-box}
+.vq-page{scrollbar-color:color-mix(in srgb,var(--accent) 38%,var(--panel)) transparent;accent-color:var(--accent)}
+.vq-page[data-theme="light"] .vq-grid{box-shadow:inset 0 0 0 1px var(--line),0 5px 14px -10px var(--line-2)}
+.vq-page[data-theme="light"] .vq-chart{box-shadow:0 5px 14px -10px var(--line-2)}
 .vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px}
 .vq-page .vq-num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .vq-app{position:relative;max-width:1180px;margin:0 auto;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
@@ -683,25 +726,24 @@ window.__ModuleLoader__.load({
 .vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.022em;line-height:1.25}
 .vq-mark{flex:none;transition:transform .32s var(--ease)}
 .vq-h1:hover .vq-mark{transform:rotate(-12deg)}
-.vq-palettes,.vq-actions,.vq-live,.vq-palette{display:flex;align-items:center}
+.vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
 .vq-palettes{gap:4px;flex-wrap:wrap}
 .vq-palette{gap:8px;padding:6px 10px;border:1px solid transparent;background:none;color:var(--ink-2);
-  font:inherit;font-size:12.5px;border-radius:10px;min-height:36px;cursor:pointer;transition:background-color .18s,transform .18s var(--ease)}
+  font:inherit;font-size:12.5px;border-radius:10px;min-height:36px;cursor:pointer;transition:transform .18s var(--ease)}
 .vq-palette span{width:29px;height:14px;border-radius:12px;transition:transform .24s var(--ease);
   background:linear-gradient(110deg,var(--vq-a),var(--vq-b),var(--vq-c),var(--vq-d),var(--vq-e))}
 .vq-palette:hover span{transform:scale(1.06)}
 .vq-palette:hover,.vq-palette[aria-pressed="true"]{background:var(--panel-hi);color:var(--ink)}
-.vq-palette[aria-pressed="true"]{font-weight:600;border-color:var(--line-2)}
+.vq-palette[aria-pressed="true"]{font-weight:600;border-color:var(--ring);background:var(--selected)}
 .vq-palette[aria-pressed="true"] span{box-shadow:0 0 0 2px var(--panel-hi),0 0 0 3px var(--ink-3)}
 .vq-actions{gap:4px;margin-left:auto;flex-wrap:wrap}
-.vq-live{gap:7px;margin-right:8px;color:var(--ink-3);font-size:12px}
 .vq-dot{width:7px;height:7px;border-radius:50%;background:var(--mint-dot);flex:none}
 .vq-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;
   border-radius:var(--r-md);border:1px solid var(--line-2);background:transparent;color:var(--ink);
   font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;
-  transition:background-position .36s var(--ease),background-color .16s,color .16s,transform .13s var(--ease),box-shadow .18s}
+  transition:background-position .36s var(--ease),background-color .16s,transform .13s var(--ease),box-shadow .18s}
 .vq-btn:hover{background-color:var(--panel-hi)}
-.vq-btn:disabled{opacity:.5;cursor:default}
+.vq-btn:disabled,.vq-btn[aria-disabled="true"]{opacity:.5;cursor:default}
 .vq-btn--primary{background:var(--action) 32% 50% / 130% 100%;padding-inline:15px;font-weight:600;
   border:0;color:var(--btn-primary-ink);box-shadow:0 3px 10px -3px color-mix(in srgb,var(--vq-b) 35%,transparent)}
 .vq-btn--primary:hover{background-position:95% 50%;box-shadow:0 4px 14px -3px color-mix(in srgb,var(--vq-b) 45%,transparent)}
@@ -727,7 +769,7 @@ window.__ModuleLoader__.load({
   padding:20px 0 23px;border-radius:var(--r-card);box-shadow:inset 0 0 0 1px var(--line);
   --stat-ink:color-mix(in srgb,var(--ink) 45%,var(--ink-2));
 }
-.vq-grid::before{
+.vq-grid::before,.vq-dialog-head::before{
   content:"";position:absolute;inset:0;z-index:-2;opacity:.78;
   background:
     radial-gradient(ellipse 28% 122% at 4% 102%,color-mix(in srgb,var(--vq-a) 31%,transparent),transparent),
@@ -737,7 +779,7 @@ window.__ModuleLoader__.load({
     radial-gradient(ellipse 18% 138% at 99% 0%,color-mix(in srgb,var(--vq-e) 43%,transparent),transparent),
     linear-gradient(var(--glass),var(--glass)),var(--spectrum);
 }
-.vq-grid .vq-waves{width:110%;max-width:none;height:94%;position:absolute;bottom:-6%;left:-5%;z-index:-1;
+.vq-grid .vq-waves,.vq-dialog-head .vq-waves{width:110%;max-width:none;height:94%;position:absolute;bottom:-6%;left:-5%;z-index:-1;
   pointer-events:none;opacity:.56;transform-origin:bottom;transition:transform .7s var(--ease);
   mask-image:linear-gradient(transparent 36%,rgba(0,0,0,.56) 65%,#000 94%)}
 .vq-grid:hover .vq-waves{transform:translateX(2.5%) scaleY(1.1)}
@@ -764,84 +806,111 @@ window.__ModuleLoader__.load({
 .vq-bar i{display:block;height:100%;border-radius:7px;background:var(--spectrum);transition:width .5s var(--ease);
   transform-origin:left;animation:vqFill .45s var(--ease)}
 @keyframes vqFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-.vq-budget-edit{display:grid;gap:8px;padding:12px;margin-top:6px;background:var(--panel);border-radius:var(--r-md);animation:vqRowIn .2s var(--ease)}
-.vq-budget-edit-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.vq-budget-edit-hint{flex:1 1 120px;font-size:11.5px;color:var(--ink-3);line-height:1.45}
+.vq-budget-head .vq-btn[aria-expanded="true"]{background:var(--selected);color:var(--link)}
+.vq-amount{display:grid;gap:5px;flex:0 1 170px;min-width:0}
+.vq-budget-edit{margin-top:10px}
 
-.vq-insights{font-size:12px;color:var(--ink-2);margin:4px 0 8px}
-.vq-insights summary{display:flex;align-items:center;gap:7px;min-height:38px;padding:6px 6px;cursor:pointer;list-style:none}
+/* Price schedule and recent spend */
+.vq-insights{font-size:12px;color:var(--ink-2);margin:5px 0 9px}
+.vq-insights summary{display:flex;align-items:center;cursor:pointer;list-style:none}
+.vq-insights > summary{gap:7px;min-height:38px;padding:6px 4px;font-weight:550;flex-wrap:wrap}
 .vq-insights summary::-webkit-details-marker{display:none}
-.vq-insights summary:hover{color:var(--link)}
+.vq-insights summary:hover,.vq-insights[open] > summary{color:var(--link)}
 .vq-insights .vq-chev{flex:none;transition:transform .23s var(--ease)}
-.vq-insights[open] .vq-chev{transform:rotate(90deg)}
+.vq-insights[open] > summary .vq-chev,.vq-dates[open] .vq-chev{transform:rotate(90deg)}
 .vq-warning{color:var(--amber);flex:1}
-.vq-hero-date{margin-left:auto;color:var(--ink-3)}
-.vq-charts{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:28px;border-radius:14px;
-  border:1px solid var(--line);padding:18px;margin-bottom:18px;animation:vqRowIn .25s var(--ease)}
-.vq-hero-stats{display:flex;flex-wrap:wrap;gap:6px 20px;padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
-/* 20px leaves room for the "现在 HH:MM" marker label that is painted in the gap
-   above the band; with 9px it landed on top of this row's text at narrow widths. */
-.vq-band-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;flex-wrap:wrap}
-.vq-band-head .vq-t{font-size:11.5px;font-weight:500;color:var(--ink-2)}
-.vq-legend{display:flex;align-items:center;gap:14px;font-size:11.5px;color:var(--ink-3)}
-.vq-legend span{display:inline-flex;align-items:center;gap:6px}
-.vq-swatch{width:9px;height:9px;border-radius:3px;flex:none}
-.vq-band-wrap{position:relative}
-.vq-band{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;height:44px}
-.vq-seg{position:relative;border-radius:3px;background:var(--track);transition:filter .15s var(--ease)}
-.vq-seg[data-tier="valley"]{background:var(--bar-valley)}
-.vq-seg[data-tier="peak"]{background:var(--bar-peak)}
-.vq-seg:hover{filter:brightness(1.45)}
-.vq-seg::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);
-  padding:5px 8px;border-radius:6px;background:var(--panel-hi);border:1px solid var(--line-2);
-  font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:11.5px;color:var(--ink);
-  white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s var(--ease);z-index:3}
-.vq-seg:hover::after{opacity:1}
-/* Tooltips are painted centred on their segment, so the ones near either end of the
-   24-hour band stuck out past the card and gave the panel a horizontal scrollbar at
-   narrow widths. Anchor the first/last few to their inner edge instead of centring. */
-.vq-seg:nth-child(-n+6)::after{left:0;transform:none}
-.vq-seg:nth-last-child(-n+6)::after{left:auto;right:0;transform:none}
-.vq-band-now{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--ink);opacity:.5;pointer-events:none}
-.vq-band-now::before{content:"";position:absolute;top:-2px;left:50%;transform:translateX(-50%);
-  width:7px;height:7px;border-radius:50%;background:var(--ink)}
-.vq-band-now b{position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);
-  font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:400;
-  color:var(--ink-2);white-space:nowrap}
-.vq-band-now.is-edge b{left:auto;right:-6px;transform:none}
-.vq-band-now.is-edge-l b{left:0;transform:none}
-.vq-band-labels{display:flex;justify-content:space-between;margin-top:7px;
-  font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ink-3)}
-.vq-spec{margin:10px 0 0;font-size:11.5px;color:var(--ink-3);line-height:1.55}
-.vq-spec[data-tone="warn"]{color:var(--amber)}
-.vq-spec .vq-warn{display:block;color:var(--amber)}
+.vq-hero-date{margin-left:auto;color:var(--ink-3);font-weight:400}
+.vq-charts{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:12px}
+.vq-insights[open] .vq-charts,.vq-dates[open] > div{animation:vqRowIn .3s var(--ease)}
+.vq-chart{--tint:var(--vq-b);display:flex;flex-direction:column;min-width:0;padding:16px clamp(14px,2cqw,22px) 14px;
+  border:1px solid var(--line);border-radius:var(--r-card);color:var(--ink-2);
+  background:radial-gradient(ellipse 85% 85% at 10% -18%,color-mix(in srgb,var(--tint) 12%,transparent),transparent),
+    color-mix(in srgb,var(--ink) 2%,var(--panel))}
+.vq-chart-head,.vq-insight-foot,.vq-chart-caption{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
+.vq-chart-head h3,.vq-insight-foot span{display:flex;align-items:center;gap:7px}
+.vq-chart-head h3{font-size:13px;font-weight:600;color:var(--ink);margin:0}
+.vq-chart-head svg{color:var(--link);stroke-width:2}
+.vq-chart-caption,.vq-insight-foot{color:var(--ink-3);font-size:11.5px}
+.vq-chart-caption{margin-top:auto;padding-top:10px;overflow-wrap:anywhere}
+.vq-chart-caption strong{color:var(--mint);font-weight:550}
+.vq-insight-foot{justify-content:flex-start;gap:5px 24px;padding:11px 5px 8px}
+.vq-insight-foot span:last-child{margin-left:auto}
+.vq-band-block{--valley-ramp:linear-gradient(90deg,var(--vq-a),var(--vq-b),var(--vq-c));
+  --peak-ramp:repeating-linear-gradient(125deg,transparent 0 4px,#fff4 4px 6px),linear-gradient(120deg,#ec9578,#f7bd74)}
+.vq-page[data-theme="light"] .vq-band-block{
+  --peak-ramp:repeating-linear-gradient(125deg,transparent 0 4px,#fff5 4px 6px),linear-gradient(120deg,#d86746,#ec973f)}
+.vq-legend,.vq-legend span{display:inline-flex;align-items:center;gap:6px}
+.vq-legend{gap:14px;font-size:11.5px}
+.vq-swatch{width:17px;height:8px;border-radius:3px;background:var(--valley-ramp)}
+.vq-swatch.is-peak,.vq-seg[data-tier="peak"]{background:var(--peak-ramp)}
+.vq-band-wrap{position:relative;margin-top:38px}
+.vq-band{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));height:23px;gap:2px;border-radius:6px}
+.vq-hour{display:flex;min-width:0}
+.vq-seg{flex-basis:0;transition:box-shadow .15s}
+.vq-seg:first-child{border-radius:2px 0 0 2px}
+.vq-seg:last-child{border-top-right-radius:2px;border-bottom-right-radius:2px}
+.vq-hour:first-child .vq-seg:first-child{border-top-left-radius:6px;border-bottom-left-radius:6px}
+.vq-hour:last-child .vq-seg:last-child{border-top-right-radius:6px;border-bottom-right-radius:6px}
+.vq-seg[data-tier="valley"]{background:var(--valley-ramp) var(--pos) 50% / 2400% 100%}
+.vq-seg:hover{box-shadow:inset 0 0 0 2px #fff9,0 0 12px -3px var(--link)}
+.vq-band-now{position:absolute;top:-5px;bottom:-3px;width:2px;transform:translateX(-50%);border-radius:3px;
+  background:var(--ink);box-shadow:0 0 0 1px var(--panel);pointer-events:none}
+.vq-band-now::before{content:"";position:absolute;top:-1px;left:50%;transform:translateX(-50%);
+  width:6px;height:6px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 1px var(--panel)}
+.vq-now-label,.vq-seg::after,.vq-day::after{position:absolute;z-index:1;bottom:calc(100% + 10px);transform:translateX(-50%);
+  font-size:11px;line-height:20px;font-weight:550;white-space:nowrap;border-radius:6px;padding:0 7px;pointer-events:none}
+.vq-now-label{left:clamp(38px,var(--pos),100% - 38px);background:var(--track);color:var(--ink)}
+.vq-seg::after,.vq-day::after{content:attr(data-tip);background:var(--ink);color:var(--bg);
+  box-shadow:0 2px 10px #0002;opacity:0;transition:opacity .12s;visibility:hidden}
+.vq-seg::after{left:clamp(76px,var(--pos),100% - 76px)}
+.vq-seg:hover::after,.vq-day:hover::after{opacity:1;visibility:visible}
+.vq-band:has(.vq-seg:hover) ~ .vq-now-label{visibility:hidden}
+.vq-band-labels{display:grid;grid-template-columns:1fr 2fr 2fr 2fr 1fr;line-height:16px;margin-top:7px;
+  font-size:10.5px;color:var(--ink-3);text-align:center}
+.vq-band-labels span:first-child{text-align:left}
+.vq-band-labels span:last-child{text-align:right}
+.vq-schedule,.vq-spend-stats{margin:13px 0 0;padding:11px 0 0;border-top:1px solid var(--line)}
+.vq-schedule{display:grid;gap:6px}
+.vq-rule{display:grid;grid-template-columns:minmax(76px,19%) minmax(0,1fr);gap:8px;line-height:19px}
+.vq-rule dt,.vq-spend-stats dt{color:var(--ink-3)}
+.vq-rule dd{display:flex;gap:4px 15px;flex-wrap:wrap;align-items:baseline;margin:0;color:var(--ink)}
+.vq-dates{display:contents}
+.vq-dates summary{color:var(--link);gap:3px;width:fit-content;font-size:11.5px}
+.vq-dates > div{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--ink-2);font-size:11.5px;padding:4px 0;flex-basis:100%}
+.vq-spend{--tint:var(--vq-d)}
+.vq-spend .vq-chart-head svg{stroke-width:3}
+.vq-spend .vq-chart-head strong{font-size:14px;color:var(--ink);font-weight:600}
+.vq-empty-spend{text-align:center;color:var(--ink-3);margin:24px 0 15px;font-size:11.5px}
+.vq-spark{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0 0}
+.vq-day{min-width:0;position:relative;text-align:center;font-size:11px;color:var(--ink-3)}
+.vq-day[data-today]{color:var(--link);font-weight:650}
+.vq-day::after{left:50%;bottom:calc(100% + 4px)}
+.vq-day:first-child::after{left:0;transform:none}
+.vq-day:last-child::after{left:auto;right:0;transform:none}
+.vq-day-track{position:relative;display:flex;align-items:flex-end;justify-content:center;height:48px;margin-bottom:7px}
+.vq-day-track::before{position:absolute;content:"";bottom:0;width:80%;height:2px;border-radius:3px;background:var(--line-2)}
+.vq-day[data-today] .vq-day-track::before{background:var(--link)}
+.vq-spark[data-empty] .vq-day-track{height:2px}
+.vq-spark[data-empty]{margin-top:2px}
+.vq-sb{width:65%;max-width:32px;min-height:3px;border-radius:5px 5px 1px 1px;transform-origin:bottom;
+  background:linear-gradient(170deg,var(--vq-c),var(--vq-b) 52%,var(--vq-a));transition:height .32s var(--ease)}
+.vq-insights[open] .vq-sb{animation:vqBar .42s var(--ease)}
+.vq-day[data-today] .vq-sb{background:linear-gradient(170deg,var(--vq-e),var(--vq-d),var(--vq-c))}
+@keyframes vqBar{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.vq-spend-stats{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:11.5px}
+.vq-spend-stats dd{margin:0;font-size:18px;line-height:1.35;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.vq-spend-stats small{font-size:11px;color:var(--ink-2);font-weight:400}
 
-.vq-estimate{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-bottom:12px}
-.vq-estimate .vq-src{font-size:11.5px;color:var(--ink-3);line-height:1.5}
-.vq-estimate .vq-v{font-size:13px;font-weight:550}
-.vq-estimate .vq-v em{font-style:normal;font-size:17px;color:var(--mint)}
-.vq-estimate .vq-n{font-size:11.5px;color:var(--ink-3)}
-.vq-spark-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--ink-3)}
-.vq-spark-bars{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;align-items:end;height:44px;margin-top:8px}
-.vq-sb{position:relative;border-radius:3px;background:var(--track);min-height:3px}
-.vq-sb[data-today="true"]{background:linear-gradient(160deg,var(--vq-b),var(--vq-c))}
-.vq-spark-days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:6px;
-  font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10px;color:var(--ink-3);text-align:center}
 
 /* ---- queue card (§4.4) ---- */
-.vq-queue-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0;flex-wrap:wrap;border-bottom:1px solid var(--line-2)}
-.vq-queue-title{display:flex;align-items:center;gap:10px;min-width:0;order:1}
-.vq-queue-title h2{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em}
-.vq-queue-title .vq-addmore{flex:none;height:30px;padding:0 8px;font-size:12px;border-radius:7px;color:var(--link)}
-.vq-badge{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:6px;
-  background:var(--panel-hi);border:1px solid var(--line);color:var(--ink-3);font-size:11px}
+.vq-queue-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line-2)}
+.vq-queue-title{margin:0;padding-right:16px;border-right:1px solid var(--line-2);font-size:15px;font-weight:600;letter-spacing:-.01em}
 .vq-tabs{position:relative;display:grid;grid-template-columns:repeat(3,1fr);align-items:stretch;min-height:44px}
 .vq-tabs::after{content:"";position:absolute;left:0;bottom:-1px;height:3px;border-radius:3px;
   width:33.33333%;transform:translateX(calc(100% * var(--vq-tab)));background:var(--spectrum);
   transition:transform .24s var(--ease);pointer-events:none}
 .vq-tab{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  border:0;padding:0 12px;background:transparent;color:var(--ink-2);font-family:inherit;font-size:14px;cursor:pointer;
-  transition:color .16s var(--ease)}
+  border:0;padding:0 12px;background:transparent;color:var(--ink-2);font-family:inherit;font-size:14px;cursor:pointer}
 .vq-tab:hover{color:var(--link)}
 .vq-tab[aria-selected="true"]{color:var(--ink);font-weight:650}
 .vq-tab .vq-c{font-size:12px;color:var(--ink-3)}
@@ -861,6 +930,7 @@ window.__ModuleLoader__.load({
 .vq-tbody .vq-trow::after{inset:0;border-radius:11px;transform-origin:left;transform:scaleX(.98);background:var(--spectrum)}
 .vq-tbody .vq-trow.is-open::before{transform:none;opacity:1}
 .vq-tbody .vq-trow.is-open::after{transform:none;opacity:.095}
+.vq-page[data-theme="light"] .vq-trow.is-open::after{opacity:.075}
 .vq-trow.vq-new,.vq-detail{animation:vqRowIn .25s var(--ease)}
 @keyframes vqRowIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
 .vq-task{display:flex;align-items:center;gap:9px;min-width:0;border:0;padding:4px 0;min-height:33px;text-align:left;
@@ -869,12 +939,14 @@ window.__ModuleLoader__.load({
 .vq-task[aria-expanded="true"] .vq-chev{transform:rotate(90deg);color:var(--link)}
 .vq-task:hover{color:var(--link)}
 .vq-tname,.vq-tid{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vq-task[aria-expanded="true"] .vq-tname{white-space:normal;overflow-wrap:anywhere;line-height:1.55}
+.vq-compact-cost{display:none}
 .vq-tname{font-size:14px;font-weight:550}
 .vq-tid{color:var(--ink-3);font-size:11px;flex:none;max-width:24%}
 .vq-cell{font-size:13px;color:var(--ink-2);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vq-k-time{white-space:normal;overflow-wrap:anywhere}
 .vq-right{text-align:right}
-.vq-tag{display:inline-flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap;animation:vqRowIn .23s var(--ease)}
+.vq-tag{display:inline-flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}
 .vq-tag--mint{color:var(--mint)}
 .vq-tag--amber{color:var(--amber)}
 .vq-tag--amber .vq-dot{background:var(--amber-dot)}
@@ -885,24 +957,26 @@ window.__ModuleLoader__.load({
 .vq-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:2px;row-gap:2px;min-width:0;flex-wrap:wrap}
 .vq-link{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:6px;border:0;
   background:transparent;color:var(--ink-2);font-family:inherit;font-size:12px;cursor:pointer;
-  transition:background .14s var(--ease),color .14s var(--ease);white-space:nowrap}
-.vq-link:hover{color:var(--ink);background:var(--panel-hover)}
-.vq-link--danger:hover{color:var(--red);background:var(--red-soft)}
+  transition:background .14s var(--ease);white-space:nowrap}
+.vq-link:enabled:hover{color:var(--ink);background:var(--panel-hover)}
+.vq-link:disabled{cursor:default;opacity:.48}
+.vq-link--danger:enabled:hover,.vq-link--danger[aria-expanded="true"]{color:var(--red);background:var(--red-soft)}
+.vq-row-actions .vq-link--danger:enabled svg{color:var(--red)}
 .vq-link svg{width:15px;height:15px;flex:none}
 .vq-link.vq-resume,.vq-detail-actions .vq-btn--ghost{color:var(--link)}
 .vq-row-actions .vq-link:not(.vq-link--danger) svg{animation:vqTip .31s var(--ease)}
 .vq-detail{grid-column:1/-1;min-width:0;padding:0 6px 5px 25px}
 .vq-detail-prompt{margin:0;font-size:13px;line-height:1.65;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
-.vq-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 18px;margin-top:12px}
+.vq-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(160px,22%)),1fr));gap:10px 18px;margin-top:12px}
 .vq-meta-item{min-width:0}
-.vq-meta-item .vq-k{display:block;font-size:11px;color:var(--ink-3);letter-spacing:.04em}
-.vq-meta-item .vq-v{font-size:12.5px;color:var(--ink-2);word-break:break-all}
+.vq-meta-item .vq-k{display:flex;align-items:center;gap:5px;margin-bottom:3px;font-size:11.5px;color:var(--ink-3)}
+.vq-meta-item .vq-k svg{color:var(--accent)}
+.vq-meta-item .vq-v{font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
 .vq-meta-item .vq-v.vq-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
 .vq-detail-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.vq-retask{margin-top:14px;padding:14px;border-radius:var(--r-md);border:1px solid var(--line-2);background:var(--panel)}
-.vq-retask-fields{display:flex;flex-wrap:wrap;gap:12px}
-.vq-retask-fields .vq-field{flex:1 1 160px;min-width:0}
-.vq-retask .vq-hint{margin-top:10px}
+.vq-retask{margin:13px 0 4px;padding:14px;border-radius:14px;border:1px solid var(--line);
+  background:var(--panel);animation:vqRowIn .25s var(--ease)}
+
 
 .vq-group-head{display:flex;align-items:center;gap:10px;width:100%;padding:12px 22px;border:0;border-top:1px solid var(--line);
   background:transparent;color:var(--ink);font-family:inherit;font-size:12.5px;text-align:left;cursor:pointer;
@@ -924,87 +998,221 @@ window.__ModuleLoader__.load({
 .vq-queue-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 6px;
   border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-3);flex-wrap:wrap}
 .vq-foot-side{display:flex;align-items:center;gap:6px 12px;min-width:0;flex-wrap:wrap}
-.vq-queue-foot .vq-ok{display:inline-flex;align-items:center;gap:6px;color:var(--mint);white-space:nowrap}
+.vq-sync-status{display:inline-flex;align-items:center;gap:6px;color:var(--mint);white-space:nowrap}
+.vq-sync-status[data-failed="true"]{color:var(--red)}
+.vq-sync-status[data-failed="true"] .vq-dot{background:currentColor}
 .vq-queue-foot .vq-sync{font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
-.vq-foot-tools{display:flex;align-items:center;gap:2px;margin-right:4px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
-.vq-foot-tools .vq-link{font-size:11.5px;height:24px;color:var(--ink-3)}
-.vq-foot-tools .vq-link:hover{color:var(--ink)}
+.vq-foot-tools{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.vq-foot-tools .vq-link{font-size:12px;height:32px;gap:6px}
+.vq-foot-tools .vq-link[aria-expanded="true"]:not(.vq-link--danger){color:var(--link);background:var(--selected)}
+.vq-foot-tools .vq-link--danger:enabled{color:var(--red)}
 
-.vq-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 22px;border-top:1px solid var(--line);
-  background:var(--panel);font-size:12px;color:var(--ink-2)}
-.vq-strip .vq-hint{margin:0}
-.vq-strip .vq-input{height:32px;width:76px}
-.vq-strip .vq-btn{height:32px}
-.vq-inline-result{font-size:12px;color:var(--ink-2)}
-.vq-inline-result[data-tone="error"]{color:var(--red)}
+/* Budget, preview and confirmation each use the panel's own light/dark colors. */
+.vq-editor{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--accent);
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px;padding:14px 17px;border:1px solid var(--line-2);
+  border-radius:var(--r-card);background:linear-gradient(110deg,color-mix(in srgb,var(--near) 8%,transparent),
+    color-mix(in srgb,var(--far) 4%,transparent) 45%,transparent),var(--panel);
+  font-size:13px;line-height:1.55;animation:vqRowIn .22s var(--ease)}
+.vq-editor-title{display:flex;align-items:center;gap:11px;min-width:0;flex:1 1 200px;font-weight:580;overflow-wrap:anywhere}
+.vq-editor-title small{display:block;margin-top:2px;font-size:12px;color:var(--ink-3);font-weight:400}
+.vq-editor .vq-editor-actions{margin-top:0;margin-left:auto}
+.vq-editor .vq-input,.vq-editor .vq-btn{font-size:13px;height:36px}
+.vq-editor .vq-input{font-variant-numeric:tabular-nums}
+.vq-editor [role="alert"]{color:var(--red);font-size:12px}
+.vq-confirm,.vq-sync-error{--near:var(--red);--far:var(--vq-e);--glyph:var(--red);
+  border-color:color-mix(in srgb,var(--red) 33%,var(--line))}
+.vq-confirm{grid-column:1/-1}
+.vq-confirm .vq-editor-title{font-weight:500;flex-basis:250px}
+.vq-trow .vq-confirm{margin:0 0 4px}
+.vq-sync-error{margin-bottom:16px}
+.vq-btn--danger{background:var(--red);color:var(--btn-primary-ink);font-weight:600;border-color:transparent}
+.vq-btn--danger:enabled:hover{background:color-mix(in srgb,var(--red) 88%,var(--ink))}
+.vq-preview .vq-editor-title{flex-grow:0}
+.vq-preview .vq-batch-limit{color:var(--ink-2)}
+.vq-preview .vq-batch-limit[data-split="true"]{color:var(--amber);font-weight:560}
+.vq-preview .vq-inline-result .vq-warning{flex:0 1 auto}
+.vq-preview-controls{display:flex;align-items:center;gap:8px}
+.vq-preview-controls .vq-input{width:82px}
+.vq-preview .vq-inline-result{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;
+  padding:8px 12px;min-width:0;margin-left:auto;overflow-wrap:anywhere;animation:vqRowIn .21s var(--ease);
+  background:var(--panel-hover);border-radius:var(--r-md);font-size:12.5px;color:var(--ink-2)}
+.vq-inline-result strong,.vq-inline-result svg{color:var(--link)}
+.vq-preview .vq-inline-result[role="alert"]{flex-wrap:nowrap;color:var(--red);background:var(--red-soft)}
+.vq-inline-result[role="alert"] svg{flex:none;color:inherit}
 
 /* ---- dialog (§4.5) ---- */
-.vq-overlay{position:fixed;inset:0;z-index:50;background:rgba(6,8,10,.62);backdrop-filter:blur(6px);
-  display:grid;place-items:center;padding:24px;animation:vqFade .18s var(--ease)}
+.vq-overlay{position:fixed;inset:0;z-index:50;background:var(--veil);backdrop-filter:blur(9px);
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px;
+  animation:vqFade .19s var(--ease)}
 @keyframes vqFade{from{opacity:0}to{opacity:1}}
-.vq-dialog{width:100%;max-width:468px;background:var(--panel);border:1px solid var(--line-2);border-radius:18px;
-  box-shadow:var(--shadow-pop);max-height:calc(100vh - 48px);overflow:auto;animation:vqPop .2s var(--ease)}
-@keyframes vqPop{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
-.vq-dialog-head{position:relative;padding:22px 24px 0}
-.vq-dialog-head h2{margin:0;font-size:16px;font-weight:600;letter-spacing:-.01em;padding-right:40px}
-.vq-dialog-head p{margin:7px 0 0;font-size:12.5px;color:var(--ink-3);max-width:44ch;line-height:1.6}
-.vq-dialog-close{position:absolute;top:16px;right:16px;width:30px;height:30px;display:grid;place-items:center;
-  border-radius:8px;border:0;background:transparent;color:var(--ink-3);cursor:pointer}
+.vq-dialog{--pad:22px;width:100%;max-width:552px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:var(--shadow-pop);
+  animation:vqPop .26s var(--ease)}
+@keyframes vqPop{from{opacity:0;transform:translateY(14px) scale(.976)}to{opacity:1;transform:none}}
+.vq-dialog-head{position:relative;isolation:isolate;overflow:hidden;flex:none;padding:18px var(--pad) 19px;
+  border-bottom:1px solid var(--line)}
+.vq-dialog-head .vq-waves{height:73%;opacity:.63;animation:vqTide .8s var(--ease)}
+@keyframes vqTide{from{transform:translate(-4%,20%) scaleY(.65)}to{transform:none}}
+.vq-dialog-head h2{display:flex;align-items:center;gap:9px;margin:0;font-size:18px;line-height:26px;font-weight:650;
+  letter-spacing:-.01em;padding-right:36px;color:var(--ink)}
+.vq-dialog-head h2 svg{color:var(--link);stroke-width:2}
+.vq-dialog-head p{margin:5px 26px 0 0;font-size:12px;color:var(--ink-2);line-height:1.5}
+.vq-dialog-close{position:absolute;top:14px;right:14px;width:32px;height:32px;display:grid;place-items:center;
+  border-radius:50%;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 32%,transparent);
+  color:var(--ink-2);cursor:pointer;transition:background .18s,color .18s}
 .vq-dialog-close:hover{background:var(--panel-hi);color:var(--ink)}
-.vq-dialog-close svg{width:15px;height:15px}
-.vq-dialog-body{padding:18px 24px 0;display:flex;flex-direction:column;gap:16px}
+.vq-plan{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;margin:17px 0 0}
+.vq-plan > div{min-width:0}
+.vq-plan > div + div{padding-left:18px;border-left:1px solid var(--line-2)}
+.vq-plan dt{font-size:11.5px;color:var(--ink-2)}
+.vq-plan dd{font-size:16px;line-height:1.4;letter-spacing:-.01em;color:var(--ink);font-weight:600;margin:3px 0 0;overflow-wrap:anywhere}
+.vq-dialog-body{padding:18px var(--pad);display:flex;flex-direction:column;gap:15px;min-height:0;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding:14px}
+.vq-dialog-body > *{flex:none;min-width:0}
+.vq-composer{margin:0;padding:0 14px;background:color-mix(in srgb,var(--panel-hi) 60%,var(--panel));
+  border:1px solid var(--line-2);border-radius:13px;transition:border-color .17s,box-shadow .17s}
+.vq-composer:focus-within{border-color:color-mix(in srgb,var(--link) 70%,var(--panel));
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 10%,transparent)}
+.vq-composer:has(.vq-invalid){border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
+.vq-composer .vq-field{padding:11px 0 10px}
+.vq-composer .vq-field + .vq-field{border-top:1px solid var(--line)}
+.vq-composer .vq-field .vq-label{margin-bottom:5px}
+.vq-editor-label{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.vq-editor-label small{font-size:10.5px;color:var(--ink-3);font-weight:400}
+.vq-field:focus-within .vq-editor-label{color:var(--link)}
+.vq-composer .vq-invalid .vq-editor-label{color:var(--red)}
+.vq-composer .vq-field :is(.vq-input,.vq-textarea){display:block;background:transparent;border:0;box-shadow:none;
+  padding:0;border-radius:0;outline:none;line-height:1.55;color:var(--ink)}
+.vq-composer .vq-input{font-size:15px;font-weight:550;height:25px}
+.vq-composer .vq-textarea{font-size:13.5px;min-height:78px}
+.vq-dialog :is(input,textarea)::placeholder{color:var(--ink-3);font-weight:400;opacity:1}
+
 .vq-field{display:block;min-width:0}
 .vq-field > label,.vq-field .vq-label{display:block;font-size:12px;font-weight:500;color:var(--ink-2);margin-bottom:7px}
-.vq-focused-hint{display:block;font-size:11.5px;color:var(--ink-3);margin-top:7px;line-height:1.5}
-.vq-input,.vq-textarea,.vq-select{width:100%;background:var(--panel-hi);border:1px solid var(--line-2);
+.vq-input,.vq-textarea{width:100%;background:var(--control);border:1px solid var(--control-edge);
   border-radius:9px;color:var(--ink);font-family:inherit;font-size:13.5px;padding:10px 12px;
   transition:border-color .16s var(--ease),box-shadow .16s var(--ease)}
-.vq-input,.vq-select{height:40px;padding-top:0;padding-bottom:0}
-/* The list a <select> drops down is drawn by the platform, not by this stylesheet,
-   so the tokens only reach it through the color-scheme property: without one the
-   list stays light, and a dark theme's near-white option labels vanish into it. */
-.vq-select{color-scheme:inherit}
-/* Chromium draws an <optgroup> label bold and italic by default, which reads as
-   emphasis on a name that is only a heading. The block states the provider once;
-   it should not look like the thing the user is picking. */
-.vq-select optgroup{font-style:normal;font-weight:600;color:var(--ink-3)}
-.vq-select option{font-weight:400;color:var(--ink)}
+.vq-input{height:40px;padding-top:0;padding-bottom:0}
 .vq-textarea{min-height:84px;resize:vertical;line-height:1.6}
-.vq-input:focus,.vq-textarea:focus,.vq-select:focus{outline:none;border-color:var(--link);
+.vq-input:focus,.vq-textarea:focus{outline:none;border-color:var(--link);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 14%,transparent)}
-.vq-field.vq-invalid .vq-input,.vq-field.vq-invalid .vq-textarea{border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
 .vq-err{font-size:11.5px;color:var(--red);margin-top:6px}
-/* There is only one way a task can run, so the dialog states it as a fact
-   instead of offering a radio the user cannot change. */
-.vq-dialog-head .vq-dialog-next{margin:4px 0 0;font-size:12px;color:var(--ink-2);
-  font-variant-numeric:tabular-nums;max-width:44ch;line-height:1.6}
-.vq-pin-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:8px 0;border:0;background:transparent;
-  color:var(--ink-2);font-family:inherit;font-size:12px;cursor:pointer;text-align:left}
-.vq-pin-toggle:hover{color:var(--ink)}
-.vq-pin-toggle svg{width:13px;height:13px;color:var(--ink-3);transition:transform .2s var(--ease)}
-.vq-pin-toggle[aria-expanded="true"] svg{transform:rotate(90deg)}
-.vq-pin-fields{display:flex;flex-direction:column;gap:12px;margin-top:4px}
-/* The workspace picker keeps the new-workspace form inline: it is part of the
-   same choice, not a separate screen the user has to come back from. */
-.vq-ws-row{display:flex;align-items:center;gap:8px}
-.vq-ws-row .vq-input{flex:1;min-width:0}
-.vq-ws-row .vq-btn{flex:none}
-.vq-ws-new{display:flex;flex-direction:column;gap:10px;margin-top:10px;padding:12px;
-  border:1px dashed var(--line-2);border-radius:var(--r-md);background:var(--panel-hi)}
-.vq-ws-new .vq-field .vq-label{margin-bottom:6px}
-.vq-ws-new .vq-input{height:36px}
-.vq-ws-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
-.vq-ws-actions .vq-btn{height:32px}
-.vq-ws-new .vq-focused-hint{margin-top:0}
-.vq-ws-add{margin-top:8px}
-.vq-ws-add .vq-link{font-size:12px;color:var(--ink-2)}
-.vq-ws-add .vq-link:hover{color:var(--ink)}
-/* Sticky so the primary action stays reachable when max-height makes the dialog scroll. */
-.vq-dialog-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px 22px;
-  margin-top:20px;border-top:1px solid var(--line);
-  position:sticky;bottom:0;background:var(--panel);border-radius:0 0 18px 18px}
-.vq-dialog-foot .vq-left{font-size:11.5px;color:var(--ink-3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.vq-dialog-foot .vq-right{display:flex;align-items:center;gap:8px;flex:none}
+
+/* The option list and the closed control share the active palette. */
+.vq-choice,.vq-pin{--near:var(--vq-a);--far:var(--vq-b);--glyph:var(--accent);position:relative;min-width:0;
+  border-radius:13px;background:var(--control);box-shadow:inset 0 0 0 1px var(--control-edge);
+  transition:box-shadow .18s var(--ease)}
+.vq-choice[data-kind="workspace"]{--far:var(--vq-c);
+  background:linear-gradient(115deg,color-mix(in srgb,var(--vq-b) 8%,transparent),transparent 55%,
+    color-mix(in srgb,var(--vq-c) 5%,transparent)),var(--control)}
+.vq-pin,.vq-choice[data-kind="permission"]{--near:var(--vq-c);--far:var(--vq-e);--glyph:var(--accent-alt)}
+.vq-pin{background:linear-gradient(115deg,color-mix(in srgb,var(--vq-c) 6%,transparent),transparent 55%,
+  color-mix(in srgb,var(--vq-e) 6%,transparent)),var(--control)}
+.vq-choice-face,.vq-pin-toggle{display:flex;align-items:center;gap:11px;padding:11px 13px;min-width:0;
+  min-height:57px;width:100%;border-radius:inherit;text-align:left;transition:background-color .16s}
+.vq-glyph{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--glyph);
+  background:linear-gradient(140deg,color-mix(in srgb,var(--near) 21%,transparent),color-mix(in srgb,var(--far) 12%,transparent));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--near) 17%,transparent);
+  transition:transform .27s var(--ease)}
+.vq-glyph svg{stroke-width:1.8}
+.vq-choice-copy{flex:1;min-width:0;display:grid;gap:2px}
+.vq-choice-copy > *,.vq-selection{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vq-choice-label,.vq-choice-hint,.vq-selection{color:var(--ink-3);font-size:11.5px;line-height:1.45}
+.vq-choice-label span{color:var(--accent)}
+.vq-choice-copy strong{font-size:13px;font-weight:550;line-height:1.5;color:var(--ink);animation:vqRowIn .2s var(--ease)}
+.vq-choice-hint{overflow-wrap:anywhere;white-space:normal}
+.vq-choice-chevron{flex:none;transform:rotate(90deg);color:var(--ink-3);transition:color .16s,transform .22s var(--ease)}
+.vq-choice:hover,.vq-pin:has(.vq-pin-toggle:hover),.vq-pin:has(.vq-pin-fields){
+  box-shadow:inset 0 0 0 1px var(--ring)}
+.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph{transform:translateY(-1px) scale(1.05)}
+.vq-choice:hover .vq-choice-chevron,.vq-pin-toggle:hover .vq-choice-chevron{color:var(--link)}
+.vq-choice:focus-within{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--panel-hover)}
+.vq-choice .vq-select{position:absolute;inset:0;margin:0;padding:0;border:0;border-radius:inherit;
+  width:100%;height:100%;min-width:0;background:transparent;color:transparent;outline:none;box-shadow:none;
+  cursor:pointer;appearance:none;color-scheme:inherit;font:inherit;font-size:13px}
+.vq-select option,.vq-select optgroup{background:var(--menu);color:var(--ink);font:inherit}
+.vq-select optgroup{font-weight:600;color:var(--ink-2)}
+@supports (appearance:base-select) and selector(::picker(select)){
+  .vq-choice .vq-select,.vq-choice .vq-select::picker(select){appearance:base-select}
+  .vq-choice .vq-select{overflow:hidden;white-space:nowrap}
+  .vq-choice .vq-select::picker-icon{display:none}
+  .vq-choice .vq-select::picker(select){color:var(--ink);background:var(--menu);font-family:var(--font-sans);
+    border:1px solid var(--control-edge);box-shadow:0 10px 32px -12px color-mix(in srgb,var(--ink) 23%,#0004);
+    margin-block:5px;padding:5px;box-sizing:border-box;border-radius:13px;max-height:min(322px,48vh);
+    width:anchor-size(width);min-width:0;max-width:calc(100vw - 32px);overflow-y:auto;overflow-x:hidden;
+    scrollbar-width:thin;overscroll-behavior:contain}
+  .vq-choice:has(.vq-select:open) .vq-choice-chevron{
+    color:var(--link);transform:rotate(-90deg)}
+  .vq-choice .vq-select:open::picker(select){animation:vqFade .15s var(--ease)}
+  .vq-select optgroup{color:var(--ink-3);font-weight:550;font-size:11.5px;padding:5px 0 0;margin:5px 0 0;border-top:1px solid var(--line)}
+  .vq-select option{display:grid;grid-template-columns:minmax(0,1fr) 16px;align-items:center;gap:1px 6px;
+    padding:9px 10px;font-size:13px;font-weight:450;line-height:1.45;min-height:36px;
+    border:0;border-radius:8px;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+  .vq-select option[hidden]{display:none}
+  .vq-select option[data-detail]::after{content:attr(data-detail);grid-column:1;grid-row:2;color:var(--ink-3);font-size:11.5px}
+  .vq-select option::checkmark{grid-column:2;grid-row:1/-1;align-self:center;justify-self:end;color:var(--link);font-size:14px}
+  .vq-select option:hover,.vq-select option:focus{background:var(--panel-hi)}
+  .vq-select option:checked{color:var(--link);font-weight:600;background:var(--selected)}
+  .vq-select option:focus-visible{outline:1px solid var(--ring);outline-offset:-1px}
+}
+@media (forced-colors:active){
+  .vq-choice .vq-select{forced-color-adjust:none}
+  .vq-choice .vq-select::picker(select){forced-color-adjust:auto}
+  .vq-choice,.vq-pin,.vq-ws-new{outline:1px solid ButtonBorder}
+  .vq-choice:focus-within{outline:2px solid Highlight}
+}
+
+.vq-ws-title,.vq-ws-heading,.vq-ws-row,.vq-editor-actions,.vq-field-hint{display:flex;align-items:center;gap:7px}
+.vq-ws-title{justify-content:space-between;margin-bottom:6px;min-height:26px;font-size:12.5px;font-weight:550;color:var(--ink)}
+.vq-ws-title .vq-link{font-size:12px;color:var(--link);font-weight:500;padding:0 5px}
+.vq-ws-new,.vq-pin-fields{animation:vqRowIn .24s var(--ease)}
+.vq-ws-new{margin-top:9px;border-radius:13px;padding:13px;border:1px solid var(--ring);
+  background:linear-gradient(120deg,color-mix(in srgb,var(--vq-a) 6%,transparent),
+    color-mix(in srgb,var(--vq-c) 4%,transparent)),var(--panel)}
+.vq-ws-heading{color:var(--link);font-weight:600;margin-bottom:10px}
+.vq-ws-inputs{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:10px}
+.vq-ws-row{gap:0;position:relative}
+.vq-ws-new .vq-input{height:37px;padding-inline:10px;font-size:12.5px}
+.vq-ws-row:has(.vq-btn) .vq-input{padding-right:76px}
+.vq-ws-row .vq-btn{position:absolute;right:4px;height:29px;padding:0 8px;font-size:12px;border-radius:6px;
+  background:var(--panel-hi);color:var(--link)}
+.vq-ws-row .vq-btn:hover{background:var(--selected)}
+.vq-ws-row .vq-input[aria-invalid="true"],.vq-editor .vq-input[aria-invalid="true"]{
+  border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
+.vq-ws-new .vq-err{display:block}
+.vq-ws-new .vq-field .vq-label{margin-bottom:5px}
+.vq-editor-actions{margin-top:11px;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.vq-editor-actions .vq-btn{height:32px;font-size:12.5px;padding-inline:10px}
+.vq-field-hint{align-items:flex-start;margin:10px 0 0;line-height:1.6;font-size:11.5px;color:var(--ink-3)}
+.vq-field-hint svg{flex:none;margin-top:2px;color:var(--accent)}
+.vq-editor-actions .vq-field-hint{margin:0 auto 0 0;flex:1 1 195px}
+.vq-pin-toggle{font:inherit;color:var(--ink);background:transparent;border:0;cursor:pointer}
+.vq-pin-title{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:550}
+.vq-pin-title small{color:var(--ink-3);font-size:10.5px;font-weight:400;border:1px solid var(--line);border-radius:6px;padding:0 5px}
+.vq-pin-toggle .vq-selection{flex:1;min-width:0;text-align:right}
+.vq-pin-toggle[aria-expanded="true"] .vq-choice-chevron{transform:rotate(-90deg);color:var(--link)}
+.vq-pin-fields{padding:0 12px 12px}
+.vq-identity-fields{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:10px}
+.vq-identity-fields .vq-choice{background:var(--panel);border-radius:10px}
+.vq-identity-fields .vq-choice-face{padding:9px 11px;gap:8px}
+.vq-identity-fields .vq-glyph{width:28px;height:28px;border-radius:9px}
+.vq-identity-fields .vq-glyph svg{width:16px;height:16px}
+.vq-identity-fields .vq-choice:not([data-default]) .vq-choice-copy strong{color:var(--glyph)}
+
+.vq-form-feedback{display:flex;gap:8px;align-items:flex-start;flex:none;margin:6px var(--pad) 10px;
+  padding:9px 11px;font-size:12.5px;line-height:1.55;border-radius:var(--r-md);
+  background:var(--panel-hover);color:var(--mint);overflow-wrap:anywhere;max-height:22vh;overflow:auto;
+  animation:vqRowIn .2s var(--ease)}
+.vq-form-feedback svg{flex:none;margin-top:2px}
+.vq-form-feedback[data-tone="error"]{color:var(--red);background:var(--red-soft)}
+.vq-dialog-foot{display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:15px var(--pad);
+  border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel-hi) 45%,var(--panel))}
+.vq-dialog-foot .vq-left{font-size:11.5px;color:var(--ink-3);line-height:1.55;overflow-wrap:anywhere}
+.vq-dialog-foot .vq-right{display:flex;align-items:center;gap:6px;flex:none}
+.vq-dialog-foot .vq-btn--primary{min-height:38px;gap:9px}
+.vq-dialog-foot .vq-btn--primary svg{transition:transform .22s var(--ease)}
+.vq-dialog-foot .vq-btn--primary:hover svg{animation:none;transform:translateX(2px)}
+
 
 /* ---- toast (§4.6) ---- */
 .vq-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:60;
@@ -1021,7 +1229,6 @@ window.__ModuleLoader__.load({
 
 /* Measure the host panel, which can be much narrower than the viewport. */
 @container vqapp (max-width:960px){
-  .vq-live{display:none}
   .vq-topbar{gap:12px}
   .vq-stat{padding-inline:16px}
   .vq-trow{gap:9px;grid-template-columns:minmax(0,1.8fr) minmax(100px,1fr) 80px 97px 162px}
@@ -1034,6 +1241,7 @@ window.__ModuleLoader__.load({
   .vq-topbar{padding-bottom:14px}
   .vq-trow{grid-template-columns:minmax(0,1fr) 102px 76px 156px}
   .vq-trow > .vq-cell.vq-k-cost,.vq-thead > span:nth-child(4){display:none}
+  .vq-compact-cost{display:block}
   .vq-stat-title,.vq-pill{font-size:12px}
   .vq-meta{gap:5px}
   .vq-charts{grid-template-columns:minmax(0,1fr)}
@@ -1045,30 +1253,46 @@ window.__ModuleLoader__.load({
   .vq-budget{border-left:none;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:auto 1fr}
   .vq-money{justify-content:flex-end}
   .vq-budget-head .vq-btn{margin-left:0}
-  .vq-budget-edit,.vq-meta{grid-column:1/-1}
+  .vq-meta{grid-column:1/-1}
   .vq-meta{gap:10px}
   .vq-hero-date{font-size:11px}
-  .vq-queue-title h2,.vq-queue-title .vq-badge{display:none}
-  .vq-charts{gap:14px;padding:12px}
+  .vq-queue-title{display:none}
+  .vq-tabs{width:100%}
+  .vq-charts{gap:10px}
+  .vq-insight-foot{gap:6px 14px}
+  .vq-insight-foot span:last-child{margin-left:0}
   .vq-tabs .vq-tab{font-size:13px;padding:0 7px}
   .vq-foot-tools{justify-content:flex-start}
-  .vq-strip{padding:12px}
-  .vq-foot-hint{display:none}
+  .vq-editor{padding:12px;gap:10px}
+  .vq-editor .vq-editor-title{flex-basis:100%}
+  .vq-editor .vq-amount,.vq-editor .vq-preview-controls{flex:auto}
+  .vq-preview .vq-inline-result{flex-basis:100%;margin:0}
+  .vq-editor .vq-preview-controls .vq-input{flex:1;min-width:0}
+  .vq-editor .vq-editor-actions{gap:4px}
+  .vq-editor .vq-editor-actions .vq-btn{padding:0 9px}
+  .vq-editor .vq-amount{flex-basis:105px}
+  .vq-sync-error .vq-btn{margin-left:auto}
+  .vq-queue-foot{gap:9px;padding-inline:0}
+  .vq-foot-tools{gap:2px}
+  .vq-foot-tools .vq-link{gap:4px;padding-inline:5px}
 }
 @container vqapp (max-width:600px){
+  .vq-retask .vq-identity-fields{grid-template-columns:minmax(0,1fr)}
+  .vq-retask .vq-editor-actions .vq-field-hint{flex-basis:100%}
   .vq-table .vq-thead{display:none}
   .vq-trow{grid-template-columns:minmax(0,max-content) auto auto;grid-template-areas:"task task actions" "time status actions";
     gap:4px 9px;padding:10px}
+  .vq-trow.is-open{grid-template-areas:"task task task" "time status actions"}
+  .vq-trow.is-open > .vq-row-actions{align-self:center}
   .vq-trow > .vq-row-actions{justify-self:end}
   .vq-trow > .vq-task{grid-area:task;min-height:26px}
   .vq-trow > .vq-k-status{grid-area:status;min-width:max-content}
   .vq-trow > .vq-k-time{grid-area:time;padding-left:24px;font-size:12px}
   .vq-trow > .vq-row-actions{grid-area:actions}
   .vq-trow .vq-detail{padding:8px 6px 6px 24px}
-  .vq-band-labels span:nth-child(2),.vq-band-labels span:nth-child(4){display:none}
-  .vq-queue-title .vq-addmore{font-size:0;gap:0}
-  .vq-queue-title .vq-addmore svg{width:18px;height:18px}
-  .vq-queue-title{gap:0}
+  .vq-band{gap:1px}
+  .vq-rule dd{gap:3px 10px}
+  .vq-rule{grid-template-columns:71px minmax(0,1fr)}
 }
 @container vqapp (max-width:480px){
   .vq-topbar{gap:9px 6px}
@@ -1090,8 +1314,7 @@ window.__ModuleLoader__.load({
   .vq-trow > .vq-k-time{padding-left:4px}
   .vq-trow{grid-template-columns:fit-content(40%) minmax(0,1fr) auto}
   .vq-tabs .vq-tab{font-size:12px;padding:0 4px;gap:4px}
-  .vq-insights summary{flex-wrap:wrap}
-  .vq-warning{order:1;flex-basis:100%}
+  .vq-insights > summary .vq-warning{order:1;flex-basis:100%}
   .vq-tname{font-size:13px}
 }
 @container vqapp (max-width:350px){
@@ -1104,11 +1327,42 @@ window.__ModuleLoader__.load({
   .vq-trow > .vq-row-actions .vq-link:has(svg){padding:0 6px}
 }
 @media(max-width:540px){
-  .vq-dialog-body,.vq-dialog-head{padding-left:16px;padding-right:16px}
-  .vq-dialog-foot{padding:16px}
-  .vq-dialog-foot .vq-left{display:none}
-  .vq-dialog-foot .vq-right{width:100%;justify-content:flex-end}
-  .vq-overlay{padding:12px}
+  .vq-overlay{padding:10px}
+  .vq-dialog{--pad:15px;border-radius:16px}
+  .vq-dialog-head{padding-block:15px}
+  .vq-dialog-head p{margin-right:0;font-size:11.5px}
+  .vq-plan{gap:7px;margin-top:13px}
+  .vq-plan > div + div{padding-left:9px}
+  .vq-plan dd{font-size:13px}
+  .vq-plan dt{font-size:11px}
+  .vq-dialog-body{padding-block:14px;gap:12px}
+  .vq-pin-fields .vq-identity-fields,.vq-ws-inputs{grid-template-columns:minmax(0,1fr)}
+  .vq-ws-new .vq-editor-actions .vq-field-hint{flex-basis:100%}
+  .vq-pin-toggle{display:grid;grid-template-columns:34px minmax(0,1fr) 15px;gap:2px 10px}
+  .vq-pin-toggle .vq-glyph{grid-row:1/3}
+  .vq-pin-toggle .vq-choice-chevron{grid-column:3;grid-row:1/3}
+  .vq-pin-toggle .vq-selection{grid-column:2;text-align:left}
+  .vq-dialog-foot{padding-block:12px;flex-wrap:wrap;gap:7px}
+  .vq-dialog-foot .vq-right{margin-left:auto}
+}
+@media(min-width:541px) and (max-height:760px){
+  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-dialog-body{padding-block:12px;gap:10px}
+  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-composer .vq-textarea{min-height:58px}
+  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-dialog-foot{padding-block:11px}
+}
+@media(max-height:590px){
+  .vq-overlay{padding-block:8px}
+  .vq-dialog-head{padding-block:11px}
+  .vq-dialog-head p{position:absolute;clip:rect(0,0,0,0)}
+  .vq-dialog-close{top:7px}
+  .vq-plan{margin-top:9px}
+  .vq-dialog-foot{padding-block:9px}
+  .vq-composer .vq-textarea{min-height:54px}
+}
+@media(max-height:380px){
+  .vq-dialog{overflow:auto}
+  .vq-dialog-body{flex:none;overflow:visible}
+  .vq-dialog-foot{position:sticky;bottom:0}
 }
 @media(pointer:coarse){
   .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link{min-height:42px}
@@ -1116,7 +1370,9 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion:reduce){
   .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
-  .vq-grid:hover .vq-waves,.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active{transform:none}
+  .vq-grid:hover .vq-waves,.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
+  .vq-dialog-foot .vq-btn--primary:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph{transform:none}
+  .vq-choice .vq-select::picker(select){animation:none!important}
 }
 `
 /** Inject the stylesheet once; returns a disposer for plugin unload. */
@@ -1194,7 +1450,8 @@ window.__ModuleLoader__.load({
 
     /** `18:00` for a parsed clock, `--:--` when the Host gave nothing usable. */
     function clockText(parts) {
-      return parts ? `${pad2(parts.h)}:${pad2(parts.mi)}` : '--:--'
+      if (!parts) return '--:--'
+      return pad2(parts.h) + ':' + pad2(parts.mi) + (parts.s ? ':' + pad2(parts.s) : '')
     }
 
     /** Seconds → `HH:MM:SS`, clamped at zero. */
@@ -1221,42 +1478,40 @@ window.__ModuleLoader__.load({
       return names[((day % 7) + 7) % 7]
     }
 
-    function hourOf(value) {
-      const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? ''))
-      if (!match) return null
-      return Number(match[1]) * 60 + Number(match[2])
+    function minuteOfDay(value) {
+      const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(value ?? ''))
+      if (!match || Number(match[1]) > 23 || Number(match[2]) > 59 || Number(match[3]) > 59) return null
+      return Number(match[1]) * 60 + Number(match[2]) + Number(match[3] ?? 0) / 60
     }
 
-    /** One window as text: `每日 00:30–08:30`, `节假日（11-18） 全天`, … */
-    function windowText(t, window) {
-      if (!window) return ''
-      const start = String(window.start ?? '')
-      const end = String(window.end ?? '')
-      const wholeDay = start === '00:00' && end === '00:00'
-      const span = wholeDay ? t.allDay : `${start}–${end}`
-      const dates = Array.isArray(window.dates) ? window.dates : []
-      const weekdays = Array.isArray(window.weekdays) ? window.weekdays : []
-      if (dates.length > 0) {
-        const list = dates.map(date => String(date).slice(5)).join('、')
-        return `${t.holidaySpec(list)} ${span}`
+    // Only share a row for identical sets of dates or weekdays. In particular,
+    // a holiday must never inherit the regular weekday hours in the next row.
+    function scheduleRows(t, windows) {
+      const groups = new Map()
+      for (const entry of Array.isArray(windows) ? windows : []) {
+        if (!entry?.start || !entry.end) continue
+        const dates = Array.isArray(entry.dates) ? [...new Set(entry.dates.map(String))].sort() : []
+        const weekdays = Array.isArray(entry.weekdays) ? entry.weekdays : []
+        const days = [...new Set(weekdays.map(Number).map(day => day === 0 ? 7 : day))].sort((a, b) => a - b)
+        const key = dates.length ? 'dates:' + dates.join(',') : 'days:' + days.join(',')
+        if (!groups.has(key)) {
+          let label = t.everyday
+          if (dates.length) label = t.holidays
+          else if (key === 'days:6,7') label = t.weekend
+          else if (days.length && days.length < 7) {
+            const names = days.map(day => weekdayName(t, day))
+            label = days.length >= 3 && days[days.length - 1] - days[0] === days.length - 1
+              ? t.weekdayRange(names[0], names[names.length - 1])
+              : names.join(t.specJoin)
+          }
+          groups.set(key, { key, label, dates, spans: new Set() })
+        }
+        const span = entry.start === '00:00' && entry.end === '00:00' ? t.allDay : entry.start + '–' + entry.end
+        groups.get(key).spans.add(span)
       }
-      if (weekdays.length > 0) {
-        const list = weekdays.map(day => weekdayName(t, day)).join('、')
-        return `${list} ${span}`
-      }
-      return `${t.everyday} ${span}`
+      return Array.from(groups.values())
     }
 
-    /** The whole off-peak schedule as one sentence, or '' when unreadable. */
-    function windowSpecText(t, info) {
-      const windows = Array.isArray(info?.windows) ? info.windows : []
-      if (windows.length === 0) return ''
-      // The hours below are window-zone clocks, so name that zone rather than the
-      // display zone — they differ whenever the user overrides `displayZone`.
-      const zone = info?.windowZone || info?.timeZone || ''
-      const body = windows.map(window => windowText(t, window)).join(t.specJoin)
-      return zone ? t.windowSpec(body, zone) : body
-    }
 
     function sourceText(t, info) {
       const origin = info?.hoursOrigin
@@ -1310,9 +1565,61 @@ window.__ModuleLoader__.load({
       return failure
     }
 
+    // A line is one complete JSON value, regardless of UTF-8 or network chunk
+    // boundaries. Only the first line carries task text and schedule details.
+    async function readPanelStream(response, publish) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let state = null
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          buffer += decoder.decode(value, { stream: !done })
+          const lines = buffer.split('\n')
+          buffer = lines.pop()
+          let changed = false
+          for (const line of lines) {
+            if (!line.trim()) continue
+            const part = JSON.parse(line)
+            if (!state && part?.ok && part.window && Array.isArray(part.queue?.items)) {
+              state = { ...part, pendingChoices: true, pendingCosts: true }
+            } else if (state?.pendingChoices && 'choices' in part) {
+              state = { ...state, choices: part.choices, pendingChoices: false }
+            } else if (state?.pendingCosts && part.costs) {
+              const { budget, estimate, receipts, unavailable } = part.costs
+              const byId = new Map(receipts)
+              const items = byId.size ? state.queue.items.map(item => byId.has(item.id)
+                ? { ...item, receipt: byId.get(item.id) } : item) : state.queue.items
+              state = {
+                ...state, pendingCosts: false,
+                window: { ...state.window, budget },
+                queue: {
+                  ...state.queue, items, estimate, costsUnavailable: Boolean(unavailable),
+                  summary: { ...state.queue.summary, budget },
+                },
+              }
+            } else {
+              throw new Error('Invalid panel update')
+            }
+            changed = true
+          }
+          if (done) break
+          if (changed && (state.pendingChoices || state.pendingCosts)) publish(state)
+        }
+        if (!state || state.pendingChoices || state.pendingCosts || buffer.trim()) throw new Error('Incomplete panel response')
+        return state
+      } finally {
+        reader.releaseLock()
+      }
+    }
+
     async function requestJson(path, init) {
-      const { timeoutMs, ...rest } = init || {}
+      const { timeoutMs, onPartial, ...rest } = init || {}
       const options = { credentials: 'same-origin', ...rest }
+      if (onPartial && typeof TextDecoder === 'function' && typeof ReadableStream === 'function') {
+        options.headers = { accept: 'application/x-ndjson, application/json' }
+      }
       if (options.body !== undefined && options.headers === undefined) {
         options.headers = { 'content-type': 'application/json' }
       }
@@ -1328,7 +1635,8 @@ window.__ModuleLoader__.load({
         const response = await fetch(`${API}${path}`, options)
         let payload = null
         try {
-          payload = await response.json()
+          const streamed = onPartial && response.ok && response.headers?.get?.('content-type')?.includes('application/x-ndjson')
+          payload = streamed ? await readPanelStream(response, onPartial) : await response.json()
         } catch {
           if (aborted()) throw timeoutFailure(timeoutMs)
           const failure = new Error(`HTTP ${response.status}`)
@@ -1365,78 +1673,68 @@ window.__ModuleLoader__.load({
     /* price tiers (§4.2 band, §7.3)                                       */
     /* ------------------------------------------------------------------ */
 
-    /**
-     * The 24 hourly tiers for *today*.
-     *
-     * The Host already reports the off-peak windows (`window.windows`), which are
-     * derived from the peak table every 60s, so the band is pure view mapping — no
-     * second copy of the pricing rule lives in this file. A window with
-     * `start === end` is a whole day (the holiday form); `start > end` wraps
-     * midnight; an hour counts as off-peak when the window covers at least half
-     * of it, so a 00:30–08:30 window colours 00–08: the boundary hours are half
-     * off-peak, which reads better than hiding them. Keep this function alone if
-     * the Host ever ships ready-made segments — swap the body, nothing else
-     * changes.
-     *
-     * `window.windows` holds wall clocks in `windowZone`, which is not always the
-     * display zone (`timeZone`), so the day test and the now-marker both read
-     * `nowWindow` and fall back to `nowLocal` only when the Host did not send it.
-     */
-    function hourTiers(info) {
-      const tiers = new Array(24).fill('peak')
-      const windows = Array.isArray(info?.windows) ? info.windows : []
-      if (windows.length === 0) return tiers
-      const now = parseLocal(info?.nowWindow ?? info?.nowLocal)
-      const todayKey = now ? `${now.y}-${pad2(now.mo)}-${pad2(now.d)}` : null
-      const todayDow = now ? new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay() : null
-
-      const mark = (from, to) => {
-        const spans = to > from ? [[from, to]] : [[from, 1440], [0, to]]
-        for (let hour = 0; hour < 24; hour += 1) {
-          const hourStart = hour * 60
-          const hourEnd = hourStart + 60
-          let covered = 0
-          for (const [a, b] of spans) {
-            covered += Math.max(0, Math.min(hourEnd, b) - Math.max(hourStart, a))
-          }
-          if (covered >= 30) tiers[hour] = 'valley'
-        }
-      }
-
-      for (const window of windows) {
-        if (!window) continue
-        const dates = Array.isArray(window.dates) ? window.dates : []
-        const weekdays = Array.isArray(window.weekdays) ? window.weekdays : []
-        if (dates.length > 0) {
-          if (!todayKey || !dates.includes(todayKey)) continue
-        } else if (weekdays.length > 0) {
-          if (todayDow === null) continue
-          const matches = weekdays.some(day => {
-            const value = Number(day)
-            return (value === 7 ? 0 : value) === todayDow
-          })
-          if (!matches) continue
-        }
-        const from = hourOf(window.start)
-        const to = hourOf(window.end)
+    // A window belongs to its start date in the Host's window zone. Include
+    // yesterday's overnight tail, clip to today, then union overlapping rules.
+    function priceRanges(info, now) {
+      const today = new Date(Date.UTC(now.y, now.mo - 1, now.d))
+      const yesterday = new Date(today.getTime() - DAY_MS)
+      const windows = Array.isArray(info.windows) ? info.windows : []
+      const spans = []
+      for (const rule of windows) {
+        const from = minuteOfDay(rule?.start)
+        const to = minuteOfDay(rule?.end)
         if (from === null || to === null) continue
-        mark(from, from === to ? 1440 : to)
+        const matches = day => {
+          if (Array.isArray(rule.dates) && rule.dates.length) {
+            return rule.dates.includes(day.toISOString().slice(0, 10))
+          }
+          return !Array.isArray(rule.weekdays) || !rule.weekdays.length ||
+            rule.weekdays.some(d => (Number(d) === 7 ? 0 : Number(d)) === day.getUTCDay())
+        }
+        if (matches(today)) spans.push([from, to > from ? to : 1440])
+        if (to <= from && to > 0 && matches(yesterday)) spans.push([0, to])
       }
-      return tiers
+
+      const ranges = []
+      let cursor = 0
+      for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+        if (end <= cursor) continue
+        if (start > cursor) ranges.push({ start: cursor, end: start, tier: 'peak' })
+        if (start <= cursor && ranges.length) ranges[ranges.length - 1].end = end
+        else ranges.push({ start, end, tier: 'valley' })
+        cursor = end
+      }
+      if (cursor < 1440) ranges.push({ start: cursor, end: 1440, tier: 'peak' })
+      return ranges
     }
 
-    /** `00-09 谷价，09-12 峰价…` — the same story a screen reader gets. */
-    function bandSummary(t, tiers) {
-      const parts = []
-      let start = 0
-      for (let hour = 1; hour <= 24; hour += 1) {
-        if (hour === 24 || tiers[hour] !== tiers[start]) {
-          const tier = tiers[start] === 'valley' ? t.valley : t.peak
-          parts.push(`${pad2(start)}-${pad2(hour)} ${tier}`)
-          start = hour
+    function tierLabel(t, { start, end, tier }) {
+      const format = minute => {
+        const seconds = Math.round(minute * 60)
+        return clockText({ h: Math.floor(seconds / 3600), mi: Math.floor(seconds / 60) % 60, s: seconds % 60 })
+      }
+      return format(start) + '–' + format(end) + ' · ' + (tier === 'valley' ? t.valley : t.peak)
+    }
+
+    // Keep 24 equally spaced hour columns. Inside a column, both the width
+    // and the hover text of each slice follow the same minute boundaries.
+    function priceHours(t, ranges) {
+      const hours = Array.from({ length: 24 }, () => [])
+      for (const range of ranges) {
+        let start = range.start
+        while (start < range.end) {
+          const hour = Math.floor(start / 60)
+          const end = Math.min(range.end, (hour + 1) * 60)
+          hours[hour].push(h('span', {
+            key: start, className: 'vq-seg',
+            'data-tier': range.tier,
+            'data-tip': tierLabel(t, { start, end, tier: range.tier }),
+            style: { flexGrow: end - start, '--pos': (hour / 23 * 100).toFixed(2) + '%' },
+          }))
+          start = end
         }
       }
-      return parts.join(t.specJoin)
+      return hours.map((segments, i) => h('span', { key: i, className: 'vq-hour' }, segments))
     }
 
     /* ------------------------------------------------------------------ */
@@ -1476,6 +1774,16 @@ window.__ModuleLoader__.load({
       'M20 4.5V9h-4.5',
     ])
     const IconPlus = icon(['M12 5.5v13M5.5 12h13'])
+    const IconFolder = icon(['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18'])
+    const IconLayers = icon(['m12 3 10 5-10 5L2 8l10-5ZM2.5 12l9.5 5 9.5-5M2.5 16l9.5 5 9.5-5'])
+    const IconModel = icon(['m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5'])
+    const IconShield = icon(['M12 2.5 4 6v5c0 4.8 3.2 8.4 8 10.5 4.8-2.1 8-5.7 8-10.5V6l-8-3.5Z', 'm8.8 11.7 2.2 2.2 4.3-4.5'])
+    const IconInfo = icon(['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'M12 11v5M12 7.5v.2'])
+    const IconTick = icon(['m4.5 12.5 5 5 10-11'])
+    const IconQueue = icon(['M4 6h16M4 12h8M4 18h6M17.5 12v8m-4-4h8'])
+    const IconBars = icon(['M5 18v-5M12 18V5M19 18v-8'])
+    const IconTiers = icon(['M2 13h4l4-8 4 14 4-9 2 3h2'])
+    const IconArrow = icon(['M4 12h15m-6-6 6 6-6 6'])
     const IconClose = icon(['M6 6l12 12M18 6 6 18'])
     const IconChevron = icon(['M9.5 5.5 16 12l-6.5 6.5'])
     const IconClock = icon([
@@ -1544,7 +1852,7 @@ window.__ModuleLoader__.load({
       return h('label', { className: `vq-field${props.invalid ? ' vq-invalid' : ''}` },
         h('span', { className: 'vq-label' }, props.label),
         props.children,
-        props.invalid && props.error ? h('span', { className: 'vq-err' }, props.error) : null)
+        props.invalid && props.error ? h('span', { className: 'vq-err', role: 'alert' }, props.error) : null)
     }
 
     /**
@@ -1731,59 +2039,105 @@ window.__ModuleLoader__.load({
     function permissionChoices(t, options) {
       return (Array.isArray(options) ? options : [])
         .filter(option => option !== null && typeof option === 'object' && typeof option.value === 'string' && option.value !== '')
-        .map(option => ({ value: option.value, name: permissionText(t, option.value, option.name) }))
+        .map(option => ({
+          value: option.value, name: permissionText(t, option.value, option.name),
+          detail: typeof option.description === 'string' ? option.description.trim() : '',
+        }))
     }
 
+    // Keep one native control for keyboard navigation, type-ahead and the
+    // platform picker. The visible face adds the path or provider at rest.
     function Select(props) {
-      const options = (props.options ?? []).map(option => (typeof option === 'string' ? { value: option, name: option } : option))
-      return h('select', {
-        className: 'vq-select',
-        'aria-label': props.label,
-        value: props.value ?? '',
-        onChange: props.onChange,
-      },
-        // An entry carrying its own options is a group, painted as an <optgroup>
-        // so its header sits outside the choices instead of looking like one.
-        options.map(option => (Array.isArray(option?.options)
-          ? h('optgroup', { key: `group:${option.label}`, label: option.label },
-            option.options.map(entry => h('option', { key: entry.value, value: entry.value }, entry.name)))
-          : h('option', { key: option.value, value: option.value }, option.name))),
-      )
+      const { kind, label, options, value, onChange, hint } = props
+      const group = options.find(row => row.options?.some(entry => entry.value === value))
+      const choice = (group?.options ?? options).find(entry => entry.value === value)
+      const name = choice?.name || props.fallback || value
+      const secondary = group?.label || choice?.detail
+      const title = [name, secondary].filter(Boolean).join(' · ')
+      const glyph = kind === 'workspace' ? IconFolder : kind === 'model' ? IconModel : IconShield
+      const option = entry => h('option', {
+        key: entry.value,
+        value: entry.value,
+        title: entry.detail || entry.name,
+        'data-detail': entry.detail && entry.detail !== entry.name ? entry.detail : undefined,
+      }, entry.name)
+
+      return h('div', { className: 'vq-choice', 'data-kind': kind, 'data-default': value === '' ? 'true' : undefined },
+        h('div', { className: 'vq-choice-face', 'aria-hidden': 'true' },
+          h('span', { className: 'vq-glyph' }, h(glyph, { size: 18 })),
+          h('span', { className: 'vq-choice-copy' },
+            kind !== 'workspace' ? h('span', { className: 'vq-choice-label' },
+              label, group ? h('span', null, ' · ', group.label) : null) : null,
+            h('strong', { key: value }, name),
+            hint ? h('span', { className: 'vq-choice-hint' }, hint) : null),
+          h(IconChevron, { size: 15, className: 'vq-choice-chevron' })),
+        h('select', {
+          className: 'vq-select', 'aria-label': label, title,
+          'aria-description': secondary || undefined,
+          value, onChange: event => onChange(event.target.value),
+        },
+          // A previously pinned route can disappear from the latest catalog.
+          // Preserve it until the user deliberately chooses another value.
+          !choice && value ? h('option', { hidden: true, value }, name) : null,
+          options.map(row => row.options
+            ? h('optgroup', { key: 'group:' + row.options[0].value, label: row.label }, row.options.map(option))
+            : option(row))))
     }
+
+    function IdentityFields(props) {
+      const { t, model, permission, modelOptions, permissionOptions, onModel, onPermission } = props
+      const inherit = label => ({ value: '', name: label ? t.configuredChoice(label) : t.followHost })
+      return h('div', { className: 'vq-identity-fields' },
+        h(Select, {
+          kind: 'model', label: t.modelLabel, value: model, onChange: onModel,
+          options: [inherit(modelText(t, props.defaults?.model)), ...modelGroups(t, modelOptions)], fallback: modelText(t, model),
+        }),
+        h(Select, {
+          kind: 'permission', label: t.permissionLabel, value: permission, onChange: onPermission,
+          options: [inherit(permissionText(t, props.defaults?.permission)), ...permissionChoices(t, permissionOptions)], fallback: permissionText(t, permission),
+        }))
+    }
+
+    function FieldHint({ children }) {
+      return h('p', { className: 'vq-field-hint' }, h(IconInfo, { size: 14 }), h('span', null, children))
+    }
+
 
     /* ------------------------------------------------------------------ */
     /* §4.2 hero — window countdown + 24-hour price band                   */
     /* ------------------------------------------------------------------ */
 
-    /** The 7 most recent days of finished-run spend, oldest first. */
+    /** Queue spending by delivery date. An absent receipt is not a zero bill. */
     function dailySpend(items, nowLocal) {
       const now = parseLocal(nowLocal)
-      const today = now ? dayNumber(now) : 0
+      if (!now) return []
+      const today = dayNumber(now)
       const buckets = []
       for (let offset = 6; offset >= 0; offset -= 1) {
         const day = today - offset
         const stamp = new Date(day * DAY_MS)
-        buckets.push({ key: day, dayOfMonth: stamp.getUTCDate(), total: 0, isToday: offset === 0 })
+        buckets.push({ key: day, date: stamp.toISOString().slice(0, 10), dayOfMonth: stamp.getUTCDate(), total: 0, isToday: offset === 0 })
       }
       for (const item of Array.isArray(items) ? items : []) {
         if (!item || item.status !== 'ended') continue
-        const cost = Number(item.receipt?.costUsd)
         const when = parseLocal(item.delivery?.deliveredAtLocal ?? item.receipt?.finishedAtLocal)
-        if (!Number.isFinite(cost) || !when) continue
+        if (!when) continue
         const bucket = buckets.find(entry => entry.key === dayNumber(when))
-        if (bucket) bucket.total += cost
+        if (!bucket) continue
+        const cost = hostNumber(item.receipt?.costUsd)
+        if (cost === null) bucket.incomplete = true
+        else bucket.total += cost
       }
       return buckets
     }
 
     function PriceBand(props) {
       const { t, info, nowMs } = props
-      const tiers = hourTiers(info)
-      // The band's 24 columns are window-zone hours, so is the now-marker.
+      // Use the same window-zone clock for the rules and the current-time marker.
       const now = parseLocal(info?.nowWindow ?? info?.nowLocal)
       if (!now) {
-        return h('div', { className: 'vq-band-block' },
-          h('div', { className: 'vq-band-head' }, h('span', { className: 'vq-t' }, t.bandTitle)))
+        return h('section', { className: 'vq-chart vq-band-block' },
+          h('div', { className: 'vq-chart-head' }, h('h3', null, h(IconTiers, { size: 17 }), t.bandTitle)))
       }
       const syncedAt = Number(props.syncedMs)
       const base = clockMs(now)
@@ -1793,38 +2147,40 @@ window.__ModuleLoader__.load({
       const minuteOfDay = Math.min(1439, Math.floor((localMs - (base - msOfDay(now))) / 60_000))
       const percent = ((minuteOfDay % 1440) / 1440) * 100
       const markTime = `${pad2(Math.floor(minuteOfDay / 60))}:${pad2(minuteOfDay % 60)}`
-      const summary = t.bandSummary(bandSummary(t, tiers))
-      const spec = windowSpecText(t, info)
-      const degraded = info?.hoursOrigin === 'fallback' || (Array.isArray(info?.windows) && info.windows.length === 0)
+      const ranges = priceRanges(info, now)
+      const summary = t.bandSummary(ranges.map(range => tierLabel(t, range)).join(t.specJoin))
+      const rows = scheduleRows(t, info?.windows)
+      const zone = info?.windowZone || info?.timeZone
+      const position = percent.toFixed(2) + '%'
 
-      return h('div', { className: 'vq-band-block' },
-        h('div', { className: 'vq-band-head' },
-          h('span', { className: 'vq-t' }, t.bandTitle),
+      return h('section', { className: 'vq-chart vq-band-block', 'aria-label': t.bandTitle },
+        h('div', { className: 'vq-chart-head' },
+          h('h3', null, h(IconTiers, { size: 17 }), t.bandTitle),
           h('span', { className: 'vq-legend' },
-            h('span', null, h('i', { className: 'vq-swatch', style: { background: 'var(--bar-valley)' } }), t.valley),
-            h('span', null, h('i', { className: 'vq-swatch', style: { background: 'var(--bar-peak)' } }), t.peak))),
+            h('span', null, h('i', { className: 'vq-swatch' }), t.valley),
+            h('span', null, h('i', { className: 'vq-swatch is-peak' }), t.peak))),
         h('div', { className: 'vq-band-wrap' },
-          h('div', { className: 'vq-band', role: 'img', 'aria-label': summary },
-            tiers.map((tier, hour) => h('span', {
-              key: hour,
-              className: 'vq-seg',
-              'data-tier': tier,
-              'data-tip': `${pad2(hour)}:00–${pad2((hour + 1) % 24)}:00 · ${tier === 'valley' ? t.valley : t.peak}`,
-            })),
-          ),
-          h('span', {
-            className: `vq-band-now${percent > 96 ? ' is-edge' : percent < 4 ? ' is-edge-l' : ''}`,
-            style: { left: `${percent.toFixed(2)}%` },
-          }, h('b', null, t.nowMark(markTime)))),
+          h('div', { className: 'vq-band', role: 'img', 'aria-label': summary }, priceHours(t, ranges)),
+          h('span', { className: 'vq-band-now', style: { left: position } }),
+          h('b', { className: 'vq-now-label', style: { '--pos': position } }, t.nowMark(markTime))),
         h('div', { className: 'vq-band-labels' },
-          h('span', null, '00:00'), h('span', null, '06:00'), h('span', null, '12:00'),
-          h('span', null, '18:00'), h('span', null, '24:00')),
-        spec
-          ? h('p', { className: 'vq-spec', 'data-tone': degraded ? 'warn' : undefined },
-            t.specLine(spec, sourceText(t, info)))
-          : h('p', { className: 'vq-spec', 'data-tone': 'warn' }, t.noWindows),
+          ['00:00', '06:00', '12:00', '18:00', '24:00'].map(time => h('span', { key: time }, time))),
+        rows.length ? h('dl', { className: 'vq-schedule', 'aria-label': t.scheduleTitle },
+          rows.map(row => h('div', { className: 'vq-rule', key: row.key },
+            h('dt', null, row.label),
+            h('dd', null,
+              Array.from(row.spans).sort().map(span => h('span', { key: span }, span)),
+              row.dates.length ? h('details', { className: 'vq-dates' },
+                h('summary', null, t.dateCount(row.dates.length), h(IconChevron, { className: 'vq-chev', size: 12 })),
+                h('div', null, row.dates.map(date => h('time', { key: date, dateTime: date }, date)))) : null))))
+          : h('p', { className: 'vq-warning' }, t.noWindows),
+        rows.length ? h('div', { className: 'vq-chart-caption' },
+          h('span', { className: info?.hoursOrigin === 'fallback' ? 'vq-warning' : undefined },
+            t.scheduleTitle, ' · ', sourceText(t, info)),
+          zone ? h('span', null, zone) : null) : null,
       )
     }
+
 
     function PanelMark() {
       return h('svg', { className: 'vq-mark', viewBox: '0 0 32 32', width: 28, height: 28, 'aria-hidden': 'true' },
@@ -1840,16 +2196,16 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 17.6, cy: 15, r: 1.35, fill: 'var(--vq-c)' }))
     }
 
-    function Waves() {
+    function Waves({ id = 'vq-tide' }) {
       const crest = 'M-80 95C65 168 166 28 316 87S490 134 619 77S874 170 1080 34'
       return h('svg', {
         className: 'vq-waves', viewBox: '0 0 1000 120', preserveAspectRatio: 'none', 'aria-hidden': 'true',
       },
-        h('defs', null, h('linearGradient', { id: 'vq-tide' },
+        h('defs', null, h('linearGradient', { id },
           ['a', 'b', 'c', 'd', 'e'].map((key, i) => h('stop', {
             key, offset: [0, .32, .61, .89, 1][i], stopColor: 'var(--vq-' + key + ')',
           })))),
-        h('g', { fill: 'url(#vq-tide)' },
+        h('g', { fill: 'url(#' + id + ')' },
           h('path', { d: 'M-80 68C59 22 143 161 278 89S481 135 588 92S768 64 871 85Q987 111 1080 17V136H-80Z', opacity: .15 }),
           h('path', { d: crest + 'V136H-80Z', opacity: .24 }),
           h('path', { d: 'M-80 128C101 134 192 30 362 109S601 49 755 99S959 77 1080 45V145H-80Z', opacity: .2 })),
@@ -1859,8 +2215,12 @@ window.__ModuleLoader__.load({
           h('path', { d: crest, transform: 'translate(38 12)', opacity: .26 })))
     }
 
+    function isFullDay(start, end) {
+      return start && end && msOfDay(start) === 0 && clockMs(end) - clockMs(start) === DAY_MS
+    }
+
     function WindowHero(props) {
-      const { t, info, room, nextSlotWhen, nowMs, syncedMs } = props
+      const { t, info, room, roomLabel, nextSlotWhen, nowMs, syncedMs } = props
       const now = parseLocal(info?.nowLocal)
       const current = info?.currentValley ?? null
       const next = info?.nextValley ?? null
@@ -1901,7 +2261,7 @@ window.__ModuleLoader__.load({
 
       const start = parseLocal(inside ? current?.startLocal : next?.startLocal)
       const end = parseLocal(inside ? current?.endsAtLocal : next?.endsAtLocal)
-      const range = start && end
+      const range = isFullDay(start, end) ? t.fullDay : start && end
         ? clockText(start) + ' – ' + clockText(end)
         : start ? clockText(start) : inside ? t.opened : '—'
       const nextTime = slotText(t, nextSlotWhen, info?.nowLocal)
@@ -1914,15 +2274,13 @@ window.__ModuleLoader__.load({
         h('div', { className: 'vq-stat' },
           h('span', { className: 'vq-stat-title' }, t.slotLabel),
           h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
-          h('span', null, t.statRoom, ' ', room === null ? '—' : String(room),
+          h('span', null, roomLabel, ' ', room === null ? '—' : String(room),
             h('span', { className: 'vq-stat-unit' }, t.unitTask))))
     }
 
-    /* ------------------------------------------------------------------ */
-    /* §4.3 budget card                                                    */
-    /* ------------------------------------------------------------------ */
-
-    function BudgetCard(props) {
+    // The editor sits below the complete summary so its height doesn't
+    // stretch either time column or the decorative wave.
+    function QueueSummary(props) {
       const { t, budget, onBudgetSaved, onToast, curSymbol, currency } = props
       // The policy survives a failed ledger read. Missing spend is not zero.
       const spent = hostNumber(budget?.spentTodayUsd)
@@ -1938,11 +2296,18 @@ window.__ModuleLoader__.load({
       // A display currency change must not reinterpret an amount being edited.
       const [draft, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
+      const trigger = useRef(null)
       const editing = draft !== null
+      const validation = editing && !draft.valid
+        ? Number(draft.value) < 0 ? t.budgetNegative : t.budgetInvalid
+        : draft?.error
       const openEdit = () => setDraft({
         currency, value: daily === null ? '' : money(daily, currency), dailyBudgetUsd: daily, valid: true,
       })
-      const cancelEdit = () => setDraft(null)
+      const cancelEdit = () => {
+        setDraft(null)
+        trigger.current?.focus({ preventScroll: true })
+      }
       const editDaily = ({ target }) => {
         const { value, validity } = target
         const amount = Number(value)
@@ -1950,7 +2315,7 @@ window.__ModuleLoader__.load({
         const valid = validity?.valid !== false && !validity?.badInput
           && (value === '' || (value.trim() !== '' && Number.isFinite(amount) && amount >= 0))
         const rate = draft.currency === 'cny' ? CNY_PER_USD : 1
-        setDraft({ ...draft, value, valid, dailyBudgetUsd: value === '' ? null : amount / rate })
+        setDraft({ ...draft, value, valid, error: '', dailyBudgetUsd: value === '' ? null : amount / rate })
       }
       const saveBudget = async () => {
         if (saving || !draft?.valid) return
@@ -1959,51 +2324,59 @@ window.__ModuleLoader__.load({
           const body = JSON.stringify({ dailyBudgetUsd: draft.dailyBudgetUsd })
           const result = await requestJson('/budget', { method: 'POST', body })
           if (!result?.ok) throw new Error(t.budgetEditFailed)
-          setDraft(null)
+          cancelEdit()
           onBudgetSaved?.({ manual: true })
           onToast?.(t.budgetEditSaved)
         } catch {
-          onToast?.(t.budgetEditFailed, 'error')
+          setDraft({ ...draft, error: t.budgetEditFailed })
         } finally {
           setSaving(false)
         }
       }
 
-      return h('section', { className: 'vq-budget vq-stat', 'aria-label': t.budgetTitle },
+      const budgetCard = h('section', { className: 'vq-budget vq-stat', 'aria-label': t.budgetTitle },
         h('div', { className: 'vq-budget-head' },
           h('span', { className: 'vq-stat-title' }, t.budgetTitle),
           h('button', {
-            type: 'button', className: 'vq-btn vq-btn--icon', onClick: editing ? cancelEdit : openEdit,
-            disabled: saving, 'aria-expanded': editing,
-            'aria-label': editing ? t.cancel : t.budgetEdit,
-            title: editing ? t.cancel : t.budgetEdit,
-          }, editing ? h(IconClose, { size: 15 }) : h(IconSliders, { size: 15 }))),
+            type: 'button', ref: trigger, className: 'vq-btn vq-btn--icon', onClick: saving ? undefined : editing ? cancelEdit : openEdit,
+            'aria-expanded': editing, 'aria-disabled': saving, 'aria-controls': editing ? 'vq-budget-edit' : undefined,
+            'aria-label': t.budgetEdit, title: t.budgetEdit,
+          }, h(IconSliders, { size: 15 }))),
         h('div', { className: 'vq-money vq-stat-value' },
           h('strong', null, spent === null ? '—' : curSymbol + money(spent, currency)),
           h('span', { className: 'vq-total' }, hasBudget ? '/' + curSymbol + money(daily, currency) : t.noBudget)),
         h('div', { className: 'vq-meta' },
-          measured ? h('span', null, t.usedPct(pct)) : hasBudget ? t.budgetUnreadable : t.budgetResetDaily,
+          measured ? h('span', null, t.usedPct(pct))
+            : !hasBudget ? t.budgetResetDaily : props.pendingCosts ? t.readingCosts : t.budgetUnreadable,
           bar,
-          remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))),
-        editing
-          ? h('div', { className: 'vq-budget-edit' },
-              h('div', { className: 'vq-field' },
-                h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(moneySymbol(draft.currency))),
-                h('input', {
-                  id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
-                  autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
-                  value: draft.value, onInput: editDaily, placeholder: t.budgetDailyPh,
-                })),
-              h('div', { className: 'vq-budget-edit-foot' },
-                h('span', { className: 'vq-budget-edit-hint' }, t.budgetEditHint),
-                h('button', { className: 'vq-btn vq-btn--primary', onClick: saveBudget, disabled: saving || !draft.valid, style: { height: '32px', fontSize: '12.5px' } }, saving ? t.working : t.budgetEditSave)))
-          : null,
-      )
+          remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))))
+      return h('div', null,
+        h('div', { className: 'vq-grid' }, h(Waves), h(WindowHero, props), budgetCard),
+        editing ? h('section', {
+          id: 'vq-budget-edit', className: 'vq-editor vq-budget-edit', 'aria-label': t.budgetEdit,
+          onKeyDown: event => { if (!saving) onEscape(event, cancelEdit) },
+        },
+          h('div', { className: 'vq-editor-title' },
+            h('span', { className: 'vq-glyph' }, h(IconSliders, { size: 18 })),
+            h('div', null, h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(moneySymbol(draft.currency))),
+              h('small', { id: 'vq-budget-hint' }, t.budgetEditHint))),
+          h('div', { className: 'vq-amount' },
+            h('input', {
+              id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
+              autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
+              'aria-describedby': validation ? 'vq-budget-error vq-budget-hint' : 'vq-budget-hint',
+              value: draft.value, onInput: editDaily, placeholder: t.budgetDailyPh,
+            }),
+            validation ? h('small', { id: 'vq-budget-error', role: 'alert' }, validation) : null),
+          h('div', { className: 'vq-editor-actions' },
+            h(Button, { variant: 'ghost', onClick: cancelEdit, disabled: saving }, t.budgetEditCancel),
+            h(Button, { variant: 'primary', icon: IconTick, onClick: saveBudget, disabled: saving || !draft.valid },
+              saving ? t.working : t.budgetEditSave))) : null)
     }
 
     // Keep the two charts and their sources available below the compact summary.
     function UsageDetails(props) {
-      const { t, budget, info, items, currency, curSymbol, windowCap } = props
+      const { t, budget, info, items, currency, curSymbol } = props
       const now = parseLocal(info?.nowLocal)
       const today = now ? t.dateLine(t.weekdayNames[new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay()], now.mo, now.d) : ''
       const period = info?.insideValley ? info.currentValley : info?.nextValley
@@ -2018,9 +2391,14 @@ window.__ModuleLoader__.load({
       // `averageRunCostUsd` is measured from real finished runs. Zero samples
       // means nothing has finished yet, so there is no average to show at all.
       const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
-      const days = dailySpend(items, info?.nowLocal)
+      const days = props.pendingCosts || props.costsUnavailable ? [] : dailySpend(items, info?.nowLocal)
       const weekTotal = days.reduce((sum, day) => sum + day.total, 0)
       const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
+      const incomplete = days.some(day => day.incomplete)
+      const spendLabel = props.pendingCosts ? t.readingCosts
+        : props.costsUnavailable || (incomplete && !weekTotal) ? t.costsMissing
+          : incomplete ? t.knownCosts(curSymbol + money(weekTotal, currency))
+            : days.length ? t.spendTotal(money(weekTotal, currency), curSymbol) : '—'
       const missing = Array.isArray(info?.windows) && !info.windows.length
       const warning = missing ? t.noWindows : info?.hoursOrigin === 'fallback' ? t.sourceUnavailable : ''
       return h('details', { className: 'vq-insights' },
@@ -2029,43 +2407,50 @@ window.__ModuleLoader__.load({
           warning ? h('span', { className: 'vq-warning' }, warning) : null,
           h('span', { className: 'vq-hero-date' }, today)),
         h('div', { className: 'vq-charts' },
-          h('div', null,
-            h(PriceBand, { t, info, nowMs: props.nowMs, syncedMs: props.syncedMs }),
-            h('div', { className: 'vq-hero-stats' },
-              hours > 0 ? h('span', null, t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end))) : null,
-              h('span', null, t.statQueued, ' ', String(props.activeCount), t.unitTask),
-              h('span', null, t.statCost, ' ', props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol)),
-              h('span', null, t.budgetResetDaily))),
-          h('div', null,
-            (hasAverage || measured) && h('div', { className: 'vq-estimate' },
-              // Every number here is measured from runs that actually finished. With
-              // no such run the block says so instead of dividing by a guess, which
-              // is also why the affordable count disappears rather than reading 0.
-              h('div', { className: 'vq-src' }, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
-              hasAverage && measured && affordable !== null
-                ? h('div', { className: 'vq-v' },
-                  h('span', null, t.affordablePre, h('em', null, String(Math.max(0, affordable))), t.affordableSuf))
-                : null,
-              hasAverage
-                ? h('div', { className: 'vq-n' }, t.footnote(money(averageCost, currency), windowCap || '—', curSymbol))
-                : null),
-            h('div', { className: 'vq-spark' },
-              h('div', { className: 'vq-spark-head' },
-                h('span', null, t.spendTitle),
-                h('span', null, t.spendTotal(money(weekTotal, currency), curSymbol))),
-              h('div', { className: 'vq-spark-bars' },
-                days.map(day => h('span', {
+          h(PriceBand, { t, info, nowMs: props.nowMs, syncedMs: props.syncedMs }),
+          h('section', { className: 'vq-chart vq-spend', 'aria-label': t.spendTitle },
+            h('div', { className: 'vq-chart-head' },
+              h('h3', null, h(IconBars, { size: 17 }), t.spendTitle),
+              h('strong', null, spendLabel)),
+            days.length && !incomplete && peak === 0 ? h('p', { className: 'vq-empty-spend' }, t.noSpend) : null,
+            h('div', { className: 'vq-spark', 'data-empty': peak === 0 ? 'true' : undefined },
+              days.map(day => {
+                const recorded = curSymbol + money(day.total, currency)
+                const amount = !day.incomplete ? recorded : day.total ? t.knownCosts(recorded) : t.costsMissing
+                return h('div', {
                   key: day.key,
-                  className: 'vq-sb',
+                  className: 'vq-day',
+                  role: 'img',
+                  'aria-label': day.date + ' · ' + amount,
                   'data-today': day.isToday ? 'true' : undefined,
-                  style: { height: `${peak > 0 ? Math.max(6, (day.total / peak) * 100) : 6}%` },
-                  title: `${curSymbol}${money(day.total, currency)}`,
-                }))),
-              h('div', { className: 'vq-spark-days' },
-                days.map(day => h('span', { key: day.key }, String(day.dayOfMonth))))),
-          )))
+                  'data-tip': amount,
+                },
+                  h('div', { className: 'vq-day-track' },
+                    day.total > 0 ? h('span', {
+                      className: 'vq-sb',
+                      style: { height: day.total / peak * 100 + '%' },
+                    }) : null),
+                  h('span', null, String(day.dayOfMonth)))
+              })),
+            h('dl', { className: 'vq-spend-stats' },
+              h('dt', null, t.statCost),
+              h('dd', null, hasAverage
+                ? curSymbol + money(averageCost, currency)
+                : props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol),
+              hasAverage ? h('small', null, ' ' + t.unitPerTask) : null)),
+            hasAverage || measured ? h('div', { className: 'vq-chart-caption' },
+              h('span', null, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
+              hasAverage && measured && affordable !== null
+                ? h('strong', null, t.affordable(Math.max(0, affordable))) : null) : null)),
+        h('div', { className: 'vq-insight-foot' },
+          hours > 0 ? h('span', null, h(IconClock, { size: 14 }),
+            isFullDay(start, end) ? t.fullDay : t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end))) : null,
+          h('span', null, h(IconQueue, { size: 14 }), t.statQueued, ' ', String(props.activeCount), t.unitTask),
+          props.pausedCount > 0 ? h('span', null, h(IconPause, { size: 14 }), t.statusPaused, ' ', String(props.pausedCount), t.unitTask) : null,
+          h('span', null, h(IconRefresh, { size: 14 }), t.budgetResetDaily)))
     }
-/* ------------------------------------------------------------------ */
+
+    /* ------------------------------------------------------------------ */
     /* §4.4 queue card — table, rows, groups                               */
     /* ------------------------------------------------------------------ */
 
@@ -2094,50 +2479,44 @@ window.__ModuleLoader__.load({
 
       let cost = ''
       if (ended) {
-        const actual = Number(receipt?.costUsd)
-        cost = Number.isFinite(actual) ? `${curSymbol}${money(actual, currency)}` : ''
+        const actual = hostNumber(receipt?.costUsd)
+        cost = actual === null ? '' : `${curSymbol}${money(actual, currency)}`
       } else if (typeof props.estimatePerTask === 'number' && Number.isFinite(props.estimatePerTask)) {
         cost = t.estimateCost(money(props.estimatePerTask, currency), curSymbol)
       }
 
       const meta = []
-      if (item?.cwd) meta.push({ key: 'cwd', k: t.cwdLabel, v: item.cwd, mono: true })
-      if (item?.agentPreset) meta.push({ key: 'preset', k: t.presetLabel, v: item.agentPreset, mono: true })
-      // The stored selection is a route key; the row says which model it is and
-      // which supplier serves it instead of pasting the key.
-      if (item?.model) meta.push({ key: 'model', k: t.modelLabel, v: modelText(t, item.model), mono: false })
-      if (item?.permission) meta.push({ key: 'permission', k: t.permissionLabel, v: permissionText(t, item.permission), mono: false })
-      if (item?.scheduledAtLocal) meta.push({ key: 'scheduled', k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
-      if (ended) {
-        if (receipt?.state) meta.push({ key: 'receipt', k: t.colStatus, v: t.receipt[receipt.state] ?? t.receipt.unknown, mono: false })
-        if (delivery?.deliveredAtLocal) meta.push({ key: 'delivered', k: t.deliveredLabel, v: slotText(t, delivery.deliveredAtLocal, nowLocal), mono: true })
-        if (sessionId) meta.push({ key: 'session', k: t.deliveredLabel, v: t.deliveredTo(shortSessionId(sessionId)), mono: true })
-        if (Number.isFinite(Number(receipt?.costUsd))) meta.push({ key: 'cost', k: t.costLabel, v: `${curSymbol}${money(receipt.costUsd, currency)}`, mono: true })
-      }
-      if (props.failure) meta.push({ key: 'failure', k: t.colStatus, v: props.failure, mono: false })
-
-      const actions = []
-      if (confirming) {
-        actions.push(h(LinkButton, { key: 'confirm', tone: 'danger', onClick: props.onConfirmCancel }, ended ? t.confirmDelete : t.confirmRemove))
-        actions.push(h(LinkButton, { key: 'back', onClick: props.onAskCancelBack }, t.back))
-      } else {
-        if (!ended) {
-          actions.push(h(LinkButton, {
-            key: 'flip',
-            icon: paused ? IconPlay : IconPause,
-            className: paused ? 'vq-resume' : 'vq-pause',
-            'aria-label': paused ? t.resume : t.pause,
-            onClick: paused ? props.onResume : props.onPause,
-          }, paused ? t.resume : t.pause))
+      if (expanded) {
+        if (item?.cwd) meta.push({ key: 'cwd', icon: IconFolder, k: t.cwdLabel, v: item.cwd, mono: true })
+        if (item?.agentPreset) meta.push({ key: 'preset', icon: IconLayers, k: t.presetLabel, v: item.agentPreset, mono: true })
+        // The stored selection is a route key; the row says which model it is and
+        // which supplier serves it instead of pasting the key.
+        if (item?.model) meta.push({ key: 'model', icon: IconModel, k: t.modelLabel, v: modelText(t, item.model), mono: false })
+        if (item?.permission) meta.push({ key: 'permission', icon: IconShield, k: t.permissionLabel, v: permissionText(t, item.permission), mono: false })
+        if (item?.scheduledAtLocal) meta.push({ key: 'scheduled', icon: IconClock, k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
+        if (ended) {
+          if (receipt?.state) meta.push({ key: 'receipt', icon: IconTiers, k: t.colStatus, v: t.receipt[receipt.state] ?? t.receipt.unknown })
+          if (delivery?.deliveredAtLocal) meta.push({ key: 'delivered', icon: IconClock, k: t.deliveredLabel, v: slotText(t, delivery.deliveredAtLocal, nowLocal), mono: true })
+          if (sessionId) meta.push({ key: 'session', icon: IconExternal, k: t.sessionLabel, v: shortSessionId(sessionId), mono: true })
         }
-        actions.push(h(LinkButton, {
-          key: 'cancel',
-          tone: 'danger',
-          icon: IconTrash,
-          'aria-label': ended ? t.del : t.remove,
-          onClick: props.onAskCancel,
-        }, ended ? t.del : t.remove))
+        if (cost) meta.push({ key: 'cost', icon: IconBars, k: ended ? t.costLabel : t.estimateLabel, v: cost, mono: true, compact: !ended })
+        if (props.failure) meta.push({ key: 'failure', icon: IconInfo, k: t.colStatus, v: props.failure })
       }
+
+      const actions = [
+        !ended ? h(LinkButton, {
+          key: 'flip', disabled: props.busy,
+          icon: paused ? IconPlay : IconPause,
+          className: paused ? 'vq-resume' : 'vq-pause',
+          'aria-label': paused ? t.resume : t.pause,
+          onClick: paused ? props.onResume : props.onPause,
+        }, paused ? t.resume : t.pause) : null,
+        h(LinkButton, {
+          key: 'cancel', tone: 'danger', icon: IconTrash,
+          'aria-label': ended ? t.del : t.remove, 'aria-expanded': confirming,
+          onClick: confirming ? props.onAskCancelBack : props.onAskCancel, disabled: props.busy,
+        }, ended ? t.del : t.remove),
+      ]
 
       return h('div', {
         className: `vq-trow${expanded ? ' is-open' : ''}${props.isNew ? ' vq-new' : ''}`,
@@ -2154,12 +2533,17 @@ window.__ModuleLoader__.load({
         h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status })),
         h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, actions),
+        confirming ? h(ConfirmAction, {
+          t, busy: props.busy, question: ended ? t.deleteQuestion(title) : t.removeQuestion(title),
+          label: ended ? t.confirmDelete : t.confirmRemove,
+          onCancel: props.onAskCancelBack, onConfirm: props.onConfirmCancel,
+        }) : null,
         expanded
           ? h('div', { className: 'vq-detail' },
             h('p', { className: 'vq-detail-prompt' }, item?.prompt ?? '—'),
             meta.length > 0
-              ? h('div', { className: 'vq-meta-grid' }, meta.map(entry => h('div', { key: entry.key, className: 'vq-meta-item' },
-                h('span', { className: 'vq-k' }, entry.k),
+              ? h('div', { className: 'vq-meta-grid' }, meta.map(entry => h('div', { key: entry.key, className: entry.compact ? 'vq-meta-item vq-compact-cost' : 'vq-meta-item' },
+                h('span', { className: 'vq-k' }, entry.icon ? h(entry.icon, { size: 14 }) : null, entry.k),
                 h('span', { className: `vq-v${entry.mono ? ' vq-mono' : ''}` }, entry.v))))
               : null,
             h('div', { className: 'vq-detail-actions' },
@@ -2167,32 +2551,87 @@ window.__ModuleLoader__.load({
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
               !ended
-                ? h(Button, { variant: 'ghost', icon: IconSliders, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
+                ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
                 : null),
             props.retaskOpen
               ? h('div', { className: 'vq-retask' },
-                h('div', { className: 'vq-retask-fields' },
-                  h(Field, { label: t.retaskModel },
-                    h(Select, {
-                      label: t.retaskModel,
-                      value: props.draftModel,
-                      options: [{ value: '', name: t.followHost }, ...modelGroups(t, props.modelOptions)],
-                      onChange: event => props.onDraftModel(event.target.value),
-                    })),
-                  h(Field, { label: t.retaskPermission },
-                    h(Select, {
-                      label: t.retaskPermission,
-                      value: props.draftPermission,
-                      options: [{ value: '', name: t.followHost }, ...permissionChoices(t, props.permissionOptions)],
-                      onChange: event => props.onDraftPermission(event.target.value),
-                    }))),
-                h('p', { className: 'vq-hint' }, t.retaskHint),
-                h('div', { className: 'vq-detail-actions' },
-                  h(Button, { variant: 'primary', onClick: props.onSaveRetask }, t.retaskSave),
-                  h(Button, { variant: 'ghost', onClick: props.onCancelRetask }, t.retaskCancel)))
+                h(IdentityFields, {
+                  t, model: props.draftModel, permission: props.draftPermission,
+                  modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
+                  onModel: props.onDraftModel, onPermission: props.onDraftPermission,
+                }),
+                h('div', { className: 'vq-editor-actions' },
+                  h(FieldHint, null, t.retaskHint),
+                  h(Button, { variant: 'ghost', onClick: props.onCancelRetask }, t.retaskCancel),
+                  h(Button, { variant: 'primary', icon: IconTick, onClick: props.onSaveRetask }, t.retaskSave)))
               : null)
           : null,
       )
+    }
+
+    function onEscape(event, cancel) {
+      if (event.key !== 'Escape' || isComposing(event) || event.defaultPrevented) return
+      event.stopPropagation?.()
+      cancel()
+    }
+
+    function ConfirmAction({ t, question, label, busy, onCancel, onConfirm }) {
+      return h('div', {
+        className: 'vq-editor vq-confirm', role: 'group', 'aria-label': question,
+        onKeyDown: event => { if (!busy) onEscape(event, onCancel) },
+      },
+        h('div', { className: 'vq-editor-title' },
+          h('span', { className: 'vq-glyph' }, h(IconTrash, { size: 17 })),
+          h('span', null, question)),
+        h('div', { className: 'vq-editor-actions' },
+          h(Button, { autoFocus: true, variant: 'ghost', onClick: onCancel, disabled: busy }, t.cancel),
+          h(Button, { variant: 'danger', onClick: onConfirm, disabled: busy }, label)))
+    }
+
+    function validPreviewCount(value) {
+      const count = Number(value)
+      return Number.isInteger(count) && count >= 1 && count <= 50
+    }
+
+    function SlotPreview(props) {
+      const { t, busy, previewCount, previewResult: result } = props
+      const valid = validPreviewCount(previewCount)
+      const limit = result?.maxTasksPerBatch ?? props.maxTasks
+      const batches = valid && limit > 0 ? result?.requiredBatches ?? Math.ceil(Number(previewCount) / limit) : 1
+      const panel = useRef(null)
+      useEffect(() => {
+        // An extra line can extend beyond the viewport in a narrow sidebar.
+        if ((result || !valid) && panel.current?.matches(':focus-within')) {
+          panel.current.scrollIntoView({ block: 'nearest' })
+        }
+      }, [result, valid])
+      return h('section', {
+        ref: panel,
+        className: 'vq-editor vq-preview', 'aria-label': t.preview,
+        onKeyDown: event => onEscape(event, props.onDismiss),
+      },
+        h('div', { className: 'vq-editor-title' },
+          h('span', { className: 'vq-glyph' }, h(IconClock, { size: 18 })),
+          h('div', null, h('label', { htmlFor: 'vq-preview-count' }, t.previewTitle),
+            h('small', { id: 'vq-preview-hint' }, t.previewHint,
+              limit > 0 ? h('span', { className: 'vq-batch-limit', 'data-split': String(batches > 1) },
+                ' · ', batches > 1 ? t.previewSplit(limit, batches) : t.previewBatch(limit)) : null))),
+        h('div', { className: 'vq-preview-controls' },
+          h('input', {
+            id: 'vq-preview-count', className: 'vq-input', type: 'number', min: 1, max: 50, step: 1,
+            autoFocus: true, readOnly: busy, value: previewCount,
+            'aria-invalid': !valid, 'aria-describedby': valid ? 'vq-preview-hint' : 'vq-preview-error',
+            onChange: event => props.onPreviewCount(event.target.value),
+          }),
+          h(Button, {
+            variant: 'primary', onClick: props.onPreview, disabled: !valid, 'aria-disabled': busy || !valid,
+          }, props.previewing ? t.working : t.previewRun)),
+        !valid ? h('small', { id: 'vq-preview-error', role: 'alert' }, t.previewInvalid) : null,
+        valid && result ? h('div', { className: 'vq-inline-result', role: result.error ? 'alert' : 'status' },
+          h(result.error ? IconInfo : IconClock, { size: 15 }),
+          h('span', { className: result.shortfall ? 'vq-warning' : undefined }, result.error || (result.shortfall
+            ? t.previewShortfall(result.total, result.shortfall) : t.previewSlots(result.total))),
+          result.error ? null : h('strong', null, result.time)) : null)
     }
 
     function EmptyState(props) {
@@ -2204,23 +2643,17 @@ window.__ModuleLoader__.load({
           : { title: t.emptyAllTitle, text: t.emptyAllBody, cta: t.emptyAllCta }
       return h('div', { className: 'vq-empty' },
         h('div', { className: 'vq-empty-icon' }, h(IconClock, { size: 20 })),
-        h('h3', null, props.loading ? t.loading : body.title),
+        h('h3', null, body.title),
         h('p', null, body.text),
-        body.cta && !props.loading ? h(Button, { variant: 'primary', onClick: props.onAdd }, body.cta) : null)
+        body.cta ? h(Button, { variant: 'primary', onClick: props.onAdd }, body.cta) : null)
     }
 
     function QueueTable(props) {
       const { t, items, counts, tab, endedOpen, curSymbol, currency } = props
-      const live = items.filter(item => item?.status !== 'ended')
-      const ended = items.filter(item => item?.status === 'ended')
-      const shown = tab === 'ended' ? ended : tab === 'live' ? live : live
+      const { live, ended } = props
+      const shown = tab === 'ended' ? ended : live
       const emptyKind = tab === 'ended' ? 'ended' : tab === 'live' ? 'live' : 'all'
       const showEmpty = tab === 'ended' ? ended.length === 0 : tab === 'live' ? live.length === 0 : items.length === 0
-      // The empty state is where the only in-card "加入任务" button lived, so the
-      // first queued task used to take it away and leave the topbar as the only
-      // way in. The card is where you look after reading the list, so it keeps a
-      // permanent entry of its own (`itemAddMore` in §4 of the audit).
-      const showAddMore = items.length > 0
       const tabs = [
         { key: 'all', label: t.tabAll, count: counts.all },
         { key: 'live', label: t.tabLive, count: counts.live },
@@ -2236,9 +2669,10 @@ window.__ModuleLoader__.load({
         estimatePerTask: props.estimatePerTask,
         curSymbol: props.curSymbol,
         currency: props.currency,
-        isNew: props.newIds.includes(item.id),
+        isNew: props.newIds.has(item.id),
+        pendingChoices: props.pendingChoices,
         expanded: props.expandedId === item.id,
-        confirming: props.confirmingId === item.id,
+        confirming: Boolean(props.confirmingId) && props.confirmingId === item.id,
         retaskOpen: props.retaskId === item.id,
         draftModel: props.draftModel,
         draftPermission: props.draftPermission,
@@ -2248,7 +2682,8 @@ window.__ModuleLoader__.load({
         onToggle: () => props.onToggleDetail(item.id),
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
-        onAskCancel: () => props.onAskCancel(item.id),
+        busy: props.busy,
+        onAskCancel: event => props.onAskCancel(item.id, event),
         onAskCancelBack: props.onAskCancelBack,
         onConfirmCancel: () => props.onCancel(item.id),
         onOpenSession: props.onOpenSession,
@@ -2261,19 +2696,7 @@ window.__ModuleLoader__.load({
 
       return h('section', { className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
         h('div', { className: 'vq-queue-head' },
-          h('div', { className: 'vq-queue-title' },
-            h('h2', { id: 'vq-queue-title' }, t.queue),
-            h('span', { className: 'vq-badge' }, String(counts.all)),
-            showAddMore
-              ? h(Button, {
-                variant: 'ghost',
-                className: 'vq-addmore',
-                'aria-label': t.addMore,
-                title: t.addMore,
-                icon: IconPlus,
-                onClick: props.onAdd,
-              }, t.addMore)
-              : null),
+          h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
           h('div', { className: 'vq-tabs', role: 'tablist', style: { '--vq-tab': tabs.findIndex(entry => entry.key === tab) } },
             tabs.map(entry => h('button', {
               key: entry.key,
@@ -2291,7 +2714,7 @@ window.__ModuleLoader__.load({
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colCost),
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colActions)),
           showEmpty
-            ? h(EmptyState, { t, kind: emptyKind, loading: props.loading, onAdd: props.onAdd })
+            ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd })
             : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(rowFor)),
           tab === 'all' && ended.length > 0
             ? h('div', null,
@@ -2310,43 +2733,25 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, ended.map(rowFor))
                 : null)
             : null),
-        props.loading && items.length === 0
-          ? null
-          : h('div', { className: 'vq-queue-foot' },
-            h('div', { className: 'vq-foot-side' },
-              h('span', { className: 'vq-ok' }, h('span', { className: 'vq-dot' }), t.footConnected),
-              h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--')),
-              h('div', { className: 'vq-foot-tools' },
-                h(LinkButton, { onClick: props.onRepair, disabled: props.busy }, t.repair),
-                h(LinkButton, { onClick: props.onAskClear, disabled: props.busy || counts.live === 0 }, t.clear),
-                h(LinkButton, { onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen ? 'true' : 'false' }, t.preview))),
-            h('span', { className: 'vq-foot-hint' }, t.footHint)),
-        props.previewOpen
-          ? h('div', { className: 'vq-strip' },
-            h('span', null, t.previewTitle),
-            h('input', {
-              className: 'vq-input',
-              type: 'number',
-              min: 1,
-              max: 50,
-              'aria-label': t.previewCount,
-              value: props.previewCount,
-              onChange: event => props.onPreviewCount(event.target.value),
-            }),
-            h(Button, { onClick: props.onPreview, disabled: props.busy }, t.previewRun),
-            props.previewResult
-              ? h('span', {
-                className: 'vq-inline-result',
-                'data-tone': props.previewResult.code ? 'error' : undefined,
-              }, props.previewResult.text)
-              : h('span', { className: 'vq-hint' }, t.previewHint))
-          : null,
-        props.clearing
-          ? h('div', { className: 'vq-strip' },
-            h('span', null, t.clearQuestion(counts.live)),
-            h(Button, { onClick: props.onConfirmClear, disabled: props.busy }, t.confirmClear),
-            h(Button, { variant: 'ghost', onClick: props.onCancelClear, disabled: props.busy }, t.cancel))
-          : null,
+        h('div', { className: 'vq-queue-foot' },
+          h('div', { className: 'vq-foot-side' },
+            h('span', { className: 'vq-sync-status', 'data-failed': props.stale },
+              h('span', { className: 'vq-dot' }), props.stale ? t.syncFailed : t.footConnected),
+            h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--'))),
+          h('div', { className: 'vq-foot-tools' },
+            h(LinkButton, { icon: IconRepair, onClick: props.onRepair, disabled: props.busy }, t.repair),
+            h(LinkButton, {
+              icon: IconClock, onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen,
+            }, t.preview),
+            h(LinkButton, {
+              icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
+              disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
+            }, t.clear))),
+        props.previewOpen ? h(SlotPreview, props) : null,
+        props.clearing && counts.live ? h(ConfirmAction, {
+          t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(counts.live),
+          onCancel: props.onDismiss, onConfirm: props.onConfirmClear,
+        }) : null,
       )
     }
 
@@ -2354,34 +2759,85 @@ window.__ModuleLoader__.load({
     /* §4.5 add-task dialog                                                */
     /* ------------------------------------------------------------------ */
 
+    function isComposing(event) {
+      return event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229
+    }
+
     function AddDialog(props) {
       const { t } = props
+      const dialog = useRef(null)
+      useEffect(() => {
+        if (props.open && props.promptInvalid) dialog.current?.querySelector('#vq-task-prompt')?.focus()
+      }, [props.open, props.promptInvalid])
+      useEffect(() => {
+        if (props.cwdInvalid) dialog.current?.querySelector('#vq-ws-path')?.focus()
+      }, [props.cwdInvalid])
+      // Reveal an explicitly expanded section. Reopening a draft keeps the
+      // initial focus on the prompt even if the identity picker is still open.
+      useEffect(() => {
+        if (props.pinOpen) {
+          dialog.current?.querySelector('.vq-pin-fields')?.scrollIntoView({ block: 'nearest' })
+        }
+      }, [props.pinOpen])
+      useEffect(() => {
+        if (props.workspaceFormOpen) {
+          const form = dialog.current?.querySelector('.vq-ws-new')
+          form?.querySelector('input')?.focus({ preventScroll: true })
+          form?.scrollIntoView({ block: 'nearest' })
+        } else {
+          dialog.current?.querySelector('.vq-ws-title button')?.focus()
+        }
+      }, [props.workspaceFormOpen])
       if (!props.open) return null
       const workspaces = Array.isArray(props.workspaces) ? props.workspaces : []
-      const workspaceOptions = [{ value: '', name: t.workspaceFollowHost }]
+      const defaultPath = props.defaults?.cwd || props.defaultDirectory
+      const workspaceOptions = [{
+        value: '', name: props.defaults?.cwd ? t.configuredFolder : t.workspaceFollowHost, detail: defaultPath,
+      }]
       for (const entry of workspaces) {
         const path = typeof entry?.path === 'string' ? entry.path : ''
-        if (path === '') continue
+        if (!path) continue
         const name = typeof entry?.title === 'string' && entry.title !== '' ? entry.title : path
-        workspaceOptions.push({ value: path, name })
+        workspaceOptions.push({ value: path, name, detail: path })
       }
-      // A path the list does not carry (a workspace deleted since it was picked,
-      // or a directory typed before the picker existed) still has to stay
-      // selectable, or the form would silently switch it back to the default.
-      if (props.cwd !== '' && !workspaceOptions.some(option => option.value === props.cwd)) {
+      // A directory can still be selected while the Host refreshes its list.
+      if (props.cwd && !workspaceOptions.some(option => option.value === props.cwd)) {
         workspaceOptions.push({ value: props.cwd, name: props.cwd })
       }
-      const cwdHint = props.cwd !== ''
-        ? t.workspacePathLine(props.cwd)
-        : workspaces.length === 0
-          ? t.workspaceEmptyHint
-          : props.defaultDirectory
-            ? t.workspaceDefaultLine(props.defaultDirectory)
-            : t.panelInheritHint
-      const close = event => {
+      const cwdHint = props.cwd ? t.workspacePathLine(props.cwd) : defaultPath
+      const workspaceNote = props.cwd || defaultPath ? ''
+        : workspaceOptions.length === 1 ? t.workspaceEmptyHint : t.panelInheritHint
+      const configuredPin = props.defaults?.model || props.defaults?.permission
+      const modelRef = props.model || props.defaults?.model
+      const permissionRef = props.permission || props.defaults?.permission
+      const model = props.modelOptions.find(option => option?.value === modelRef)
+      const permission = props.permissionOptions.find(option => option?.value === permissionRef)
+      const modelLabel = model?.name && model.provider
+        ? model.name + ' · ' + providerTitle(t, model.provider, model.providerName)
+        : modelText(t, modelRef)
+      const selection = [
+        modelLabel,
+        permissionText(t, permissionRef, permission?.name),
+      ].filter(Boolean).join(' · ') || t.followHost
+      const onKeyDown = event => {
+        if (isComposing(event) || event.defaultPrevented) return
         if (event.key === 'Escape') {
+          // Customizable native selects dispatch keydown from their options.
+          // Let the browser dismiss the picker before dismissing the dialog.
+          if (event.target?.closest?.('option, optgroup') ||
+              (typeof CSS !== 'undefined' && CSS.supports?.('selector(select:open)') &&
+                event.currentTarget?.querySelector('select:open'))) return
           event.stopPropagation?.()
           props.onClose()
+        }
+        if (event.key !== 'Tab') return
+        const controls = event.currentTarget.querySelectorAll('button:enabled,input:enabled,textarea:enabled,select:enabled')
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault()
+          const next = event.shiftKey ? last : first
+          next?.focus()
         }
       }
       return h('div', {
@@ -2389,20 +2845,23 @@ window.__ModuleLoader__.load({
         onMouseDown: event => {
           if (event.target === event.currentTarget) props.onClose()
         },
-        onKeyDown: close,
+        onKeyDown,
       },
         h('div', {
+          ref: dialog, onChange: props.onEdit,
           className: 'vq-dialog',
           role: 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'vq-dialog-title',
+          'aria-describedby': 'vq-dialog-sub',
         },
-          h('div', { className: 'vq-dialog-head' },
-            h('h2', { id: 'vq-dialog-title' }, t.dialogTitle),
-            h('p', null, t.dialogSub),
-            h('p', { className: 'vq-dialog-next' },
-              props.nextSlotText,
-              props.estimatePerTask ? ` · ${props.estimatePerTask}` : ''),
+          h('header', { className: 'vq-dialog-head' },
+            h(Waves, { id: 'vq-dialog-tide' }),
+            h('h2', { id: 'vq-dialog-title' }, h(IconQueue, { size: 21 }), t.dialogTitle),
+            h('p', { id: 'vq-dialog-sub' }, props.queueFull ? t.errors.queue_full : props.nextSlotText ? t.dialogSub : t.nextSlotLineNone),
+            h('dl', { className: 'vq-plan' },
+              h('div', null, h('dt', null, t.plannedStart), h('dd', null, props.nextSlotText || '—')),
+              h('div', null, h('dt', null, t.taskEstimate), h('dd', null, props.estimatePerTask || '—'))),
             h('button', {
               type: 'button',
               className: 'vq-dialog-close',
@@ -2410,113 +2869,126 @@ window.__ModuleLoader__.load({
               onClick: props.onClose,
             }, h(IconClose, { size: 15 }))),
           h('div', { className: 'vq-dialog-body' },
-            h(Field, { label: t.nameLabel, invalid: props.nameInvalid, error: t.nameRequired },
-              h('input', {
-                className: 'vq-input',
-                id: 'vq-task-name',
-                value: props.title,
-                placeholder: t.namePlaceholder,
-                maxLength: 80,
-                autoFocus: true,
-                'aria-invalid': props.nameInvalid ? 'true' : undefined,
-                onInput: event => props.onTitle(event.target.value),
-                onChange: event => props.onTitle(event.target.value),
-                onKeyDown: event => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault?.()
-                    props.onSubmit()
-                  }
-                },
-              })),
-            h(Field, { label: t.promptLabel, invalid: props.promptInvalid, error: t.promptRequired },
-              h('textarea', {
-                className: 'vq-textarea',
-                id: 'vq-task-prompt',
-                value: props.prompt,
-                placeholder: t.promptPlaceholder,
-                'aria-invalid': props.promptInvalid ? 'true' : undefined,
-                onInput: event => props.onPrompt(event.target.value),
-                onChange: event => props.onPrompt(event.target.value),
-                onKeyDown: event => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault?.()
-                    props.onSubmit()
-                  }
-                },
-              })),
-            h('div', null,
-              h(Field, { label: t.cwdLabel, invalid: props.cwdInvalid, error: t.workspaceRequired },
-                h(Select, {
-                  label: t.cwdLabel,
-                  value: props.cwd,
-                  options: workspaceOptions,
-                  onChange: event => props.onCwd(event.target.value),
+            h('div', { className: 'vq-composer' },
+              h(Field, {
+                label: h('span', { className: 'vq-editor-label' }, t.nameLabel,
+                  h('small', { 'aria-hidden': 'true' }, props.title.length + ' / 80')),
+              },
+                h('input', {
+                  className: 'vq-input',
+                  id: 'vq-task-name',
+                  value: props.title,
+                  placeholder: t.namePlaceholder,
+                  maxLength: 80,
+                  onInput: event => props.onTitle(event.target.value),
+                  onChange: event => props.onTitle(event.target.value),
+                  onKeyDown: event => {
+                    if (event.key === 'Enter' && !isComposing(event)) {
+                      event.preventDefault?.()
+                      props.onSubmit()
+                    }
+                  },
                 })),
-              h('p', { className: 'vq-hint vq-focused-hint' }, cwdHint),
+              h(Field, {
+                label: h('span', { className: 'vq-editor-label' }, t.promptLabel,
+                  h('small', { 'aria-hidden': 'true' }, 'Ctrl / ⌘ + Enter')),
+                invalid: props.promptInvalid, error: t.promptRequired,
+              },
+                h('textarea', {
+                  className: 'vq-textarea',
+                  id: 'vq-task-prompt',
+                  value: props.prompt,
+                  placeholder: t.promptPlaceholder,
+                  autoFocus: true,
+                  'aria-required': 'true',
+                  'aria-invalid': props.promptInvalid ? 'true' : undefined,
+                  onInput: event => props.onPrompt(event.target.value),
+                  onChange: event => props.onPrompt(event.target.value),
+                  onKeyDown: event => {
+                    if (event.key === 'Enter' && !isComposing(event) && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault?.()
+                      props.onSubmit()
+                    }
+                  },
+                }))),
+            h('div', { className: 'vq-workspace' },
+              h('div', { className: 'vq-ws-title' },
+                h('span', null, t.cwdLabel),
+                props.workspaceFormOpen ? null : h(LinkButton, {
+                  icon: IconPlus, onClick: props.onOpenWorkspaceForm,
+                }, t.workspaceNew)),
+              h(Select, {
+                kind: 'workspace', label: t.cwdLabel, value: props.cwd, options: workspaceOptions,
+                hint: cwdHint, onChange: props.onCwd,
+              }),
+              workspaceNote && !props.workspaceFormOpen ? h(FieldHint, null, workspaceNote) : null,
               props.workspaceFormOpen
-                ? h('div', { className: 'vq-ws-new' },
-                  h('div', { className: 'vq-field' },
-                    h('span', { className: 'vq-label' }, t.workspacePathLabel),
-                    h('div', { className: 'vq-ws-row' },
+                ? h('div', { className: 'vq-ws-new', role: 'group', 'aria-label': t.workspaceNew },
+                  h('div', { className: 'vq-ws-heading' }, h(IconFolder, { size: 16 }), t.workspaceNew),
+                  h('div', { className: 'vq-ws-inputs' },
+                    h('div', { className: 'vq-field' },
+                      h('label', { className: 'vq-label', htmlFor: 'vq-ws-path' }, t.workspacePathLabel),
+                      h('div', { className: 'vq-ws-row' },
+                        h('input', {
+                          className: 'vq-input', id: 'vq-ws-path',
+                          value: props.newWorkspacePath,
+                          placeholder: t.workspacePathPlaceholder,
+                          spellCheck: false,
+                          'aria-label': t.workspacePathLabel,
+                          'aria-invalid': props.cwdInvalid ? 'true' : undefined,
+                          'aria-describedby': props.cwdInvalid ? 'vq-ws-error' : undefined,
+                          onInput: event => props.onNewWorkspacePath(event.target.value),
+                          onChange: event => props.onNewWorkspacePath(event.target.value),
+                        }),
+                        props.canPickDirectory
+                          ? h(Button, { variant: 'ghost', onClick: props.onPickDirectory, disabled: props.busy }, t.workspaceBrowse)
+                          : null),
+                      props.cwdInvalid ? h('span', { className: 'vq-err', id: 'vq-ws-error', role: 'alert' }, t.workspaceRequired) : null),
+                    h(Field, { label: t.workspaceNameLabel },
                       h('input', {
                         className: 'vq-input',
-                        value: props.newWorkspacePath,
-                        placeholder: t.workspacePathPlaceholder,
-                        spellcheck: 'false',
-                        'aria-label': t.workspacePathLabel,
-                        onInput: event => props.onNewWorkspacePath(event.target.value),
-                        onChange: event => props.onNewWorkspacePath(event.target.value),
-                      }),
-                      props.canPickDirectory
-                        ? h(Button, { variant: 'ghost', onClick: props.onPickDirectory, disabled: props.busy }, t.workspaceBrowse)
-                        : null)),
-                  h('div', { className: 'vq-field' },
-                    h('span', { className: 'vq-label' }, t.workspaceNameLabel),
-                    h('input', {
-                      className: 'vq-input',
-                      value: props.newWorkspaceName,
-                      placeholder: t.workspaceNamePlaceholder,
-                      spellcheck: 'false',
-                      'aria-label': t.workspaceNameLabel,
-                      onInput: event => props.onNewWorkspaceName(event.target.value),
-                      onChange: event => props.onNewWorkspaceName(event.target.value),
-                    })),
-                  h('div', { className: 'vq-ws-actions' },
+                        value: props.newWorkspaceName,
+                        placeholder: t.workspaceNamePlaceholder,
+                        spellCheck: false,
+                        'aria-label': t.workspaceNameLabel,
+                        onInput: event => props.onNewWorkspaceName(event.target.value),
+                        onChange: event => props.onNewWorkspaceName(event.target.value),
+                      }))),
+                  h('div', { className: 'vq-editor-actions' },
+                    h(FieldHint, null, t.workspaceNewHint),
                     h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: props.busy }, t.workspaceCancel),
-                    h(Button, { variant: 'primary', onClick: props.onCreateWorkspace, disabled: props.busy }, t.workspaceCreate)),
-                  h('p', { className: 'vq-hint vq-focused-hint' }, t.workspaceNewHint))
-                : h('div', { className: 'vq-ws-add' },
-                  h(LinkButton, { onClick: props.onOpenWorkspaceForm }, t.workspaceNew))),
-            h('div', null,
+                    h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: props.busy }, t.workspaceCreate)))
+                : null),
+            h('div', { className: 'vq-pin' },
               h('button', {
-                type: 'button',
-                className: 'vq-pin-toggle',
+                type: 'button', className: 'vq-pin-toggle',
+                disabled: props.pendingChoices,
                 'aria-expanded': props.pinOpen ? 'true' : 'false',
                 onClick: props.onTogglePin,
-              }, h(IconChevron, { size: 13 }), t.pinToggle),
+              },
+                h('span', { className: 'vq-glyph' }, h(IconLayers, { size: 18 })),
+                h('span', { className: 'vq-pin-title' }, t.pinToggle, h('small', null, t.pinOptional)),
+                h('span', { className: 'vq-selection', title: selection }, props.pendingChoices && !configuredPin ? t.readingChoices : selection),
+                h(IconChevron, { className: 'vq-choice-chevron', size: 15 })),
               props.pinOpen
                 ? h('div', { className: 'vq-pin-fields' },
-                  h(Field, { label: t.modelLabel },
-                    h(Select, {
-                      label: t.modelLabel,
-                      value: props.model,
-                      options: [{ value: '', name: t.followHost }, ...modelGroups(t, props.modelOptions)],
-                      onChange: event => props.onModel(event.target.value),
-                    })),
-                  h(Field, { label: t.permissionLabel },
-                    h(Select, {
-                      label: t.permissionLabel,
-                      value: props.permission,
-                      options: [{ value: '', name: t.followHost }, ...permissionChoices(t, props.permissionOptions)],
-                      onChange: event => props.onPermission(event.target.value),
-                    })),
-                  h('p', { className: 'vq-hint vq-focused-hint' }, t.pinHint))
+                  h(IdentityFields, {
+                    t, defaults: props.defaults, model: props.model, permission: props.permission,
+                    modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
+                    onModel: props.onModel, onPermission: props.onPermission,
+                  }),
+                  h(FieldHint, null, configuredPin ? t.configuredPinHint : t.pinHint))
                 : null)),
+          props.feedback ? h('div', {
+            className: 'vq-form-feedback', 'data-tone': props.feedback.tone,
+            role: props.feedback.tone === 'error' ? 'alert' : 'status',
+          }, h(props.feedback.tone === 'error' ? IconInfo : IconTick, { size: 16 }), h('span', null, props.feedback.text)) : null,
           h('div', { className: 'vq-dialog-foot' },
             h('span', { className: 'vq-left' }, props.roomText),
             h('span', { className: 'vq-right' },
               h(Button, { variant: 'ghost', onClick: props.onClose }, t.cancel),
-              h(Button, { variant: 'primary', onClick: props.onSubmit, disabled: props.busy }, t.submit)))),
+              h(Button, { variant: 'primary', onClick: props.onSubmit, 'aria-disabled': props.busy },
+                t.submit, h(IconArrow, { size: 16 }))))),
       )
     }
 
@@ -2624,12 +3096,13 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [fetchError, setFetchError] = useState('')
       const [notice, setNotice] = useState(null)
+      const [formError, setFormError] = useState('')
       const showToast = (text, tone = 'ok') => setNotice({ text, tone })
       const [busy, setBusy] = useState('')
       const [spinning, setSpinning] = useState(false)
       const [nowMs, setNowMs] = useState(() => Date.now())
       const [syncedMs, setSyncedMs] = useState(() => Date.now())
-      const [newIds, setNewIds] = useState([])
+      const [newIds, setNewIds] = useState(() => new Set())
       // Bumped once the model catalog answers: a Host that sends route ids only
       // would otherwise keep the generated key on screen until the next poll.
       const [catalogPaint, setCatalogPaint] = useState(0)
@@ -2638,6 +3111,13 @@ window.__ModuleLoader__.load({
       const [palette, setPalette] = useState(readPalette)
       const [currency, setCurrency] = useState(() => readCurrency(ctx))
       const [formOpen, setFormOpen] = useState(false)
+      const formTrigger = useRef(null)
+      useEffect(() => {
+        if (!formOpen && formTrigger.current) {
+          formTrigger.current.focus({ preventScroll: true })
+          formTrigger.current = null
+        }
+      }, [formOpen])
       const [title, setTitle] = useState('')
       const [prompt, setPrompt] = useState('')
       const [model, setModel] = useState('')
@@ -2648,19 +3128,29 @@ window.__ModuleLoader__.load({
       const [newWorkspacePath, setNewWorkspacePath] = useState('')
       const [newWorkspaceName, setNewWorkspaceName] = useState('')
       const [pinOpen, setPinOpen] = useState(false)
-      const [fieldError, setFieldError] = useState('')
+      const [promptInvalid, setPromptInvalid] = useState(false)
 
       const [tab, setTab] = useState('all')
       const [endedOpen, setEndedOpen] = useState(false)
       const [expandedId, setExpandedId] = useState('')
-      const [confirmingId, setConfirmingId] = useState('')
+      const [queueAction, setQueueAction] = useState(null)
       const [retaskId, setRetaskId] = useState('')
       const [draftModel, setDraftModel] = useState('')
       const [draftPermission, setDraftPermission] = useState('')
-      const [clearing, setClearing] = useState(false)
-      const [previewOpen, setPreviewOpen] = useState(false)
       const [previewCount, setPreviewCount] = useState('1')
       const [previewResult, setPreviewResult] = useState(null)
+      const actionTrigger = useRef(null)
+      // A row confirmation, a bulk confirmation and a preview are mutually exclusive.
+      const openAction = (event, kind, id) => {
+        actionTrigger.current = event?.currentTarget
+        setQueueAction({ kind, id })
+        setPreviewResult(null)
+      }
+      const dismissAction = () => {
+        setQueueAction(null)
+        actionTrigger.current?.focus({ preventScroll: true })
+        actionTrigger.current = null
+      }
 
       const inFlight = useRef(null)
       const payloadRef = useRef(null)
@@ -2702,37 +3192,62 @@ window.__ModuleLoader__.load({
         if (inFlight.current && !manual) return inFlight.current.promise
         const seq = ++seqRef.current
         const startedAt = Date.now()
+        let published = false
+        const publish = next => {
+          if (seq !== seqRef.current) return false
+          if (!next?.window || !Array.isArray(next?.queue?.items) || next.ok === false) {
+            throw new Error(t.requestFailed)
+          }
+          const previous = payloadRef.current
+          payloadRef.current = next
+          setPayload(next)
+          // Optional data belongs to the first clock sample. A slow ledger
+          // must not restart the countdown or re-open a previous confirmation.
+          if (published) return true
+          published = true
+          const added = new Set()
+          if (previous) {
+            const before = new Set(previous.queue.items.map(item => item.id))
+            for (const item of next.queue.items) if (item.id && !before.has(item.id)) added.add(item.id)
+          }
+          const anchor = startedAt + Math.round((Date.now() - startedAt) / 2)
+          // Don't revive an old confirmation after its target leaves the queue.
+          setQueueAction(action => {
+            if (action?.kind === 'clear' && !next.queue.items.some(item => item?.status !== 'ended')) return null
+            if (action?.kind === 'remove' && !next.queue.items.some(item => item?.id === action.id)) return null
+            return action
+          })
+          setSyncedMs(anchor)
+          setNowMs(anchor)
+          setNewIds(added)
+          setFetchError('')
+          setError('')
+          armDue(next, anchor)
+          // The cadence follows what was just read, not a fixed interval.
+          pollDueRef.current = Date.now() + pollDelay(next)
+          return true
+        }
         const read = (async () => {
           try {
-            const next = await requestJson('/state', { timeoutMs: STATE_TIMEOUT_MS })
-            if (seq !== seqRef.current) return true
-            const previous = payloadRef.current
-            const before = new Set((previous?.queue?.items ?? []).map(item => item?.id))
-            const added = (next?.queue?.items ?? [])
-              .map(item => item?.id)
-              .filter(id => id && !before.has(id))
-            // The payload describes the instant the Host sampled it, which sits
-            // somewhere inside this request. Anchoring on the midpoint halves the
-            // error whichever way the round trip went, and one anchor for both the
-            // payload's clock and the countdown keeps every number on the panel in
-            // step with every other one.
-            const anchor = startedAt + Math.round((Date.now() - startedAt) / 2)
-            payloadRef.current = next
-            setPayload(next)
-            setSyncedMs(anchor)
-            setNowMs(anchor)
-            setNewIds(added)
-            setFetchError('')
-            setError('')
-            armDue(next, anchor)
-            // The cadence follows what was just read, not a fixed interval.
-            pollDueRef.current = Date.now() + pollDelay(next)
-            return true
+            const next = await requestJson('/state', {
+              timeoutMs: STATE_TIMEOUT_MS,
+              onPartial: payloadRef.current ? null : publish,
+            })
+            return publish(next)
           } catch (failure) {
             if (seq !== seqRef.current) return false
+            if (payloadRef.current?.pendingCosts || payloadRef.current?.pendingChoices) {
+              const stale = payloadRef.current
+              payloadRef.current = {
+                ...stale, pendingCosts: false, pendingChoices: false,
+                queue: { ...stale.queue, costsUnavailable: stale.pendingCosts },
+              }
+              setPayload(payloadRef.current)
+            }
             // A network failure carries the browser's own English message and no
             // code, so the generic wording is the honest thing to show.
             setFetchError(failureText(t, failure))
+            setNotice(current => current?.text === t.refreshed ? null : current)
             // Back off to the calm cadence: a Host that is failing should not be
             // hammered, and the panel already says it could not read.
             pollDueRef.current = Date.now() + POLL_MS
@@ -2747,6 +3262,10 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         refresh()
+        return () => {
+          seqRef.current += 1
+          inFlight.current = null
+        }
       }, [refresh])
 
       useEffect(() => {
@@ -2850,45 +3369,43 @@ window.__ModuleLoader__.load({
           .catch(() => setSpinning(false))
       }
 
-      const openForm = () => {
+      const openForm = event => {
+        formTrigger.current = event?.currentTarget
+        setQueueAction(null)
+        setFormError('')
+        setNotice(null)
         setFormOpen(true)
-        setFieldError('')
-      }
-
-      const closeForm = () => {
-        setFormOpen(false)
-        setFieldError('')
+        setPromptInvalid(false)
       }
 
       const submit = async () => {
         if (busy) return
-        if (title.trim() === '') {
-          setFieldError('name')
-          return
-        }
-        if (prompt.trim() === '') {
-          setFieldError('prompt')
+        setFormError('')
+        const instructions = prompt.trim()
+        if (!instructions) {
+          setPromptInvalid(true)
           return
         }
         setBusy('enqueue')
-        setFieldError('')
+        setPromptInvalid(false)
         try {
-          const body = { tasks: [{ prompt: prompt.trim(), title: title.trim() }] }
-          if (model) body.tasks[0].model = model
-          if (permission) body.tasks[0].permission = permission
+          const task = { prompt: instructions }
+          const name = title.trim()
+          if (name) task.title = name
+          if (model) task.model = model
+          if (permission) task.permission = permission
+          const body = { tasks: [task] }
           // The Host route has no Session to inherit from, so the workspace has
           // to travel with the request or the task runs in the Host default.
           if (cwd.trim() !== '') body.cwd = cwd.trim()
           const result = await requestJson('/enqueue', { method: 'POST', body: JSON.stringify(body) })
           if (result?.result?.code) {
-            const text = describeFailure(t, result.result.code)
-            setError(text)
-            setNotice({ tone: 'error', text })
+            setFormError(describeFailure(t, result.result.code))
             return
           }
           const first = result?.result?.scheduled?.[0] ?? null
           const when = first?.scheduledAtLocal ? slotText(t, first.scheduledAtLocal, info?.nowLocal) : ''
-          const partial = Number(result?.result?.shortfall) || 0
+          const partial = Number(result?.result?.unscheduledCount ?? result?.result?.shortfall) || 0
           if (partial > 0) {
             setNotice({ tone: 'ok', text: t.addedPartial(Number(result?.result?.scheduledCount) || 1, partial) })
           } else {
@@ -2907,9 +3424,9 @@ window.__ModuleLoader__.load({
           setPreviewResult(null)
           setFormOpen(false)
           setTab('all')
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
-          fail(failure, t.actionFailed)
+          setFormError(describeFailure(t, failure?.code, t.actionFailed))
         } finally {
           setBusy('')
         }
@@ -2921,22 +3438,28 @@ window.__ModuleLoader__.load({
       }
 
       const closeWorkspaceForm = () => {
+        setFormError('')
         setWorkspaceFormOpen(false)
+        setCwdInvalid(false)
         setNewWorkspacePath('')
         setNewWorkspaceName('')
       }
 
       const pickDirectory = async () => {
         if (busy) return
+        setFormError('')
         setBusy('pick-directory')
         try {
           // The Host owns the native chooser; a cancelled dialog just returns ''
           // and leaves the typed path alone.
           const result = await requestJson('/pick-directory', { method: 'POST', body: JSON.stringify({}) })
           const picked = typeof result?.path === 'string' ? result.path : ''
-          if (picked !== '') setNewWorkspacePath(picked)
+          if (picked !== '') {
+            setNewWorkspacePath(picked)
+            setCwdInvalid(false)
+          }
         } catch (failure) {
-          fail(failure, t.workspacePickFailed)
+          setFormError(describeFailure(t, failure?.code, t.workspacePickFailed))
         } finally {
           setBusy('')
         }
@@ -2946,9 +3469,10 @@ window.__ModuleLoader__.load({
         if (busy) return
         const target = newWorkspacePath.trim()
         if (target === '') {
-          setNotice({ tone: 'error', text: t.workspaceRequired })
+          setCwdInvalid(true)
           return
         }
+        setFormError('')
         setBusy('workspace')
         try {
           const result = await requestJson('/workspace', {
@@ -2966,15 +3490,14 @@ window.__ModuleLoader__.load({
           showToast(t.workspaceCreated(name))
           // The picker's option list comes from /state, so re-poll before the
           // new workspace can be selected by name.
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
           const base = typeof t.errors?.[failure?.code] === 'string' ? t.errors[failure.code] : t.workspaceCreateFailed
           // Prefer the panel's own phrasing of a known reason; fall back to the
           // Host's sentence only when the panel has nothing better to say.
           const reason = typeof failure?.reason === 'string' ? t.workspaceReasons?.[failure.reason] : undefined
           const text = reason ? `${base}：${reason}` : failure?.detail ? `${base}：${failure.detail}` : base
-          setError(text)
-          setNotice({ tone: 'error', text })
+          setFormError(text)
         } finally {
           setBusy('')
         }
@@ -2990,9 +3513,9 @@ window.__ModuleLoader__.load({
           } else {
             setNotice({ tone: 'ok', text: t.cancelled })
           }
-          setConfirmingId('')
+          setQueueAction(null)
           setExpandedId('')
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.cancelFailed)
         } finally {
@@ -3011,7 +3534,7 @@ window.__ModuleLoader__.load({
           } else {
             setNotice({ tone: 'ok', text: action === 'resume' ? t.resumed : t.paused })
           }
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.actionFailed)
         } finally {
@@ -3029,8 +3552,8 @@ window.__ModuleLoader__.load({
           else if (deleted.length === 0 && skipped.length === 0) setNotice({ tone: 'ok', text: t.clearEmpty })
           else if (skipped.length === 0) setNotice({ tone: 'ok', text: t.cleared(deleted.length) })
           else setNotice({ tone: 'ok', text: t.clearedPartly(deleted.length, skipped.length) })
-          setClearing(false)
-          await refresh()
+          setQueueAction(null)
+          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.clearFailed(failureText(t, failure)))
         } finally {
@@ -3050,7 +3573,7 @@ window.__ModuleLoader__.load({
           else if (moved === 0 && rejected.length === 0) setNotice({ tone: 'ok', text: kept > 0 ? t.repairKept(kept) : t.repairNone })
           else if (rejected.length === 0) setNotice({ tone: 'ok', text: t.repaired(moved) })
           else setNotice({ tone: 'ok', text: t.repairedPartly(moved, rejected.length, describeSkip(t, rejected[0]?.reason)) })
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.repairFailed(failureText(t, failure)))
         } finally {
@@ -3068,7 +3591,7 @@ window.__ModuleLoader__.load({
           if (result?.result?.code) setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
           else if (result?.result?.changed === false) setNotice({ tone: 'ok', text: t.retaskSame })
           else setNotice({ tone: 'ok', text: t.retaskSaved })
-          await refresh()
+          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.actionFailed)
         } finally {
@@ -3077,23 +3600,28 @@ window.__ModuleLoader__.load({
       }
 
       const runPreview = async () => {
-        const count = Math.min(50, Math.max(1, Number(previewCount) || 1))
+        if (busy || !validPreviewCount(previewCount)) return
+        const count = Number(previewCount)
         setBusy('preview')
+        setPreviewResult(null)
         try {
-          const result = await requestJson('/preview', { method: 'POST', body: JSON.stringify({ count }) })
-          if (result?.result?.code) {
-            setPreviewResult({ code: result.result.code, text: t.previewRefused(describeFailure(t, result.result.code)) })
-          } else if (Array.isArray(result?.result?.slots)) {
-            const slots = result.result.slots
-            const first = slots[0]?.atLocal ? slotText(t, slots[0].atLocal, info?.nowLocal) : ''
-            const last = slots[slots.length - 1]?.atLocal ? slotText(t, slots[slots.length - 1].atLocal, info?.nowLocal) : first
-            const shortfall = slots.length < count ? ` · ${t.previewShortfall(slots.length)}` : ''
-            setPreviewResult({ text: `${t.previewSlots(slots.length, first, last)}${shortfall}` })
-          } else {
-            setPreviewResult({ text: t.previewRefused(t.requestFailed) })
+          const response = await requestJson('/preview', { method: 'POST', body: JSON.stringify({ count }) })
+          // The Host can return tentative slots even when admission was refused.
+          const { code, admissionRefused, slots, maxTasksPerBatch, requiredBatches } = response?.result ?? {}
+          const refusal = admissionRefused?.code || code
+          if (refusal || !Array.isArray(slots) || !slots.length) {
+            const reason = refusal || (Array.isArray(slots) ? 'capacity_exceeded' : '')
+            setPreviewResult({ maxTasksPerBatch, requiredBatches, error: t.previewRefused(describeFailure(t, reason)) })
+            return
           }
+          const first = slotText(t, slots[0]?.atLocal, info?.nowLocal)
+          const last = slotText(t, slots[slots.length - 1]?.atLocal, info?.nowLocal)
+          setPreviewResult({
+            maxTasksPerBatch, requiredBatches, total: slots.length, shortfall: Math.max(0, count - slots.length),
+            time: slots.length > 1 ? first + ' → ' + last : first,
+          })
         } catch (failure) {
-          setPreviewResult({ code: 'error', text: t.previewRefused(failureText(t, failure)) })
+          setPreviewResult({ error: t.previewRefused(failureText(t, failure)) })
         } finally {
           setBusy('')
         }
@@ -3120,30 +3648,19 @@ window.__ModuleLoader__.load({
         return prefix && raw.startsWith(prefix) ? raw.slice(prefix.length).trim() : raw
       }
       const liveItems = items.filter(item => item?.status !== 'ended')
-      const endedItems = items.filter(item => item?.status === 'ended').slice().reverse()
+      const endedItems = items.filter(item => item?.status === 'ended')
       const activeCount = liveItems.filter(item => item?.status === 'active').length
       const counts = { all: liveItems.length + endedItems.length, live: liveItems.length, ended: endedItems.length }
 
       const budget = node?.summary?.budget ?? info?.budget ?? null
       const policy = info?.policy ?? node?.policy ?? null
+      const budgetUnavailable = !payload?.pendingCosts && policy?.dailyBudgetUsd > 0 && hostNumber(budget?.spentTodayUsd) === null
       const maxQueued = Number(policy?.maxQueued) || 0
       const queueRoom = maxQueued > 0 ? Math.max(0, maxQueued - activeCount) : Number.POSITIVE_INFINITY
-      const windowRoom = info?.insideValley
-        ? Math.max(0, Number(info?.currentValley?.capacityRemaining ?? 0))
-        : Math.max(0, Number(info?.nextValley?.capacity ?? 0))
-      const room = info === null
-        ? null
-        : Number.isFinite(queueRoom) ? Math.max(0, Math.min(windowRoom, queueRoom)) : windowRoom
-      // The footnote names the per-window cap, not what is left of it: prefer the
-      // whole-window capacity of the upcoming window (a current window only ever
-      // reports `capacityRemaining`, so asking it for `capacity` silently fell
-      // through to the *next* window's number even mid-window).
-      const windowCap = Number(
-        info?.nextValley?.capacity
-          ?? info?.currentValley?.capacityRemaining
-          ?? 0,
-      ) || 0
-
+      const currentWindow = info?.insideValley ?? Boolean(info?.currentValley)
+      const roomLabel = currentWindow ? t.statRoom : info?.nextValley ? t.nextRoom : t.availableRoom
+      const windowRoom = currentWindow ? info?.currentValley?.capacityRemaining : info?.nextValley?.capacity
+      const room = info === null ? null : Math.max(0, Math.min(hostNumber(windowRoom) ?? 0, queueRoom))
       const curSymbol = moneySymbol(currency)
 
       // The Host measures this from the last few real runs and sends null when
@@ -3151,38 +3668,36 @@ window.__ModuleLoader__.load({
       const measuredCost = Number(node?.estimate?.costUsd)
       const perTask = Number.isFinite(measuredCost) && measuredCost > 0 ? measuredCost : null
       const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(money(budget.remainingUsd, currency), curSymbol) : ''
-      const roomText = [t.footRoom(room), remainingMoney].filter(Boolean).join(' · ')
-      const nextSlot = node?.nextSlot ?? null
-      // The Host calls the planned instant `atLocal` and does not send a queue
-      // position: reading `scheduledAtLocal`/`position` left this line stuck on
-      // its fallback copy forever. The slot a new task would take sits right
-      // after the tasks that are already armed, so that count is the position.
+      const roomText = [room === null ? '' : roomLabel + ' ' + room + t.unitTask, remainingMoney].filter(Boolean).join(' · ')
+      const nextSlot = queueRoom > 0 ? node?.nextSlot ?? null : null
       const nextSlotWhen = nextSlot?.atLocal ?? nextSlot?.scheduledAtLocal ?? ''
-      const nextSlotPosition = Number(nextSlot?.position ?? (Number(node?.activeCount) || 0) + 1) || 1
-      const nextSlotText = nextSlotWhen !== ''
-        ? t.nextSlotLine(slotText(t, nextSlotWhen, info?.nowLocal), nextSlotPosition)
-        : t.nextSlotLineNone
+      const nextSlotText = slotText(t, nextSlotWhen, info?.nowLocal)
 
       const nowLocal = info?.nowLocal ?? ''
       const nowParts = parseLocal(nowLocal)
       // Seconds included: the Host reports them, and a timestamp that only moves every
       // minute cannot show that a 40 ms read did happen.
       const lastSync = nowParts ? `${pad2(nowParts.h)}:${pad2(nowParts.mi)}:${pad2(nowParts.s)}` : ''
-      const shownError = error || fetchError
-      const loading = payload === null && !shownError
+      const loading = payload === null && !fetchError
+      const displayNow = fetchError ? syncedMs : nowMs
       const choices = payload?.choices ?? null
-      // A Host older than the grouping change sends route ids with no name, so the
-      // block headers are filled from the catalog before anything is painted.
-      primeCatalog(ctx, () => setCatalogPaint((painted) => painted + 1))
-      const modelOptions = nameProviders(Array.isArray(choices?.models) ? choices.models : [])
+      // New Hosts include names in the response. Ask the remote catalogue only
+      // when a picker or a pinned task needs a missing display name.
+      const models = Array.isArray(choices?.models) ? choices.models : []
+      if (choices && ((expandedId && items.some(item => item?.id === expandedId && item.model))
+        || ((formOpen || retaskId) && models.some(model => !model?.providerName || model.providerName === model.provider)))) {
+        primeCatalog(ctx, () => setCatalogPaint(value => value + 1))
+      }
+      const modelOptions = nameProviders(models)
       const permissionOptions = Array.isArray(choices?.permissions) ? choices.permissions : []
       const workspaces = Array.isArray(payload?.workspaces) ? payload.workspaces : []
       const defaultDirectory = typeof payload?.defaultDirectory === 'string' ? payload.defaultDirectory : ''
       const canPickDirectory = payload?.canPickDirectory === true
 
       const closeDialog = () => {
+        setFormError('')
         setFormOpen(false)
-        setFieldError('')
+        setPromptInvalid(false)
         // The new-workspace form is a transient step inside the dialog: leaving
         // it behind would make the next visit open with half-filled fields.
         setWorkspaceFormOpen(false)
@@ -3201,7 +3716,6 @@ window.__ModuleLoader__.load({
             'aria-pressed': palette === value, onClick: () => choosePalette(value),
           }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
         h('div', { className: 'vq-actions' },
-          h('span', { className: 'vq-live' }, h('span', { className: 'vq-dot' }), t.live),
           h('button', {
             type: 'button',
             className: 'vq-btn vq-btn--icon',
@@ -3228,55 +3742,61 @@ window.__ModuleLoader__.load({
           }),
           h(Button, {
             variant: 'primary',
-            icon: formOpen ? IconClose : IconPlus,
+            icon: formOpen ? IconClose : IconPlus, disabled: !payload && !formOpen,
             'aria-expanded': formOpen ? 'true' : 'false',
             onClick: formOpen ? closeDialog : openForm,
           }, formOpen ? t.close : t.add)))
 
-      // Success is announced by the toast alone. A second copy here would push a line
-      // into the page and shove everything below it down and back — the jump that
-      // made an instant read look like a stall — and it would announce twice. The
-      // error keeps its place in the flow: it is not transient, and it must stay
-      // legible next to the button that caused it.
-      const message = shownError
-        ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, shownError)
-        : busy && !formOpen
-          ? h('p', { className: 'vq-msg', role: 'status' }, t.working)
+      // A missing snapshot is distinct from a successfully read, empty queue.
+      // Later failures keep the last successful snapshot and mark its age.
+      const syncWarning = fetchError ? h('section', { className: 'vq-editor vq-sync-error', role: 'alert' },
+        h('div', { className: 'vq-editor-title' },
+          h('span', { className: 'vq-glyph' }, h(IconInfo, { size: 18 })),
+          h('div', null, h('strong', null, payload ? t.stale : t.stateUnavailable),
+            h('small', null, [fetchError, lastSync && t.footSync(lastSync)].filter(Boolean).join(' · ')))),
+        h(Button, { icon: IconRefresh, spin: spinning, onClick: manualRefresh }, t.retry)) : null
+      const message = error
+        ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, error)
+        : loading || (busy && !formOpen && busy !== 'preview')
+          ? h('p', { className: 'vq-msg', role: 'status' }, loading ? t.loading : t.working)
           : null
 
       return h('div', {
         className: 'vq-page',
         'data-theme': theme,
         'data-palette': palette,
-        'aria-busy': busy ? 'true' : 'false',
+        'aria-busy': busy || loading ? 'true' : 'false',
       },
         h('div', { className: 'vq-app' },
           header,
+          syncWarning,
           message,
-          h('div', { className: 'vq-grid' },
-            h(Waves),
-            h(WindowHero, { t, info, room, nowMs, syncedMs, nextSlotWhen }),
-            h(BudgetCard, {
-              t, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
-              onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
-            })),
-          h(UsageDetails, {
-            t, info, items, activeCount, perTask, budget, windowCap, dailyBudgetUsd: policy?.dailyBudgetUsd,
-            estimate: node?.estimate, nowMs, syncedMs, curSymbol, currency,
+          payload ? h(QueueSummary, {
+            t, info, room, roomLabel, nowMs: displayNow, syncedMs, nextSlotWhen, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
+            pendingCosts: payload.pendingCosts,
+            onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
+          }) : null,
+          payload && h(UsageDetails, {
+            t, info, items, activeCount, pausedCount: liveItems.length - activeCount,
+            perTask, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
+            pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable,
+            estimate: node?.estimate, nowMs: displayNow, syncedMs, curSymbol, currency,
           }),
-          h(QueueTable, {
+          payload && h(QueueTable, {
             t,
             items,
+            live: liveItems, ended: endedItems, pendingChoices: payload.pendingChoices,
             counts,
             tab,
             endedOpen,
             nowLocal,
-            loading,
+            stale: Boolean(fetchError),
+            previewing: busy === 'preview',
             busy: Boolean(busy),
             labelOf,
             newIds,
             expandedId,
-            confirmingId,
+            confirmingId: queueAction?.id,
             retaskId,
             draftModel,
             draftPermission,
@@ -3287,16 +3807,18 @@ window.__ModuleLoader__.load({
             curSymbol,
             currency,
             lastSync,
-            previewOpen,
+            previewOpen: queueAction?.kind === 'preview',
             previewCount,
+            maxTasks: policy?.maxTasks,
             previewResult,
-            clearing,
-            onTab: setTab,
-            onToggleEnded: () => setEndedOpen(!endedOpen),
+            clearing: queueAction?.kind === 'clear',
+            onDismiss: dismissAction,
+            onTab: key => { setQueueAction(null); setTab(key) },
+            onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
             onToggleDetail: id => setExpandedId(expandedId === id ? '' : id),
             onFlip: flip,
-            onAskCancel: id => setConfirmingId(id),
-            onAskCancelBack: () => setConfirmingId(''),
+            onAskCancel: (id, event) => openAction(event, 'remove', id),
+            onAskCancelBack: dismissAction,
             onCancel: cancel,
             onOpenSession: openSession,
             onRetask: id => {
@@ -3310,11 +3832,10 @@ window.__ModuleLoader__.load({
             onSaveRetask: saveRetask,
             onCancelRetask: () => setRetaskId(''),
             onRepair: repair,
-            onAskClear: () => setClearing(true),
-            onCancelClear: () => setClearing(false),
+            onAskClear: event => openAction(event, 'clear'),
             onConfirmClear: clearPending,
-            onTogglePreview: () => setPreviewOpen(!previewOpen),
-            onPreviewCount: setPreviewCount,
+            onTogglePreview: event => queueAction?.kind === 'preview' ? dismissAction() : openAction(event, 'preview'),
+            onPreviewCount: value => { setPreviewCount(value); setPreviewResult(null) },
             onPreview: runPreview,
             onAdd: openForm,
           })),
@@ -3329,27 +3850,33 @@ window.__ModuleLoader__.load({
           cwdInvalid,
           workspaces,
           defaultDirectory,
+          defaults: payload?.taskDefaults ?? { model: choices?.configuredModel, permission: choices?.configuredPermission },
           canPickDirectory,
           workspaceFormOpen,
           newWorkspacePath,
           newWorkspaceName,
           pinOpen,
-          nameInvalid: fieldError === 'name',
-          promptInvalid: fieldError === 'prompt',
+          pendingChoices: payload?.pendingChoices,
+          promptInvalid,
           roomText,
+          feedback: formError || budgetUnavailable
+            ? { tone: 'error', text: formError || t.errors.budget_unavailable }
+            : notice,
+          onEdit: () => { if (formError) setFormError('') },
           nextSlotText,
+          queueFull: queueRoom === 0,
           estimatePerTask: perTask === null ? '' : t.estimateCost(money(perTask, currency), curSymbol),
           modelOptions,
           permissionOptions,
           busy: Boolean(busy),
-          onTitle: value => { setTitle(value); if (fieldError === 'name') setFieldError('') },
-          onPrompt: value => { setPrompt(value); if (fieldError === 'prompt') setFieldError('') },
+          onTitle: setTitle,
+          onPrompt: value => { setPrompt(value); if (promptInvalid) setPromptInvalid(false) },
           onModel: setModel,
           onPermission: setPermission,
-          onCwd: value => { setCwd(value); if (cwdInvalid) setCwdInvalid(false) },
+          onCwd: setCwd,
           onOpenWorkspaceForm: openWorkspaceForm,
           onCancelWorkspace: closeWorkspaceForm,
-          onNewWorkspacePath: setNewWorkspacePath,
+          onNewWorkspacePath: value => { setNewWorkspacePath(value); if (cwdInvalid) setCwdInvalid(false) },
           onNewWorkspaceName: setNewWorkspaceName,
           onPickDirectory: pickDirectory,
           onCreateWorkspace: createWorkspace,
@@ -3357,7 +3884,7 @@ window.__ModuleLoader__.load({
           onSubmit: submit,
           onClose: closeDialog,
         }),
-        h(Toast, { notice }),
+        h(Toast, { notice: formOpen ? null : notice }),
       )
     }
 
@@ -3368,9 +3895,6 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(installStyles)
-        // The catalog is asked at load time, not on first paint, so the picker
-        // opens on the configured names even before the first poll answers.
-        primeCatalog(ctx)
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,
