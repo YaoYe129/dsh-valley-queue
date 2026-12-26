@@ -694,7 +694,6 @@ function windowInfo(config, nowMs, claimed = []) {
 const PIN_OPEN = ' ·['
 const PIN_CLOSE = ']'
 const PIN_SEP = ' · '
-const PIN_PATTERN = / ·\[([^\]]*)\]\s*$/
 
 /**
  * Render the pin tag for a task, or the empty string when nothing is pinned.
@@ -723,13 +722,21 @@ function pinTag(pin) {
  */
 function parsePin(title) {
   const text = typeof title === 'string' ? title : ''
-  const match = PIN_PATTERN.exec(text)
-  if (match === null) return { title: text, model: null, permission: null }
-  const parts = match[1].split(PIN_SEP).map(part => part.trim()).filter(part => part !== '')
-  if (parts.length === 0) return { title: text.slice(0, match.index), model: null, permission: null }
+  const trimmed = text.trimEnd()
+  if (!trimmed.endsWith(PIN_CLOSE)) return { title: text, model: null, permission: null }
+
+  // Only the last closing bracket can finish a pin. Find the first opener
+  // after the preceding bracket so earlier tags stay in the task title.
+  const body = trimmed.slice(0, -PIN_CLOSE.length)
+  const start = body.indexOf(PIN_OPEN, body.lastIndexOf(PIN_CLOSE) + 1)
+  if (start === -1) return { title: text, model: null, permission: null }
+
+  const label = body.slice(0, start)
+  const parts = body.slice(start + PIN_OPEN.length).split(PIN_SEP).map(part => part.trim()).filter(Boolean)
+  if (parts.length === 0) return { title: label, model: null, permission: null }
   const model = parts[0].includes('/') ? parts[0] : null
   const permission = model === null ? parts[0] : (parts[1] ?? null)
-  return { title: text.slice(0, match.index), model, permission }
+  return { title: label, model, permission }
 }
 
 /**

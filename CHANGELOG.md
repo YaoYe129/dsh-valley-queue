@@ -46,6 +46,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Read the last model and permission tag without repeated searches through the title.
+  Keep earlier bracketed text intact and preserve incomplete titles.
 - Isolate task prefixes across instances. Check schedule versions before
   modifying live sessions. Compensate for partial identity changes and flag
   uncertain results when the host cannot confirm recovery.

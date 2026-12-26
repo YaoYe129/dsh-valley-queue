@@ -2055,6 +2055,18 @@ test('a pin tag round-trips through the title', () => {
   assert.deepEqual(testing.parsePin('【谷价】plain'), { title: '【谷价】plain', model: null, permission: null })
 })
 
+test('only the final well-formed pin is removed from a stored task title', () => {
+  const title = '【谷价】draft [one] ·[note] review'
+  assert.deepEqual(testing.parsePin(title + ' ·[deepseek/chat · read-only]  \n'), {
+    title, model: 'deepseek/chat', permission: 'read-only',
+  })
+  assert.deepEqual(testing.parsePin(title + ' ·[ ]'), { title, model: null, permission: null })
+  for (const suffix of [' ·[unfinished', ' ·[note] more  ', ' ·[note]]', '   ', ']']) {
+    const original = title + suffix
+    assert.deepEqual(testing.parsePin(original), { title: original, model: null, permission: null })
+  }
+})
+
 test('valley_queue reads the pinned model and permission back out of the title', async () => {
   const { tools, scheduled } = harness({})
   scheduled.push({

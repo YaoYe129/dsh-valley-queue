@@ -43,7 +43,11 @@ test('the package exports and entry points resolve', async () => {
   assert.ok(manifest.engines?.dsh, 'engines.dsh must be declared')
 
   for (const [subpath, target] of Object.entries(manifest.exports)) {
-    assert.ok(await exists(target.replace('*', 'en')), `exports["${subpath}"] points at a missing file: ${target}`)
+    const locales = target.includes('*') ? ['en', 'zh'] : ['']
+    for (const locale of locales) {
+      const file = target.replaceAll('*', locale)
+      assert.ok(await exists(file), `exports["${subpath}"] points at a missing file: ${file}`)
+    }
   }
 })
 
