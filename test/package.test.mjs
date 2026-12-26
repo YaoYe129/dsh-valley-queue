@@ -179,6 +179,36 @@ test('every readme image resolves inside the package', async () => {
   }
 })
 
+test('both README files link to packaged files and document the matching archive and all tools', async () => {
+  const tools = [...(await read('index.js')).matchAll(/name: '(valley_[a-z_]+)'/g)].map(match => match[1])
+  assert.equal(new Set(tools).size, 11)
+  for (const name of ['README.md', 'README.en.md']) {
+    const content = await read(name)
+    assert.ok(content.includes(`${manifest.name}-${manifest.version}.tgz`))
+    for (const tool of tools) assert.ok(content.includes('`' + tool + '`'), `${name} omits ${tool}`)
+    for (const [, target] of content.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      if (target.startsWith('#') || /^https?:\/\//i.test(target)) continue
+      assert.ok(await exists(target) && shipped(target), `${name} links outside the package to ${target}`)
+    }
+  }
+})
+
+test('all palette screenshots are distinct, readable PNG files shipped with both guides', async () => {
+  const guides = await Promise.all(['README.md', 'README.en.md'].map(read))
+  const images = []
+  for (const palette of ['', 'aurora-', 'sunset-']) {
+    for (const theme of ['dark', 'light']) {
+      const file = `docs/panel-${palette}${theme}.png`
+      assert.ok(shipped(file) && guides.every(guide => guide.includes(file)))
+      const image = await readFile(path.join(root, file))
+      assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+      assert.ok(image.readUInt32BE(16) > 0 && image.readUInt32BE(20) > 0)
+      assert.ok(!images.some(other => other.equals(image)), `duplicate screenshot: ${file}`)
+      images.push(image)
+    }
+  }
+})
+
 test('the license names the author', async () => {
   const license = await read('LICENSE')
   assert.match(license, /MIT License/)

@@ -1,16 +1,15 @@
 # Contributing
 
-Thanks for looking. This is a small, dependency-free DSH plugin, and keeping it that way
-is the main design constraint: no runtime dependencies, no build step, no bundler. Plain
-ES modules run straight from the repository.
+The plugin uses plain ES modules and the host's React runtime. Run the tests
+directly from a checkout. No dependencies or frontend build are required.
 
 ## Project layout
 
 | Path | What lives there |
 | --- | --- |
-| `index.js` | Host entry: the eleven `valley_*` tools, the loopback HTTP routes and the scheduled-task bookkeeping. |
-| `client.js` | Web client entry: the sidebar panel, built with the host theme tokens and the DSH client module API. |
-| `src/*.js` | Pure logic (window planning, cost estimates, delivery receipts). No `ctx`, no I/O, so it is testable on its own. |
+| `index.js` | Eleven tools, loopback HTTP handlers, admission checks and schedule updates. |
+| `client.js` | The sidebar, themes, English and Chinese copy, and progressive state reader. |
+| `src/*.js` | Time and queue logic, pricing rules, model discovery and session operations. |
 | `test/plugin.test.mjs` | Host-side integration: registers the plugin against a fake `ctx` and drives every tool and route. |
 | `test/client.test.mjs` | Panel behaviour against a fake DOM and a fake Host bridge. |
 | `test/package.test.mjs` | Packaging contract: what npm must ship, and the DSH plugin-page rules (icon, preview, detail page, locale metadata, config documentation). |
@@ -21,13 +20,12 @@ ES modules run straight from the repository.
 
 ## Running it locally
 
-1. Use Node.js 20 or newer.
-2. Install the checkout into a DSH profile as a link, so edits are picked up without
-   reinstalling, for example by adding `"dsh-valley-queue": "link:<absolute path>"` to the
-   profile's `package.json` and restarting the Host.
-3. After changing `index.js` or `src/`, disable and re-enable the plugin so the Host
-   reloads it. After changing `client.js`, reload the page; with `pnpm run dev:web` running
-   the client bundle rebuilds and the page reloads by itself.
+1. Use a Node.js version supported by your DSH installation. The standalone plugin tests run on Node 20, 22 and 24.
+2. Run `npm test` and `npm run pack:check`. For local development, add
+   `"dsh-valley-queue": "link:<absolute path>"` to the dependencies of a test profile and restart DSH.
+3. Re-enable the plugin after editing the host code and reload the sidebar after changing `client.js`.
+4. Use fictional tasks and workspaces when capturing screenshots. Check the image, test fixtures
+   and commit history for local account names, credentials and private folder paths before sharing.
 
 ## Tests
 
@@ -51,8 +49,8 @@ they are real package files).
 - the newest `CHANGELOG.md` entry no longer matches `package.json#version`;
 - a README image is missing or would be left out of the tarball.
 
-Those are DSH requirements, not preferences: the plugin list and detail page read them
-directly, and a broken one shows up as a blank card in the app.
+The host consumes the metadata and detail images directly. Check both languages
+and all three palettes in light and dark mode after changing the panel.
 
 ## Style
 
@@ -66,19 +64,15 @@ directly, and a broken one shows up as a blank card in the app.
   rollback behave identically in chat and in the UI.
 
 ## Releasing
-
-1. Bump the version in `package.json` (semver) and add the matching `CHANGELOG.md` section
-   with today's date.
-2. `npm test` and `npm run pack:check`.
-3. Commit, then tag: `git tag -a vX.Y.Z -m vX.Y.Z` and `git push --follow-tags`.
-4. Create the GitHub Release from that tag; paste the changelog section as the notes.
-   Publishing the release also triggers `.github/workflows/publish.yml`, which publishes to
-   npm when the `NPM_TOKEN` repository secret is set.
-5. Without that secret, publish by hand: `npm login` against the official registry, then
-   `npm publish` (2FA prompt). `publishConfig.registry` already pins the official registry,
-   so a machine whose default registry is a mirror cannot publish to the mirror by mistake.
-6. Confirm the package page and the version: `npm view dsh-valley-queue version
-   --registry=https://registry.npmjs.org/`.
-7. Add the plugin to the community market (`awesome-dsh-plugin/awesome-dsh-plugin`,
-   `data/plugins/YaoYe129__dsh-valley-queue.yml`). Its CI requires the repository to be at
-   least 24 hours old, so submit the day after the repository is created.
+1. Update `package.json`, `CHANGELOG.md` and both README install examples.
+2. Run the CI matrix and `npm run pack:check`. Unpack the archive into an empty directory
+   and rerun the tests there. Check the diff and make sure the repository URL is correct.
+3. Check that the release commit and intended tag agree. Never replace an existing
+   public tag or publish a local branch with unreviewed private history.
+4. A published GitHub Release starts the npm workflow. The maintainer needs to configure
+   authentication for the intended npm package before that step. Manual workflow
+   dispatch can also publish. A regular push to `main` runs CI only.
+5. After release, compare `npm view dsh-valley-queue version --registry=https://registry.npmjs.org/`
+   with the version in the public tag. Verify installation in a clean profile.
+6. For the community catalogue, use the public repository URL, the bilingual
+   description and the current requirements from the catalogue maintainers.

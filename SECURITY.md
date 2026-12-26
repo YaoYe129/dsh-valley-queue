@@ -2,19 +2,19 @@
 
 ## Supported versions
 
-The plugin ships as a single npm package; fixes land on `main` and are released as a new
-patch version.
+Fixes land on `main`. Use the latest release available for your DSH version.
 
 | Version | Supported |
 | --- | --- |
+| 0.13.x | Yes |
 | 0.12.x | Yes |
 | < 0.12 | No |
 
 ## Reporting a vulnerability
 
-Please do **not** open a public issue for a security problem. Report it privately through
-GitHub: open the [Security tab](https://github.com/YaoYe129/dsh-valley-queue/security) →
-**Report a vulnerability**. That opens a private advisory visible only to the maintainer.
+If you find a security issue, use **Report a vulnerability** under
+[Security](https://github.com/YaoYe129/dsh-valley-queue/security) when available.
+Keep details private and redact credentials, personal paths and task content from examples.
 
 A useful report includes:
 
@@ -30,10 +30,11 @@ maintainer a reasonable window to ship a fix before publishing details.
 
 ## What this plugin does with your machine
 
-Knowing the trust model makes reports easier to judge:
-
-- The plugin runs inside the DSH Host process. It has no daemon, no timer process and no
-  background service of its own.
+- The scheduler runs in the DSH host process. The sidebar runs in the web client.
+  The plugin uses host services and in-process timers.
+- A queue identifies tasks by their title prefix. Use distinct, non-overlapping
+  prefixes on a shared scheduler and restrict historical prefixes to the same queue.
+  A prefix is a naming convention. It does not provide access control.
 - Queue entries are ordinary DSH persistent scheduled tasks. A task delivers a prompt to a
   new session; the session then runs with the model, permission preset and workspace that
   the task carries.
