@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Valley queue",
-    "description": "Schedule independent sessions for off-peak hours. Edit queued work, review delivery, check for folder overlap, or start earlier after reviewing prices and budget. The default margin is 15 minutes. Wrap-up reminders are optional. Keep the host running and check the session for results.",
+    "description": "Schedule off-peak tasks and send follow-ups to the original conversation now or off-peak. Set a daily budget and track spending.",
     "detail": "docs/DETAIL.md"
   }
 }

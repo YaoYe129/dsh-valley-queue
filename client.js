@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useRef, useState } = React
+    const { useCallback, useEffect, useLayoutEffect = useEffect, useRef, useState } = React
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
@@ -37,8 +37,11 @@ window.__ModuleLoader__.load({
     const SPIN_TURN_MS = 700
     const STYLE_ID = 'dsh-valley-queue-styles'
     const VIEW_KEY = 'vq-view'
+    const ARCHIVE_KEY = 'vq-history-archive-v1'
     const THEME_KEY = 'vq-theme'
     const PALETTE_KEY = 'vq-palette'
+    const MOTION_KEY = 'vq-motion'
+    const ALERT_KEY = 'vq-alerts'
     const PALETTES = ['island', 'aurora', 'sunset']
     const CURRENCY_KEY = 'vq-currency'
     const MODEL_DEFAULT_KEY = 'vq-model-default-v1'
@@ -53,7 +56,17 @@ window.__ModuleLoader__.load({
       zh: {
         timeline: '时间线', taskList: '任务列表', backTimeline: '返回时间线',
         planHeading: '今日排期', localZone: '北京时间', leftToday: '今日剩余预算',
-        appearance: '配色、明暗和货币', manage: '队列管理', more: '更多操作',
+        valleyNow: '谷价中', valleyNext: '下次谷价', valleyEnds: '距谷价结束', valleyStarts: '距谷价开始',
+        spentToday: '今日宿主花费', queueToday: '今日队列花费',
+        motion: '动效', motions: { full: '完整', simple: '简化', off: '关闭' },
+        motionSystem: '系统已开启减少动态效果', alerts: '任务通知', desktop: '桌面通知',
+        alertTypes: { completed: '完成或结束', failed: '执行异常', review: '待核对', waiting: '等待我响应' },
+        desktopHelp: '启用后，离开面板仍会检查任务。桌面只显示状态和数量。',
+        desktopBlocked: '无法开启桌面通知，请检查宿主通知权限。面板内仍会提醒。',
+        taskAlert: (label, count) => count + ' 项任务 · ' + label,
+        hoursLeft: (h, m) => h ? h + ' 小时 ' + m + ' 分' : m + ' 分钟',
+        secondsLeft: s => s + ' 秒',
+        appearance: '外观、货币和通知', manage: '队列管理', more: '更多操作',
         seeReason: '查看原因', noReceipt: '未收到投递回执', originalSlot: '原预约', original: '原定',
         verifyHost: '请先核对宿主记录，避免重复投递。',
         deliveryRecord: '投递记录', hasDelivery: '已有记录', unconfirmed: '尚未确认',
@@ -61,7 +74,7 @@ window.__ModuleLoader__.load({
         doneGroup: n => '已结束的会话 ' + n,
         nav: '谷价队列',
         title: '谷价队列',
-        subtitle: '提前排好的任务会在下一个谷价窗口开启后，逐个开新会话执行。',
+        subtitle: '新任务按谷价排期启动，也可以立即或按谷价向原会话追加任务。',
         toLight: '切换到浅色主题',
         toDark: '切换到深色主题',
         palette: '面板配色',
@@ -82,6 +95,9 @@ window.__ModuleLoader__.load({
         loading: '正在读取队列…',
         readingCosts: '正在读取花费…',
         costsMissing: '花费暂不可用',
+        costsReadFailed: '暂时无法从宿主获取账单。',
+        costsIncomplete: '部分会话缺少花费记录。',
+        retryCosts: '重新读取',
         knownCosts: amount => '已知 ' + amount,
         readingChoices: '正在读取执行身份…',
         working: '正在处理…',
@@ -95,7 +111,7 @@ window.__ModuleLoader__.load({
         duration: (hours, start, end) => `窗口时长 ${hours} 小时（${start}–${end}）`,
         fullDay: '全天 · 24 小时',
         nowMark: time => `现在 ${time}`,
-        dateLine: (weekday, month, day) => `今天 ${weekday} · ${month}月${day}日`,
+        dateLine: (weekday, month, day) => `${weekday} · ${month}月${day}日`,
         dayToday: '今天',
         dayTomorrow: '明天',
         dayYesterday: '昨天',
@@ -143,12 +159,18 @@ window.__ModuleLoader__.load({
         noBudget: '未设置每日预算',
         budgetUnreadable: '读不到今日花费',
         usedPct: pct => `已用 ${pct}%`,
-        leftMoney: (money, s = '$') => `剩余 ${s}${money}`,
+        leftMoney: amount => `剩余 ${amount}`,
         estimateHistory: n => `按最近 ${n} 次完成的真实花费`,
         estimateNone: '还没有完成过任务，暂无参考',
         affordable: n => `还能排约 ${n} 个任务`,
         noSpend: '近 7 日暂无花费记录',
-        spendTitle: '近 7 日花费',
+        spendTitle: '近 7 日队列花费',
+        spendScope: '按投递日统计保留的队列记录。今日宿主花费包含其他会话。',
+        budgetScope: '仅在提交时检查，不会停止运行中的任务。',
+        budgetTemporary: '宿主不支持保存，重载插件后将恢复配置值。',
+        budgetLost: '无法读取已保存的预算，请重新设置后再添加任务。',
+        budgetChanged: '预算已在别处更改，请关闭后重新核对。',
+        budgetHigh: n => '余额 · 已用 ' + n + '%', budgetReached: '已达限额',
         spendTotal: (money, s = '$') => `合计 ${s}${money}`,
         budgetEdit: '修改预算',
         budgetDaily: s => `每日预算 (${s === '¥' ? 'CNY' : 'USD'})`,
@@ -157,7 +179,7 @@ window.__ModuleLoader__.load({
         budgetResetDaily: '每日 00:00 重置',
         budgetEditSaved: '预算已更新',
         budgetEditFailed: '保存失败，请重试',
-        budgetEditHint: '设为 0 不限制，留空恢复默认值。',
+        budgetEditHint: '0 表示不限额，留空恢复默认。',
         budgetRange: s => '调整每日预算（' + (s === '¥' ? 'CNY' : 'USD') + '，0–100）',
         budgetNegative: '预算不能小于 0',
         budgetInvalid: '请输入有效金额，最多保留两位小数',
@@ -168,14 +190,18 @@ window.__ModuleLoader__.load({
         tabLive: '未执行',
         tabEnded: '历史',
         activityLabel: '按会话状态筛选',
-        activity: { review: '待核对', running: '执行中', pending: '等待响应', done: '会话已结束', loading: '读取中' },
+        activity: { review: '待核对', running: '执行中', waiting: '等待用户响应', completed: '已完成', failed: '执行异常', pending: '等待响应', done: '会话已结束', notFound: '未找到会话', loading: '读取中' },
         activityClear: '清除筛选',
         reviewHint: '待核对表示投递记录或会话状态需要确认。展开任务查看原因，确认前请勿重复执行。',
         reviewReasons: { manual: '预约仍有效', overdue: '逾期无回执', verify: '暂停待确认', missing: '缺少回执', unknown: '状态未知' },
         receiptNote: {
           syncing: '消息已送达，正在同步会话状态。稍后会自动更新。',
           pending: '已投递，正在等会话响应。',
+          waiting: '会话正在等待审批或回答，请打开会话处理。',
+          completed: '宿主已确认本轮执行完成。可打开会话查看结果。',
+          failed: '本轮执行出错或中断。请查看会话记录，核对后再重试。',
           done: '会话已停止运行，打开会话核对实际结果。',
+          notFound: '任务已投递。宿主找不到对应会话，无法核实执行结果。已有的花费记录仍会显示。',
           manual: '该任务已有投递记录，原预约仍在。请核对会话和排期，避免再次执行。',
           overdue: '预约已过，投递情况未知。请先暂停原预约，再到宿主核对定时任务和会话。',
           verify: '原预约已暂停，未查到投递记录。请先核对宿主会话，确认没有收到任务。',
@@ -190,20 +216,40 @@ window.__ModuleLoader__.load({
         expand: '展开',
         collapse: '收起',
 
-        statusActive: '等待中',
+        statusActive: '等待投递',
         statusPaused: '已暂停',
         statusEnded: '已结束',
 
         emptyAllTitle: '队列空着',
-        emptyAllBody: '把任务排进来，系统会在谷价窗口开启后按顺序逐个执行。',
+        emptyAllBody: '加入任务后，系统会在谷价时段按排期错峰启动。请保持宿主运行。',
         emptyAllCta: '加入第一个任务',
         emptyLiveTitle: '没有未执行的任务',
-        emptyLiveBody: '现在加入的任务会排在最近的谷价窗口，按顺序执行。',
+        emptyLiveBody: '新任务会排到最近有空位的谷价时段，按排期错峰启动。',
         emptyLiveCta: '加入任务',
         emptyEndedTitle: '还没有历史任务',
         emptyEndedBody: '定时任务结束后，可以在这里核对会话状态与已知花费。',
+        searchTasks: '搜索任务', findTask: '搜索标题、内容或工作区', clearSearch: '清除搜索', noMatch: '没有匹配的任务',
+        confirmArchive: '确认归档', confirmRestore: '确认恢复',
+        noMatchHint: '换个关键词，或清除搜索查看当前范围的任务。',
+        matches: n => n + ' 项匹配', archivedTab: '已归档',
+        archiveEmpty: '这里还没有归档的记录', archiveHint: '在「历史」中多选已结束的记录即可归档。',
+        allArchived: '历史记录已归档', allArchivedHint: '在「已归档」中查看或恢复记录，花费统计不变。',
+        bulkStart: '多选', bulkFinish: '退出多选', bulkSelect: name => '选择记录 · ' + name,
+        bulkCount: n => '已选 ' + n + ' 项', selectAllHistory: '全选可选项', deselectAllHistory: '取消全选',
+        bulkEligible: '仅可选择已结束且已核对状态的记录。', bulkArchive: '归档', bulkRestore: '恢复', bulkDelete: '删除记录',
+        bulkNoVersion: '部分记录缺少版本信息，无法批量删除。',
+        archiveQuestion: n => '归档 ' + n + ' 条记录？仅在本机隐藏，花费统计不变，可在「已归档」中恢复。',
+        restoreQuestion: n => '将 ' + n + ' 条记录移回历史？不会重新执行任务。',
+        deleteHistoryQuestion: n => '永久删除 ' + n + ' 条历史记录？原会话会保留，花费统计可能改变。此操作无法撤销。',
+        archiveSaved: n => '已在本机归档 ' + n + ' 条记录', archiveRestored: n => '已恢复 ' + n + ' 条记录',
+        archiveFailed: '无法保存本机归档。请检查浏览器存储权限。',
+        historyChanged: '记录或会话状态已变化，请重新选择。',
+        historyDeleted: n => '已删除 ' + n + ' 条历史记录，原会话已保留',
+        historyPartial: (n, kept) => '已删除 ' + n + ' 条，另有 ' + kept + ' 条未能核实或删除，请刷新核对。',
+        historyUnconfirmed: '无法确认删除结果，请刷新核对历史记录。',
 
         footConnected: '已连接 · 自动刷新',
+        footChecking: '正在同步…',
         refreshRate: n => `当前约每 ${n} 秒同步一次，切回窗口时立即同步。`,
         syncFailed: '同步失败',
         stateUnavailable: '暂时无法读取队列',
@@ -251,6 +297,7 @@ window.__ModuleLoader__.load({
         workspaceCreated: name => `已新建工作区 ${name}`,
         workspaceReused: name => `已选用现有工作区 ${name}`,
         workspaceNewHint: '目录要已经存在，建好后自动选中。',
+        workspacePending: '请先创建并选用工作区，或取消新建后再排入队列。',
         workspacePickFailed: '没能打开目录选择器',
         workspaceEmptyHint: '宿主还没有工作区，先新建一个。',
         presetLabel: 'Agent 预设',
@@ -291,9 +338,10 @@ window.__ModuleLoader__.load({
         estimateLabel: '预估花费',
         scheduledLabel: '计划时间',
         deliveredLabel: '投递时间',
+        onTimeLabel: '计划与投递时间',
         sessionLabel: '目标会话',
         neverDelivered: '没有投递记录',
-        receipt: { running: '执行中', pending: '等待开始', done: '会话已结束', unknown: '状态未知' },
+        receipt: { running: '执行中', pending: '等待响应', done: '会话已结束', notFound: '未找到会话', unknown: '状态未知' },
         pausedNote: '恢复时重新排期',
 
         retaskTitle: '改模型／权限',
@@ -303,6 +351,14 @@ window.__ModuleLoader__.load({
         retaskSame: '和现在一样，没有改动',
         retaskSaved: '已更新执行身份',
         editText: '编辑任务',
+        followup: '追加任务', followupValley: '谷价追加', followupNow: '立即追加',
+        followupMode: '追加时间', followupAt: '预计投递', followupSend: '立即发送',
+        followupHint: '沿用原会话的上下文、工作区和执行身份。原会话忙时会排队等待。',
+        followupPrice: '立即投递，可能产生峰价费用。',
+        followupSent: '原会话已接收追加任务',
+        followupScheduled: when => '已安排在' + when + '向原会话追加任务',
+        followupTarget: '追加到', followupPrompt: '接着上次的对话，要做什么？',
+        sharedCost: '共享账单',
         editHint: '只改名称和内容，保持原排期和执行身份。',
         editSave: '保存修改',
         editSaved: '任务已更新，原排期不变',
@@ -320,13 +376,21 @@ window.__ModuleLoader__.load({
         namePlaceholder: '留空时使用任务内容的第一行',
         promptLabel: '任务内容',
         promptPlaceholder: '写清要做什么、验收标准…',
-        attachments: '任务附件', addFiles: '添加文件', enterPath: '填写路径', addPath: '添加',
-        filePath: '文件绝对路径', cancelPath: '取消填写', removeFile: name => '移除附件 ' + name,
+        attachments: '任务附件', addFiles: '添加文件', removeFile: name => '移除附件 ' + name,
+        replaceFile: name => '重新选择附件 ' + name, replaceOne: '重新选择',
+        checkFiles: '重新检查', checkingFiles: '正在检查文件…',
+        filesUnverified: '暂时无法检查文件，请确认执行时能访问这些路径。',
+        missingFile: '文件不存在或已移动', unreadableFile: '无法读取文件',
+        fixFiles: '请重新选择或移除不可用的附件。',
+        copyTask: '复制任务', copiedTask: '复制为新任务',
+        copyHint: '将在新会话中执行，请核对工作区和执行身份。',
+        keepEditing: '继续编辑', discardDraft: '放弃修改', discardQuestion: '有尚未保存的修改，确定放弃吗？',
+        verifyAbsent: '已核对，未提交', verifySent: '已提交，清除草稿',
+        submitting: '正在加入…', sending: '正在发送…', savingTask: '正在保存…',
         pathHint: '只保存路径，执行时读取原文件。请确保任务有权访问。',
-        manualHint: '请填写执行任务的电脑上的文件绝对路径。',
-        fileMissing: '未能获取文件路径，本次未添加。请重新选择或填写路径。',
-        pathInvalid: '请填写有效的文件绝对路径，不能使用文件夹或浏览器的虚拟路径。',
-        pathPending: '请先添加文件或清空路径，再提交任务。',
+        filesUnavailable: '当前宿主无法提供本地文件路径，无法添加附件。',
+        fileMissing: '未能获取文件路径，本次未添加。请重新选择或关闭提示后继续。',
+        dismissFileError: '忽略本次文件选择',
         tooLarge: '任务内容和路径过长，请精简后重试。',
         fileHeading: '任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）',
         plannedStart: '预计开始',
@@ -340,7 +404,7 @@ window.__ModuleLoader__.load({
         cancel: '取消',
         close: '关闭',
         promptRequired: '请填写任务内容',
-        footLeft: (money, s) => `今日剩余 ${s}${money}`,
+        footLeft: amount => `今日剩余 ${amount}`,
         footFull: '窗口与队列都已排满',
 
         removeQuestion: name => '移除“' + name + '”？',
@@ -415,6 +479,11 @@ window.__ModuleLoader__.load({
           start_collision: '与其他任务的启动间隔过短，已保留原预约。',
           budget_day_change: '即将跨过每日预算重置时间，请稍后重新核对。',
           pricing_changed: '排期依据已更新，草稿已保留。请核对新时段后再次提交。',
+          followup_changed: '原投递记录已变化，无法追加。请重新打开任务核对。',
+          followup_unavailable: '原会话已删除、已归档或不支持追加。',
+          followup_unconfirmed: '无法确认原会话可用，请打开会话核对后重试。',
+          followup_uncertain: '未能确认提交结果。请先检查原会话和队列，避免重复追加。',
+          followup_identity: '追加任务沿用原会话的模型和权限。',
           confirmation_required: '请重新核对任务后再确认。',
           history_uncertain: '历史记录不完整或已有投递，未重排。请核对宿主会话。',
           verify_delivery: '请暂停原预约，在任务详情中核对是否已投递。',
@@ -458,7 +527,17 @@ window.__ModuleLoader__.load({
       en: {
         timeline: 'Timeline', taskList: 'Tasks', backTimeline: 'Back to timeline',
         planHeading: 'Today’s schedule', localZone: 'Beijing time', leftToday: 'Remaining today',
-        appearance: 'Palette, theme and currency', manage: 'Manage queue', more: 'More actions',
+        valleyNow: 'Off-peak', valleyNext: 'Next off-peak', valleyEnds: 'Ends in', valleyStarts: 'Starts in',
+        spentToday: 'Host spend today', queueToday: 'Queue spend today',
+        motion: 'Motion', motions: { full: 'Full', simple: 'Reduced', off: 'Off' },
+        motionSystem: 'System reduced motion is active', alerts: 'Task alerts', desktop: 'Desktop notifications',
+        alertTypes: { completed: 'Completed or ended', failed: 'Execution issues', review: 'Needs review', waiting: 'Needs my input' },
+        desktopHelp: 'Check tasks even outside the panel. Desktop alerts show only status and count.',
+        desktopBlocked: 'Allow notifications in your host. In-panel alerts are still available.',
+        taskAlert: (label, count) => label + ' · ' + count,
+        hoursLeft: (h, m) => h ? h + 'h ' + m + 'm' : m + ' min',
+        secondsLeft: s => s + 's',
+        appearance: 'Appearance, currency and alerts', manage: 'Manage queue', more: 'More actions',
         seeReason: 'Review', noReceipt: 'No delivery receipt', originalSlot: 'Original slot', original: 'Planned',
         verifyHost: 'Check schedules and sessions in the host to avoid a duplicate delivery.',
         deliveryRecord: 'Delivery', hasDelivery: 'Recorded', unconfirmed: 'Unconfirmed',
@@ -466,7 +545,7 @@ window.__ModuleLoader__.load({
         doneGroup: n => 'Ended sessions ' + n,
         nav: 'Valley queue',
         title: 'Valley queue',
-        subtitle: 'Queued work starts as a fresh session, one by one, once the next off-peak window opens.',
+        subtitle: 'Schedule off-peak tasks or continue an existing conversation now or off-peak.',
         toLight: 'Switch to light theme',
         toDark: 'Switch to dark theme',
         palette: 'Panel colors',
@@ -487,6 +566,9 @@ window.__ModuleLoader__.load({
         loading: 'Reading the queue…',
         readingCosts: 'Reading spending data…',
         costsMissing: 'Spending data unavailable',
+        costsReadFailed: 'Couldn’t load the bill from the host.',
+        costsIncomplete: 'Some sessions have no recorded cost.',
+        retryCosts: 'Reload',
         knownCosts: amount => 'Recorded ' + amount,
         readingChoices: 'Loading model and permission choices…',
         working: 'Working…',
@@ -500,7 +582,7 @@ window.__ModuleLoader__.load({
         duration: (hours, start, end) => `${hours}h window (${start}–${end})`,
         fullDay: 'All day · 24h',
         nowMark: time => `now ${time}`,
-        dateLine: (weekday, month, day) => `today ${weekday} · ${month}/${day}`,
+        dateLine: (weekday, month, day) => `${weekday} · ${month}/${day}`,
         dayToday: 'today',
         dayTomorrow: 'tomorrow',
         dayYesterday: 'yesterday',
@@ -550,12 +632,18 @@ window.__ModuleLoader__.load({
         noBudget: 'No daily budget set',
         budgetUnreadable: "Today's spend is unreadable",
         usedPct: pct => `${pct}% used`,
-        leftMoney: (money, s = '$') => `${s}${money} left`,
+        leftMoney: amount => `${amount} left`,
         estimateHistory: n => `Averaged from the last ${n} finished runs`,
         estimateNone: 'Nothing has finished yet, so there is no reference cost',
         affordable: n => `Room for about ${n} more`,
         noSpend: 'No spend recorded in the last 7 days',
-        spendTitle: 'Last 7 days',
+        spendTitle: 'Last 7 days · Queue',
+        spendScope: 'Retained queue records by delivery date. Host spend includes other sessions.',
+        budgetScope: 'Checked on submission. Running tasks continue.',
+        budgetTemporary: 'Temporary only. Reloading the plugin restores the configured amount.',
+        budgetLost: 'Saved budget unavailable. Set it again before adding tasks.',
+        budgetChanged: 'Budget changed elsewhere. Reopen to check the latest value.',
+        budgetHigh: n => 'Left · ' + n + '% used', budgetReached: 'Limit reached',
         spendTotal: (money, s = '$') => `${s}${money} total`,
         budgetEdit: 'Edit budget',
         budgetDaily: s => `Daily budget (${s === '¥' ? 'CNY' : 'USD'})`,
@@ -577,12 +665,16 @@ window.__ModuleLoader__.load({
         activityLabel: 'Filter by session status',
         reviewHint: 'Check the delivery or session status. Expand a task for details before running it again.',
         reviewReasons: { manual: 'Still armed', overdue: 'Overdue', verify: 'On hold', missing: 'No receipt', unknown: 'Unknown' },
-        activity: { review: 'Check', running: 'Running', pending: 'Pending', done: 'Session ended', loading: 'Loading' },
+        activity: { review: 'Check', running: 'Running', waiting: 'Needs input', completed: 'Completed', failed: 'Execution issue', pending: 'Pending', done: 'Session ended', notFound: 'Session not found', loading: 'Loading' },
         activityClear: 'Clear filter',
         receiptNote: {
           syncing: 'Delivered. The session status will update automatically.',
           pending: 'Delivered. Waiting for a response from the session.',
+          waiting: 'Open the session to answer a question or approve a request.',
+          completed: 'The host confirmed that the turn completed. Open the session to check the result.',
+          failed: 'The turn failed or was interrupted. Check the session before trying again.',
           done: 'The session stopped running. Open it to check the result.',
+          notFound: 'The host delivered the task but cannot find its session. The outcome cannot be verified. Any recorded charges remain visible.',
           manual: 'The host recorded a delivery and kept the original schedule. Check both to avoid a duplicate.',
           overdue: 'Past due with no receipt. Pause the schedule first, then check the host schedule and sessions.',
           verify: 'Paused with no receipt. Check the host sessions to verify that no task arrived.',
@@ -597,20 +689,40 @@ window.__ModuleLoader__.load({
         expand: 'Expand',
         collapse: 'Collapse',
 
-        statusActive: 'Waiting',
+        statusActive: 'Awaiting delivery',
         statusPaused: 'Paused',
         statusEnded: 'Ended',
 
         emptyAllTitle: 'The queue is empty',
-        emptyAllBody: 'Queue a task and it runs, in order, as soon as an off-peak window opens.',
+        emptyAllBody: 'Tasks start at staggered times during off-peak hours. Keep the host running.',
         emptyAllCta: 'Add the first task',
         emptyLiveTitle: 'No pending tasks',
-        emptyLiveBody: 'Anything you add now lands in the next off-peak window and runs in order.',
+        emptyLiveBody: 'New tasks start at staggered times in the next available off-peak slots.',
         emptyLiveCta: 'Add task',
         emptyEndedTitle: 'No task history yet',
         emptyEndedBody: 'Once a schedule ends, check the session status and available costs here.',
+        searchTasks: 'Search tasks', findTask: 'Search titles, instructions or workspaces', clearSearch: 'Clear search', noMatch: 'No matching tasks',
+        confirmArchive: 'Confirm archive', confirmRestore: 'Confirm restore',
+        noMatchHint: 'Try another keyword or clear the search to see all tasks in this view.',
+        matches: n => n === 1 ? '1 match' : n + ' matches', archivedTab: 'Archived',
+        archiveEmpty: 'No archived records', archiveHint: 'Use Select in History to archive ended records.',
+        allArchived: 'History is archived', allArchivedHint: 'Use Archived to view or restore these records. Costs stay unchanged.',
+        bulkStart: 'Select', bulkFinish: 'Done selecting', bulkSelect: name => 'Select record · ' + name,
+        bulkCount: n => n + ' selected', selectAllHistory: 'Select all eligible', deselectAllHistory: 'Deselect all',
+        bulkEligible: 'Only ended records with a confirmed status can be selected.', bulkArchive: 'Archive', bulkRestore: 'Restore', bulkDelete: 'Delete records',
+        bulkNoVersion: 'Some records lack version information and cannot be deleted in bulk.',
+        archiveQuestion: n => 'Archive the selection (' + n + ')? This hides it on this device only. Costs stay unchanged. Restore it from Archived.',
+        restoreQuestion: n => 'Move the selection (' + n + ') back to History? This will not run the tasks again.',
+        deleteHistoryQuestion: n => 'Permanently delete the selection (' + n + ')? Sessions will remain. Spending totals may change. This cannot be undone.',
+        archiveSaved: n => 'Archived locally (' + n + ')', archiveRestored: n => 'Restored to history (' + n + ')',
+        archiveFailed: 'Cannot save this archive. Check browser storage permissions.',
+        historyChanged: 'Records or session status changed. Select again.',
+        historyDeleted: n => 'Deleted history records (' + n + '). Sessions kept.',
+        historyPartial: (n, kept) => 'Deleted ' + n + '. Could not verify or remove ' + kept + '. Refresh to check.',
+        historyUnconfirmed: 'Removal could not be confirmed. Refresh and check History.',
 
         footConnected: 'Connected · Auto-refresh',
+        footChecking: 'Syncing…',
         refreshRate: n => `Updates about every ${n} seconds and when you return to this window.`,
         syncFailed: 'Sync failed',
         stateUnavailable: 'Could not load the queue',
@@ -656,6 +768,7 @@ window.__ModuleLoader__.load({
         workspaceCreated: name => `Created workspace ${name}`,
         workspaceReused: name => `Using existing workspace ${name}`,
         workspaceNewHint: 'The folder must already exist; the new workspace is selected as soon as it is created.',
+        workspacePending: 'Create and select the workspace or cancel workspace creation before queuing.',
         workspacePickFailed: 'Could not open the folder chooser',
         workspaceEmptyHint: 'The host has no workspaces yet — create one.',
         presetLabel: 'Agent preset',
@@ -690,9 +803,10 @@ window.__ModuleLoader__.load({
         estimateLabel: 'Estimate',
         scheduledLabel: 'Scheduled',
         deliveredLabel: 'Delivered',
+        onTimeLabel: 'Scheduled & delivered',
         sessionLabel: 'Target session',
         neverDelivered: 'No receipt',
-        receipt: { running: 'Running', pending: 'Waiting to start', done: 'Session ended', unknown: 'State unknown' },
+        receipt: { running: 'Running', pending: 'Pending', done: 'Session ended', notFound: 'Session not found', unknown: 'State unknown' },
         pausedNote: 'rescheduled on resume',
 
         retaskTitle: 'Model / permission',
@@ -702,6 +816,14 @@ window.__ModuleLoader__.load({
         retaskSame: 'Same as now, nothing changed',
         retaskSaved: 'Execution identity updated',
         editText: 'Edit task',
+        followup: 'Add follow-up', followupValley: 'Off-peak', followupNow: 'Send now',
+        followupMode: 'Delivery time', followupAt: 'Expected delivery', followupSend: 'Send message',
+        followupHint: 'Continue in the same session, workspace and execution identity. If busy, the session queues your message.',
+        followupPrice: 'Deliver now. Peak rates may apply.',
+        followupSent: 'The original session accepted the follow-up',
+        followupScheduled: when => 'Follow-up scheduled for ' + when,
+        followupTarget: 'Follow up on', followupPrompt: 'What should the session do next?',
+        sharedCost: 'Shared bill',
         editHint: 'Change the name and instructions. The schedule and identity stay the same.',
         editSave: 'Save changes',
         editSaved: 'Task updated. Schedule unchanged.',
@@ -719,13 +841,21 @@ window.__ModuleLoader__.load({
         namePlaceholder: 'Defaults to the first line of the task content',
         promptLabel: 'Task content',
         promptPlaceholder: 'What to do, and what done looks like…',
-        attachments: 'Task files', addFiles: 'Add files', enterPath: 'Enter path', addPath: 'Add',
-        filePath: 'Absolute file path', cancelPath: 'Cancel path entry', removeFile: name => 'Remove attachment ' + name,
+        attachments: 'Task files', addFiles: 'Add files', removeFile: name => 'Remove attachment ' + name,
+        replaceFile: name => 'Replace attachment ' + name, replaceOne: 'Replace',
+        checkFiles: 'Recheck', checkingFiles: 'Checking files…',
+        filesUnverified: 'Unable to check files. Verify that these paths will be accessible at run time.',
+        missingFile: 'File missing or moved', unreadableFile: 'File cannot be read',
+        fixFiles: 'Replace or remove unavailable files.',
+        copyTask: 'Duplicate task', copiedTask: 'Duplicate as a new task',
+        copyHint: 'This starts a new conversation. Review the workspace and identity.',
+        keepEditing: 'Keep editing', discardDraft: 'Discard changes', discardQuestion: 'Discard your unsaved changes?',
+        verifyAbsent: 'Checked, not submitted', verifySent: 'Submitted, clear draft',
+        submitting: 'Queuing…', sending: 'Sending…', savingTask: 'Saving…',
         pathHint: 'Only paths are saved. The task needs access to the original files when it runs.',
-        manualHint: 'Use an absolute file path on the computer that will run the task.',
-        fileMissing: 'Could not get a file path. No files were added. Select again or enter a path.',
-        pathInvalid: 'Enter an absolute path to a file. Folders and browser placeholders are not supported.',
-        pathPending: 'Add the file or clear the path before submitting.',
+        filesUnavailable: 'This host cannot provide local file paths. Adding files is unavailable.',
+        fileMissing: 'Could not get a file path. No files were added. Select again or dismiss this message to continue.',
+        dismissFileError: 'Discard this file selection',
         tooLarge: 'Shorten the task instructions or file paths and try again.',
         fileHeading: 'Task files (Read these files first when the task runs. If a file is unavailable, report the path and reason. Do not guess its contents.)',
         plannedStart: 'Est. start',
@@ -739,7 +869,7 @@ window.__ModuleLoader__.load({
         cancel: 'Cancel',
         close: 'Close',
         promptRequired: 'Describe what the task should do',
-        footLeft: (money, s) => `${s}${money} left today`,
+        footLeft: amount => `${amount} left today`,
         footFull: 'Window and queue are both full',
 
         removeQuestion: name => 'Remove “' + name + '” from the queue?',
@@ -815,6 +945,11 @@ window.__ModuleLoader__.load({
           start_collision: 'Too close to another start. The original reservation is unchanged.',
           budget_day_change: 'The daily budget is about to reset. Check again after the reset.',
           pricing_changed: 'Pricing rules changed. Review the updated times before resubmitting your draft.',
+          followup_changed: 'The original delivery changed. Reopen the task to check its session.',
+          followup_unavailable: 'This session was removed, archived or cannot accept follow-ups.',
+          followup_unconfirmed: 'Could not verify this session. Check the original conversation and try again.',
+          followup_uncertain: 'Delivery is unconfirmed. Check the conversation and the queue before submitting again.',
+          followup_identity: 'Follow-ups keep the original session’s model and permissions.',
           confirmation_required: 'Review the task and confirm again.',
           history_uncertain: 'History is incomplete or contains a delivery. Check sessions before rescheduling.',
           verify_delivery: 'Pause the schedule and verify delivery in the task details.',
@@ -857,11 +992,6 @@ window.__ModuleLoader__.load({
     }
     // Scoped to the queue. The swatches reuse the same color stops as the panel.
     const STYLES = `
-@property --vq-a{syntax:"<color>";inherits:true;initial-value:transparent}
-@property --vq-b{syntax:"<color>";inherits:true;initial-value:transparent}
-@property --vq-c{syntax:"<color>";inherits:true;initial-value:transparent}
-@property --vq-d{syntax:"<color>";inherits:true;initial-value:transparent}
-@property --vq-e{syntax:"<color>";inherits:true;initial-value:transparent}
 .vq-page[data-palette="island"],.vq-palette[data-palette="island"]{
   --vq-a:#809dff;--vq-b:#4dc9f1;--vq-c:#5de4bc;--vq-d:#c3e776;--vq-e:#ffca68;
   --action:linear-gradient(110deg,#9db8ff,#7edbf5 48%,#9aefba);
@@ -907,6 +1037,8 @@ window.__ModuleLoader__.load({
   --font-sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --font-mono:var(--font-sans);
   --r-card:15px;--r-md:10px;--r-sm:7px;
+  --card-edge:linear-gradient(165deg,#fff3,#ffffff14 54%,#ffffff0c);
+  --card-shadow:0 2px 3px -2px #0003;
   --ease:cubic-bezier(.18,.84,.25,1);
   --spectrum:linear-gradient(102deg,var(--vq-a),var(--vq-b) 32%,var(--vq-c) 59%,var(--vq-d) 86%,var(--vq-e));
   --glass:color-mix(in srgb,var(--bg) 85%,transparent);
@@ -926,12 +1058,13 @@ window.__ModuleLoader__.load({
   position:relative;height:100%;overflow:auto;color-scheme:dark;background:var(--bg);color:var(--ink);
   font-family:var(--font-sans);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;
-  /* Swap text and surface colors in the same frame. Only the gradient stops
-     interpolate, so the foreground stays legible during a mode change. */
-  transition:--vq-a .33s,--vq-b .33s,--vq-c .33s,--vq-d .33s,--vq-e .33s;
+  /* Switch inherited colors once. Interpolating them invalidates every task row per frame. */
 }
 .vq-page[data-theme="light"]{
   color-scheme:light;--glass:rgba(255,255,255,.83);--veil:color-mix(in srgb,var(--ink) 27%,transparent);
+  --card-edge:linear-gradient(165deg,color-mix(in srgb,var(--ink) 15%,transparent),
+    color-mix(in srgb,var(--ink) 9%,transparent) 54%,var(--line));
+  --card-shadow:0 2px 3px -2px color-mix(in srgb,var(--ink) 15%,transparent);
   --control:var(--menu);--control-edge:color-mix(in srgb,var(--ink) 19%,transparent);
   --selected:color-mix(in srgb,var(--vq-b) 12%,var(--menu));
   --line:color-mix(in srgb,var(--ink) 12%,transparent);--line-2:color-mix(in srgb,var(--ink) 21%,transparent);
@@ -940,8 +1073,6 @@ window.__ModuleLoader__.load({
 }
 .vq-page *{box-sizing:border-box}
 .vq-page{scrollbar-color:color-mix(in srgb,var(--accent) 38%,var(--panel)) transparent;accent-color:var(--accent)}
-.vq-page[data-theme="light"] .vq-grid{box-shadow:inset 0 0 0 1px var(--line),0 5px 14px -10px var(--line-2)}
-.vq-page[data-theme="light"] .vq-chart{box-shadow:0 5px 14px -10px var(--line-2)}
 .vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px}
 .vq-page .vq-num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .vq-app{position:relative;width:100%;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
@@ -950,7 +1081,6 @@ window.__ModuleLoader__.load({
 .vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:21px;flex-wrap:wrap}
 .vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.022em;line-height:1.25}
 .vq-mark{flex:none;transition:transform .32s var(--ease)}
-.vq-page[data-theme="light"] .vq-mark{filter:brightness(.82) saturate(1.14)}
 .vq-h1:hover .vq-mark{transform:translateY(-1px) scale(1.05)}
 .vq-options,.vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
 .vq-options{flex:1;justify-content:space-between;gap:12px}
@@ -993,11 +1123,10 @@ window.__ModuleLoader__.load({
 .vq-msg{margin:0 0 16px;font-size:12.5px;color:var(--ink-2);display:flex;align-items:center;gap:6px}
 .vq-msg[data-tone="error"]{color:var(--red)}
 
-/* One continuous wash under the window, next available slot and budget. */
+/* The scenery is shared with the task dialog. */
 .vq-grid{
-  position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,2.09fr) minmax(0,1.38fr);
-  padding:20px 0 23px;border-radius:var(--r-card);box-shadow:inset 0 0 0 1px var(--line);
-  --stat-ink:color-mix(in srgb,var(--ink) 45%,var(--ink-2));
+  position:relative;isolation:isolate;overflow:hidden;display:grid;min-width:0;
+  border-radius:var(--r-card);
 }
 .vq-grid::before,.vq-dialog-head::before{
   content:"";position:absolute;inset:0;z-index:-2;opacity:.78;
@@ -1010,7 +1139,7 @@ window.__ModuleLoader__.load({
     linear-gradient(var(--glass),var(--glass)),var(--spectrum);
 }
 /* Share a horizon below the numbers. Stretch the coastlines, not the trees or sky objects. */
-:is(.vq-grid,.vq-dialog-head):has(>.vq-scene){padding-bottom:39px}
+.vq-dialog-head:has(>.vq-scene){padding-bottom:39px}
 :is(.vq-grid,.vq-dialog-head):has(>.vq-scene)::before{content:none}
 .vq-scene{--art:42px;position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
 .vq-scene svg{display:block;position:absolute;bottom:0;left:0;width:100%;max-width:none;height:var(--art)}
@@ -1020,17 +1149,17 @@ window.__ModuleLoader__.load({
 .vq-scene[data-scene="island"]{
   --water:#1a5b70;--foam:#8ce8e4;--coast:#20505c;--palm:#0b313e;--sand:#346871;--glint:#ffe7ae;
   background:
-    radial-gradient(ellipse 19% var(--art) at 68% 94%,#eec58969,transparent 88%),
+    radial-gradient(ellipse 19% var(--art) at var(--moon-x,68%) 94%,#eec58969,transparent 88%),
     radial-gradient(ellipse 70% calc(2 * var(--art)) at 26% 106%,#3abbb6b8,transparent),
     linear-gradient(121deg,#192e47,#163c47 54%,#1c3740)}
 .vq-page[data-theme="light"] .vq-scene[data-scene="island"]{
   --water:#68ced5;--foam:#e0fffa;--coast:#6bbac4;--palm:#147778;--sand:#f8d295;--glint:#ffb33e;
   background:
-    radial-gradient(ellipse 26% calc(2 * var(--art)) at 68% 96%,#ffefc6 4%,transparent 84%),
+    radial-gradient(ellipse 26% calc(2 * var(--art)) at var(--moon-x,68%) 96%,#ffefc6 4%,transparent 84%),
     radial-gradient(ellipse 72% 125% at 10% 112%,#78dcdd94,transparent),
     linear-gradient(120deg,#d5ebff,#dcf7f4 57%,#c1f1df)}
 .vq-scene .vq-palms,.vq-scene .vq-moonlight{width:auto;left:24%;transform:translateX(-50%)}
-.vq-scene .vq-moonlight{left:68%}
+.vq-scene .vq-moonlight{left:var(--moon-x,68%)}
 .vq-scene .vq-sun,.vq-page[data-theme="light"] .vq-crescent{display:none}
 .vq-page[data-theme="light"] .vq-sun{display:block}
 .vq-ripples{transition:transform 1.2s var(--ease)}
@@ -1093,7 +1222,34 @@ window.__ModuleLoader__.load({
   :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"] .vq-land path:nth-child(2){transform:translateX(.8%) scale(1.02,1.04)}
   :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"] .vq-land path:nth-child(3){transform:translateX(-1.25%) scale(1.03,1.02)}
 }
-.vq-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.09fr);align-self:stretch}
+/* Canvas landscapes share the existing SVG fallback until the first frame is ready. */
+.vq-scene .vq-landscape{display:none;position:absolute;inset:auto 0 0;width:100%;max-width:none;pointer-events:none}
+.vq-panorama{position:absolute;inset:0;overflow:hidden;border-radius:inherit;z-index:-1;pointer-events:none}
+.vq-panorama canvas{display:none;position:absolute;bottom:0;left:0;width:100%;max-height:100%}
+.vq-panorama[data-drawn]{background:var(--scene-sky)}
+.vq-panorama[data-drawn] canvas{display:block}
+/* Preserve the horizon near the join, then quiet the background under the figures and graph. */
+.vq-panorama[data-drawn]::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(0deg,color-mix(in srgb,var(--scene-sky) 83%,transparent),transparent 25%),
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--scene-sky) 27%,transparent) 48%)}
+.vq-page[data-theme="light"] .vq-panorama[data-drawn]::after{
+  background:linear-gradient(0deg,#ffffffed,transparent 31%),linear-gradient(90deg,transparent,#ffffff50 45%)}
+.vq-page[data-palette="island"] .vq-panorama[data-drawn]::after{
+  background:linear-gradient(0deg,color-mix(in srgb,var(--scene-sky) 42%,transparent),transparent 23%),
+    linear-gradient(90deg,transparent,color-mix(in srgb,var(--scene-sky) 17%,transparent) 64%)}
+.vq-scene[data-drawn] .vq-landscape{display:block}
+.vq-scene[data-drawn] :is(svg,.vq-bloom),.vq-scene[data-drawn]::before,.vq-scene[data-drawn]::after{display:none}
+.vq-page[data-theme] :is(.vq-grid,.vq-dialog-head) .vq-scene[data-scene][data-drawn]{background:var(--scene-sky)}
+.vq-page[data-palette="island"]{--scene-sky:#11283f}
+.vq-page[data-palette="aurora"]{--scene-sky:#0a142f}
+.vq-page[data-palette="sunset"]{--scene-sky:#303352}
+.vq-page[data-theme="light"][data-palette="island"]{--scene-sky:#d6ecff}
+.vq-page[data-theme="light"][data-palette="aurora"]{--scene-sky:#d7e5fd}
+.vq-page[data-theme="light"][data-palette="sunset"]{--scene-sky:#f0ebff}
+.vq-hero{display:grid;grid-template-columns:1fr 1fr 1.1fr;grid-column:1/-1;order:1;
+  --stat-ink:color-mix(in srgb,var(--ink) 45%,var(--ink-2));padding:14px 0;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r-card);animation:vqRowIn .24s var(--ease)}
+.vq-overview [hidden]{display:none}
 .vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
   font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
 .vq-stat+.vq-stat,.vq-budget{border-left:1px solid var(--line-2)}
@@ -1118,7 +1274,7 @@ window.__ModuleLoader__.load({
 @keyframes vqFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 .vq-budget-head .vq-btn[aria-expanded="true"]{background:var(--selected);color:var(--link)}
 .vq-amount{display:grid;gap:5px;flex:0 1 170px;min-width:0}
-.vq-budget-edit{margin-top:10px}
+.vq-budget-edit{margin-top:clamp(10px,1.05cqw,16px)}
 
 /* Price schedule and recent spend */
 .vq-price-changes{background:color-mix(in srgb,var(--link) 5%,var(--panel));padding:4px 13px;border:1px solid var(--line);border-radius:12px}
@@ -1137,21 +1293,22 @@ window.__ModuleLoader__.load({
 .vq-insights[open] > summary .vq-chev,.vq-dates[open] .vq-chev{transform:rotate(90deg)}
 .vq-warning{color:var(--amber);flex:1}
 .vq-hero-date{margin-left:auto;color:var(--ink-3);font-weight:400}
-.vq-charts{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:12px}
-.vq-insights[open] .vq-charts,.vq-dates[open] > div{animation:vqRowIn .3s var(--ease)}
-.vq-chart{--tint:var(--vq-b);display:flex;flex-direction:column;min-width:0;padding:16px clamp(14px,2cqw,22px) 14px;
+.vq-charts,.vq-overview{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(305px,1fr);gap:clamp(10px,1.05cqw,16px)}
+.vq-insights:not([hidden]) .vq-charts,.vq-dates[open] > div{animation:vqRowIn .3s var(--ease)}
+.vq-chart{display:flex;flex-direction:column;min-width:0;padding:16px clamp(14px,2cqw,22px) 14px;
   border:1px solid var(--line);border-radius:var(--r-card);color:var(--ink-2);
-  background:radial-gradient(ellipse 85% 85% at 10% -18%,color-mix(in srgb,var(--tint) 12%,transparent),transparent),
-    color-mix(in srgb,var(--ink) 2%,var(--panel))}
-.vq-chart-head,.vq-insight-foot,.vq-chart-caption{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
-.vq-chart-head h3,.vq-insight-foot span{display:flex;align-items:center;gap:7px}
-.vq-chart-head h3{font-size:13px;font-weight:600;color:var(--ink);margin:0}
+  background:linear-gradient(130deg,color-mix(in srgb,var(--vq-b) 4%,transparent),transparent 65%),var(--panel)}
+.vq-page[data-theme="dark"][data-palette="island"] :is(.vq-chart,.vq-budget-edit){--panel:#07232c}
+.vq-chart-head,.vq-chart-caption{display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap}
+.vq-chart-head{min-height:24px;overflow-wrap:anywhere}
+.vq-chart-head h3{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--ink);margin:0}
+.vq-chart-head .vq-hero-date{margin:0;font-size:12px;padding-left:12px;border-left:1px solid var(--line-2)}
+.vq-chart-head .vq-legend,.vq-chart-head strong{margin-left:auto}
 .vq-chart-head svg{color:var(--link);stroke-width:2}
-.vq-chart-caption,.vq-insight-foot{color:var(--ink-3);font-size:11.5px}
-.vq-chart-caption{margin-top:auto;padding-top:10px;overflow-wrap:anywhere}
+.vq-chart-caption{color:var(--ink-3);font-size:11.5px;margin-top:auto;padding-top:12px;overflow-wrap:anywhere}
+.vq-chart-caption>span:last-child{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
+.vq-chart-caption svg{flex:none}
 .vq-chart-caption strong{color:var(--mint);font-weight:550}
-.vq-insight-foot{justify-content:flex-start;gap:5px 24px;padding:11px 5px 8px}
-.vq-insight-foot span:last-child{margin-left:auto}
 .vq-band-block{--valley-ramp:linear-gradient(90deg,var(--vq-a),var(--vq-b),var(--vq-c));
   --peak-ramp:repeating-linear-gradient(125deg,transparent 0 4px,#fff4 4px 6px),linear-gradient(120deg,#ec9578,#f7bd74)}
 .vq-page[data-theme="light"] .vq-band-block{
@@ -1171,7 +1328,25 @@ window.__ModuleLoader__.load({
 .vq-seg:last-child{border-top-right-radius:2px;border-bottom-right-radius:2px}
 .vq-hour:first-child .vq-seg:first-child{border-top-left-radius:6px;border-bottom-left-radius:6px}
 .vq-hour:last-child .vq-seg:last-child{border-top-right-radius:6px;border-bottom-right-radius:6px}
+/* Only the off-peak segments carry the subtle light bands. Keep the peak hatching,
+   the current-time pin and the tooltip positioning independent of this layer. */
 .vq-seg[data-tier="valley"]{background:var(--valley-ramp) var(--pos) 50% / 2400% 100%}
+.vq-seg[data-tier="valley"]::before{content:"";display:block;width:100%;height:100%;border-radius:inherit;
+  pointer-events:none;opacity:.68;
+  background:radial-gradient(ellipse 68% 46% at 44% 79%,transparent 79%,#fff6 88%,transparent 97%)
+      calc(var(--pos) * 6) 50% / 430% 100%,
+    radial-gradient(ellipse 66% 45% at 47% 21%,transparent 76%,#fff7 84%,transparent 100%)
+      calc(var(--pos) * 8) 50% / 350% 100%,
+    linear-gradient(169deg,transparent 29%,#fff3 40%,transparent 55%) calc(var(--pos) * 5) 50% / 480% 100%}
+.vq-page[data-palette="aurora"] .vq-seg[data-tier="valley"]::before{
+  background:linear-gradient(124deg,transparent 10%,#fff7 19%,transparent 25% 42%,#fff4 47%,transparent 54%),
+    radial-gradient(ellipse 68% 50% at 48% 0%,transparent 75%,#fffc 84%,transparent 100%)
+      calc(var(--pos) * 6) 50% / 430% 100%;
+  opacity:.32}
+.vq-page[data-palette="sunset"] .vq-seg[data-tier="valley"]::before{
+  background:radial-gradient(ellipse 70% 52% at 53% 99%,#fff4 62%,transparent 92%)
+      calc(var(--pos) * 5) 50% / 480% 100%,
+    linear-gradient(168deg,transparent 30%,#ffedda66 48%,transparent 62%) calc(var(--pos) * 7) 50% / 390% 100%}
 .vq-seg:hover{box-shadow:inset 0 0 0 2px #fff9,0 0 12px -3px var(--link)}
 .vq-band-now{position:absolute;top:-5px;bottom:-3px;width:2px;transform:translateX(-50%);border-radius:3px;
   background:var(--ink);box-shadow:0 0 0 1px var(--panel);pointer-events:none}
@@ -1189,39 +1364,50 @@ window.__ModuleLoader__.load({
   font-size:10.5px;color:var(--ink-3);text-align:center}
 .vq-band-labels span:first-child{text-align:left}
 .vq-band-labels span:last-child{text-align:right}
-.vq-schedule,.vq-spend-stats{margin:13px 0 0;padding:11px 0 0;border-top:1px solid var(--line)}
-.vq-schedule{display:grid;gap:6px}
-.vq-rule{display:grid;grid-template-columns:minmax(76px,19%) minmax(0,1fr);gap:8px;line-height:19px}
+.vq-schedule,.vq-spend-stats{margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)}
+.vq-schedule{display:grid;gap:7px;grid-template-columns:clamp(76px,8cqw,112px) minmax(0,1fr)}
+.vq-rule{display:grid;grid-template-columns:subgrid;grid-column:1/-1;line-height:19px}
 .vq-rule dt,.vq-spend-stats dt{color:var(--ink-3)}
-.vq-rule dd{display:flex;gap:4px 15px;flex-wrap:wrap;align-items:baseline;margin:0;color:var(--ink)}
+.vq-rule dd{display:flex;gap:4px 16px;flex-wrap:wrap;align-items:baseline;margin:0;color:var(--ink);overflow-wrap:anywhere}
+.vq-rule dd>span{white-space:nowrap}
+.vq-rule dd>span:only-child{white-space:normal}
 .vq-dates{display:contents}
 .vq-dates summary{color:var(--link);gap:3px;width:fit-content;font-size:11.5px}
 .vq-dates > div{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--ink-2);font-size:11.5px;padding:4px 0;flex-basis:100%}
-.vq-spend{--tint:var(--vq-d)}
 .vq-spend .vq-chart-head svg{stroke-width:3}
 .vq-spend .vq-chart-head strong{font-size:14px;color:var(--ink);font-weight:600}
-.vq-empty-spend{text-align:center;color:var(--ink-3);margin:24px 0 15px;font-size:11.5px}
-.vq-spark{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0 0}
-.vq-day{min-width:0;position:relative;text-align:center;font-size:11px;color:var(--ink-3)}
+.vq-spend-plot,.vq-spend-state{min-height:84px;display:flex}
+.vq-spend-plot{flex-direction:column;justify-content:flex-end}
+.vq-spend-state{align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;padding:10px 0 3px}
+.vq-spend-state [role="status"]{display:grid;gap:4px;flex:1 1 148px;font-size:12px;color:var(--ink-3)}
+.vq-spend-state strong{color:var(--ink);font-weight:550;font-size:14px}
+.vq-spend-state .vq-btn{height:32px;font-size:12px;color:var(--link);background:var(--panel-hover);padding-inline:10px}
+.vq-empty-spend{text-align:center;color:var(--ink-3);margin:auto;font-size:12px}
+.vq-spark{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.vq-day{min-width:0;position:relative;text-align:center;font-size:11px;line-height:16px;color:var(--ink-3)}
 .vq-day[data-today]{color:var(--link);font-weight:650}
 .vq-day::after{left:50%;bottom:calc(100% + 4px)}
 .vq-day:first-child::after{left:0;transform:none}
 .vq-day:last-child::after{left:auto;right:0;transform:none}
-.vq-day-track{position:relative;display:flex;align-items:flex-end;justify-content:center;height:48px;margin-bottom:7px}
+.vq-day-track{position:relative;display:flex;align-items:flex-end;justify-content:center;height:53px;margin-bottom:7px}
 .vq-day-track::before{position:absolute;content:"";bottom:0;width:80%;height:2px;border-radius:3px;background:var(--line-2)}
 .vq-day[data-today] .vq-day-track::before{background:var(--link)}
+.vq-day[data-incomplete] .vq-day-track::before{background:repeating-linear-gradient(90deg,var(--ink-3) 0 3px,transparent 3px 6px)}
 .vq-spark[data-empty] .vq-day-track{height:2px}
 .vq-spark[data-empty]{margin-top:2px}
 .vq-sb{width:65%;max-width:32px;min-height:3px;border-radius:5px 5px 1px 1px;transform-origin:bottom;
   background:linear-gradient(170deg,var(--vq-c),var(--vq-b) 52%,var(--vq-a));transition:height .32s var(--ease)}
-.vq-insights[open] .vq-sb{animation:vqBar .42s var(--ease)}
+.vq-insights:not([hidden]) .vq-sb{animation:vqBar .42s var(--ease)}
 .vq-day[data-today] .vq-sb{background:linear-gradient(170deg,var(--vq-e),var(--vq-d),var(--vq-c))}
 .vq-page[data-theme="dark"][data-palette="sunset"] .vq-day:not([data-today]) .vq-sb{
   background:linear-gradient(165deg,#b2a0cc,#767fb4)}
 @keyframes vqBar{from{transform:scaleY(0)}to{transform:scaleY(1)}}
-.vq-spend-stats{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:11.5px}
-.vq-spend-stats dd{margin:0;font-size:18px;line-height:1.35;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
-.vq-spend-stats small{font-size:11px;color:var(--ink-2);font-weight:400}
+.vq-spend-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));font-size:12px}
+.vq-spend-stats>div{padding-block:4px}
+.vq-spend-stats>div+div{border-left:1px solid var(--line-2);padding-left:clamp(12px,2cqw,30px)}
+.vq-spend-stats dd{margin:5px 0 0;font-size:18px;line-height:1.35;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.vq-spend-stats small{font-size:12px;color:var(--ink-2);font-weight:400}
+.vq-spend-stats small+small::before{content:" · "}
 
 
 /* ---- queue card (§4.4) ---- */
@@ -1270,15 +1456,16 @@ window.__ModuleLoader__.load({
 .vq-tbody .vq-trow{isolation:isolate;position:relative;transition:background-color .14s,border-color .14s,border-radius .16s}
 .vq-tbody .vq-trow:not(.is-open):hover{background:var(--panel-hi);border-radius:9px}
 .vq-tbody .vq-trow.is-open,.vq-trow.is-open+.vq-trow{border-top-color:transparent}
-.vq-tbody .vq-trow::before,.vq-tbody .vq-trow::after{content:"";position:absolute;pointer-events:none;opacity:0;z-index:-1;
-  transition:opacity .19s,transform .24s var(--ease)}
-.vq-tbody .vq-trow::before{left:0;top:6px;bottom:6px;width:4px;border-radius:4px;transform:scaleY(.2);
+.vq-tbody .vq-trow.is-open{border-radius:var(--r-md);
+  background:linear-gradient(112deg,color-mix(in srgb,var(--vq-a) 4%,transparent),color-mix(in srgb,var(--vq-e) 3%,transparent)),
+    color-mix(in srgb,var(--panel) 70%,var(--bg))}
+/* Anchor the marker to the first grid row, even with a long prompt or diagnostics open. */
+.vq-tbody .vq-trow::before{content:"";position:absolute;grid-row:1/2;left:8px;top:50%;translate:0 -50%;
+  width:3px;height:26px;border-radius:4px;pointer-events:none;opacity:0;transform:scaleY(.2);
+  transition:opacity .19s,transform .24s var(--ease);
   background:linear-gradient(180deg,var(--vq-a),var(--vq-b) 30%,var(--vq-c) 60%,var(--vq-d) 88%,var(--vq-e))}
-.vq-tbody .vq-trow::after{inset:0;border-radius:11px;transform-origin:left;transform:scaleX(.98);background:var(--spectrum)}
 .vq-tbody .vq-trow.is-open::before{transform:none;opacity:1}
-.vq-tbody .vq-trow.is-open::after{transform:none;opacity:.095}
-.vq-page[data-theme="light"] .vq-trow.is-open::after{opacity:.075}
-.vq-trow.vq-new,.vq-detail{animation:vqRowIn .25s var(--ease)}
+.vq-detail{animation:vqRowIn .25s var(--ease)}
 @keyframes vqRowIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
 .vq-task{display:flex;align-items:center;gap:9px;min-width:0;border:0;padding:4px 0;min-height:33px;text-align:left;
   background:transparent;color:var(--ink);font:inherit;cursor:pointer}
@@ -1335,11 +1522,12 @@ window.__ModuleLoader__.load({
 .vq-group-head .vq-more{font-size:11.5px;color:var(--ink-3)}
 
 .vq-empty{padding:46px 24px 42px;text-align:center;border-top:1px solid var(--line)}
-.vq-empty-icon{width:44px;height:44px;margin:0 auto 14px;border-radius:12px;background:var(--panel-hi);
-  border:1px solid var(--line);display:grid;place-items:center;color:var(--ink-3)}
-.vq-empty-icon svg{width:20px;height:20px}
+.vq-empty-art{display:block;width:min(168px,100%);margin:0 auto 12px}
+.vq-empty-art>g{display:none}
+.vq-page[data-palette="island"] .vq-mini-island,.vq-page[data-palette="aurora"] .vq-mini-aurora,
+.vq-page[data-palette="sunset"] .vq-mini-sunset{display:inline}
 .vq-empty h3{margin:0 0 8px;font-size:14.5px;font-weight:600}
-.vq-empty p{margin:0 auto;font-size:12.5px;color:var(--ink-3);max-width:36ch;line-height:1.6}
+.vq-empty p{margin:0 auto;font-size:12.5px;color:var(--ink-3);max-width:36ch;line-height:1.6;text-wrap:balance}
 .vq-empty .vq-btn{margin-top:18px}
 
 .vq-queue-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 6px;
@@ -1367,46 +1555,74 @@ window.__ModuleLoader__.load({
 .vq-editor .vq-input{font-variant-numeric:tabular-nums}
 .vq-editor [role="alert"]{color:var(--red);font-size:12px}
 /* Keep the editable amount independent of the quick range's upper bound. */
-.vq-editor.vq-budget-edit{display:grid;grid-template-columns:clamp(224px,22cqw,310px) minmax(0,1fr) clamp(116px,12cqw,170px) auto}
-.vq-budget-range{display:grid;grid-template-columns:28px minmax(0,1fr) 28px;align-items:end;
+.vq-editor.vq-budget-edit{display:grid;grid-template-columns:clamp(232px,21cqw,290px) minmax(0,1fr) clamp(118px,11cqw,164px) auto;
+  padding:16px clamp(14px,2cqw,22px);column-gap:clamp(12px,1.6cqw,24px);border-color:var(--line)}
+.vq-budget-edit .vq-editor-title label{font-size:14px}
+.vq-budget-edit .vq-input,.vq-currency-sign{grid-area:1/1}
+.vq-budget-edit .vq-input{min-width:0;padding-left:28px;font-size:14px;font-weight:550}
+.vq-currency-sign{align-self:center;justify-self:start;color:var(--ink-3);margin-left:12px;pointer-events:none;z-index:1}
+.vq-budget-edit .vq-editor-actions{border-left:1px solid var(--line-2);padding-left:clamp(12px,1.5cqw,22px)}
+.vq-budget-edit .vq-editor-actions .vq-btn{height:36px;font-size:13px;padding-inline:14px}
+.vq-budget-range{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;
   font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-3);min-width:0;direction:ltr}
 .vq-budget-range>span{line-height:28px;text-align:center}
-.vq-range-control{position:relative;height:49px;min-width:0}
-.vq-range-track{position:absolute;left:9px;right:9px;bottom:11px;height:6px;background:var(--track);border-radius:99px}
-.vq-range-fill{height:100%;width:var(--fill);border-radius:inherit;background:linear-gradient(90deg,var(--vq-a),var(--vq-b),var(--vq-c))}
-.vq-range-tag{position:absolute;left:var(--fill);bottom:15px;transform:translateX(-50%);
-  display:flex;align-items:center;justify-content:center;gap:3px;height:22px;min-width:56px;white-space:nowrap;overflow:hidden;
-  padding:0 7px;background:var(--selected);border-radius:7px;color:var(--link);font-weight:650;line-height:1.2}
+/* The fill, ticks and amount use the native thumb's travel, excluding half its width at each end. */
+.vq-range-control{position:relative;isolation:isolate;height:36px;min-width:0;--grip:var(--vq-c);--rim:#fffe;
+  --rail:color-mix(in srgb,var(--track) 82%,var(--vq-c))}
+.vq-page[data-palette="aurora"] .vq-range-control{--grip:var(--vq-a)}
+.vq-page[data-theme="light"] .vq-range-control{--rim:color-mix(in srgb,var(--link) 95%,transparent);--rail:var(--track)}
+.vq-range-track{position:absolute;inset:12px 18px;border-radius:9px;pointer-events:none}
+.vq-range-track::before{content:"";position:absolute;inset:0 -12px;z-index:-1;border-radius:inherit;background:var(--rail)}
+.vq-range-fill{height:100%;margin-left:-12px;width:calc(var(--fill) + 12px);border-radius:inherit;
+  background:linear-gradient(90deg,var(--vq-a),var(--vq-b),var(--vq-c))}
+.vq-range-track::after{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 25% 50%,#fffe 2px,#2343 2.6px,transparent 3px),
+    radial-gradient(circle at 75% 50%,#fffe 2px,#2343 2.6px,transparent 3px)}
+.vq-range-tag{position:absolute;z-index:1;left:var(--fill);bottom:23px;transform:translateX(-50%);opacity:0;
+  display:flex;align-items:center;justify-content:center;gap:3px;height:18px;min-width:56px;white-space:nowrap;overflow:hidden;
+  padding:0 7px;background:var(--link);border-radius:6px;color:var(--bg);font-weight:650;line-height:1.2}
 .vq-range-tag>span{display:flex}
 .vq-range-tag b{display:inline-block;font-weight:inherit}
-.vq-range-control input{position:absolute;left:0;bottom:0;width:100%;height:28px;min-width:0;
-  appearance:none;-webkit-appearance:none;cursor:pointer;margin:0;padding:0;border:none;background:transparent;touch-action:pan-y}
-.vq-range-control input::-webkit-slider-runnable-track{height:6px;background:transparent;border:none}
-.vq-range-control input::-moz-range-track{height:6px;background:transparent;border:none}
-.vq-range-control input::-webkit-slider-thumb{-webkit-appearance:none;margin-top:-6px;box-sizing:border-box;
-  width:18px;height:18px;border-radius:50%;border:3px solid var(--accent);background:var(--panel);
-  box-shadow:0 1px 4px #0003,0 0 0 var(--halo-size,0px) var(--ring);transition:box-shadow .16s var(--ease)}
-.vq-range-control input::-moz-range-thumb{box-sizing:border-box;width:18px;height:18px;
-  border-radius:50%;border:3px solid var(--accent);background:var(--panel);
-  box-shadow:0 1px 4px #0003,0 0 0 var(--halo-size,0px) var(--ring);transition:box-shadow .16s var(--ease)}
+.vq-range-control:is(:hover,:focus-within) .vq-range-tag{opacity:1}
+.vq-range-control input{position:absolute;inset:0;width:100%;height:100%;min-width:0;cursor:pointer;
+  margin:0;padding:0;border:none;background:transparent;touch-action:pan-y;
+  --groove:linear-gradient(#172034 0 0);
+  --thumb:var(--groove) calc(50% - 3px) center/2px 10px no-repeat,
+    var(--groove) calc(50% + 3px) center/2px 10px no-repeat,
+    linear-gradient(color-mix(in srgb,var(--grip) 38%,white),var(--grip));
+  --glow:0 0 0 var(--halo-size,0px) var(--ring),0 0 12px color-mix(in srgb,var(--grip) 64%,transparent),0 1px 3px #0003}
+@media (forced-colors:none){
+  .vq-range-control input{appearance:none;-webkit-appearance:none}
+  .vq-range-control input::-webkit-slider-runnable-track{height:12px;background:transparent;border:none}
+  .vq-range-control input::-moz-range-track{height:12px;background:transparent;border:none}
+  .vq-range-control input::-webkit-slider-thumb{-webkit-appearance:none;margin-top:-7px;box-sizing:border-box;
+    width:36px;height:26px;border-radius:12px;border:1px solid var(--rim);background:var(--thumb);box-shadow:var(--glow);
+    transition:box-shadow var(--grip-time,0s) var(--ease)}
+  .vq-range-control input::-moz-range-thumb{box-sizing:border-box;
+    width:36px;height:26px;border-radius:12px;border:1px solid var(--rim);background:var(--thumb);box-shadow:var(--glow);
+    transition:box-shadow var(--grip-time,0s) var(--ease)}
+}
+@media (forced-colors:active){.vq-range-track{display:none}}
+@media (prefers-reduced-motion:no-preference){.vq-range-control{--grip-time:.16s}}
 .vq-range-control input:is(:hover,:focus-visible){--halo-size:3px}
 .vq-range-control input:active{--halo-size:5px;cursor:grabbing}
 .vq-range-control input:disabled{opacity:.6;cursor:default}
 @media (prefers-reduced-motion:no-preference){
   .vq-range-tag b{animation:vqAmountRoll .17s var(--ease)}
   @keyframes vqAmountRoll{from{transform:translateY(var(--roll));opacity:.57}to{transform:translateY(0);opacity:1}}
-  .vq-range-tag{transition:background-color .18s,color .18s}
-  .vq-range-control:is(:hover,:focus-within) .vq-range-tag{background:var(--link);color:var(--bg)}
+  .vq-range-tag{transition:opacity .14s var(--ease)}
 }
 @container vqapp (max-width:820px){
-  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) 118px auto;gap:8px 12px}
+  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) 118px auto;gap:16px 12px}
   .vq-budget-edit .vq-editor-title{grid-column:1/-1}
+  .vq-budget-edit .vq-editor-actions{border:0;padding:0}
 }
 @container vqapp (max-width:570px){
-  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) auto;gap:9px}
-  .vq-budget-range{grid-column:1/-1}
+  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:13px}
+  .vq-budget-range{grid-column:1/-1;margin-top:10px}
+  .vq-budget-edit .vq-editor-actions .vq-btn{padding-inline:9px}
 }
-@container vqapp (max-width:310px){
+@container vqapp (max-width:285px){
   .vq-budget-edit .vq-amount,.vq-budget-edit .vq-editor-actions{grid-column:1/-1}
 }
 .vq-confirm,.vq-sync-error{--near:var(--red);--far:var(--vq-e);--glyph:var(--red);
@@ -1414,7 +1630,7 @@ window.__ModuleLoader__.load({
 .vq-confirm{grid-column:1/-1}
 .vq-confirm .vq-editor-title{font-weight:500;flex-basis:250px}
 .vq-trow .vq-confirm{margin:0 0 4px}
-.vq-trow .vq-confirm.vq-timing{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--link);
+.vq-trow .vq-confirm.vq-timing,.vq-history-tools+.vq-confirm.vq-timing{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--link);
   margin:9px 0 4px;border-color:color-mix(in srgb,var(--link) 30%,var(--line))}
 .vq-timing .vq-editor-title{flex-basis:335px}
 .vq-timing .vq-editor-title strong{font-weight:580}
@@ -1457,6 +1673,13 @@ window.__ModuleLoader__.load({
 .vq-dialog-body{padding:18px var(--pad);display:flex;flex-direction:column;gap:15px;min-height:0;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding:14px}
 .vq-dialog-body > *{flex:none;min-width:0}
+.vq-follow-target{display:flex;gap:9px;align-items:baseline;font-size:13px;color:var(--ink-2)}
+.vq-follow-target>strong{color:var(--ink);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vq-follow-target>span{flex:none}
+.vq-follow-mode{display:flex;gap:4px;background:var(--panel-hi);border:1px solid var(--line);border-radius:12px;padding:4px}
+.vq-follow-mode .vq-btn{flex:1;min-width:0;padding:0 6px}
+.vq-follow-mode .vq-btn[aria-pressed=true]{background:var(--panel);color:var(--link);box-shadow:0 1px 4px #0002}
+.vq-follow-note{font-size:12px;line-height:1.5;margin:-7px 0 0;color:var(--amber,var(--ink-2))}
 .vq-composer{margin:0;padding:0 14px;background:color-mix(in srgb,var(--panel-hi) 60%,var(--panel));
   border:1px solid var(--line-2);border-radius:13px;transition:border-color .17s,box-shadow .17s}
 .vq-composer:focus-within{border-color:color-mix(in srgb,var(--link) 70%,var(--panel));
@@ -1474,14 +1697,11 @@ window.__ModuleLoader__.load({
 .vq-composer .vq-input{font-size:15px;font-weight:550;height:25px}
 .vq-composer .vq-textarea{font-size:13.5px;min-height:78px}
 .vq-attachments{padding:9px 0 11px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
-.vq-file-tools,.vq-file-controls,.vq-file-entry,.vq-file-label{display:flex;align-items:center;gap:6px}
+.vq-file-tools,.vq-file-label{display:flex;align-items:center;gap:6px}
 .vq-file-tools{justify-content:space-between;flex-wrap:wrap}
 .vq-file-tools .vq-link{height:28px;color:var(--link);font-size:12.5px;font-weight:550;padding:0 5px}
 .vq-file-tools .vq-link svg,.vq-file-label svg{width:15px;height:15px}
 .vq-file-label{font-weight:550}
-.vq-file-entry{margin-top:6px}
-.vq-file-entry .vq-input{min-width:0;flex:1;padding:5px 8px;height:32px;font-size:12.5px;font-weight:400}
-.vq-file-entry .vq-btn{height:32px;font-size:12.5px;flex:none;padding:0 10px}
 .vq-file-note{margin:5px 0 0;color:var(--ink-3);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .vq-files{display:grid;gap:5px;list-style:none;padding:0;margin:6px 0 0;min-width:0}
 .vq-files li{display:flex;gap:7px;align-items:center;min-width:0;padding:6px 8px;background:var(--control);
@@ -1493,8 +1713,14 @@ window.__ModuleLoader__.load({
 .vq-file-name small{font-size:11.5px;color:var(--ink-2);user-select:text;white-space:pre-wrap}
 .vq-files .vq-link{flex:none;justify-content:center;color:var(--ink-2);height:28px;width:28px;padding:0}
 .vq-files .vq-link:hover{color:var(--red)}
+.vq-files .vq-file-change{width:auto;color:var(--link);font-size:12px}
+.vq-files .vq-file-name .vq-file-invalid{color:var(--red);font-weight:600;white-space:normal}
+.vq-files li:has(.vq-file-invalid){border-color:var(--red)}
+.vq-file-actions,.vq-form-decisions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.vq-form-decisions{margin-top:5px}
+.vq-form-decisions .vq-link{font-size:12px;min-height:28px;color:var(--link);white-space:normal;text-align:start}
 .vq-detail .vq-files{margin-block:10px}
-.vq-attachments .vq-err{display:block;margin-top:5px}
+.vq-attachments .vq-err{display:flex;align-items:center;gap:6px;margin-top:5px}
 .vq-dialog :is(input,textarea)::placeholder{color:var(--ink-3);font-weight:400;opacity:1}
 
 .vq-field{display:block;min-width:0}
@@ -1642,12 +1868,30 @@ window.__ModuleLoader__.load({
 .vq-dialog-foot .vq-btn--primary:hover svg{animation:none;transform:translateX(2px)}
 
 
+.vq-loading{position:relative}
+.vq-loading>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.vq-loading-grid{display:grid;grid-template-columns:1.6fr 1fr;gap:14px}
+.vq-loading-grid>div{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);
+  padding:24px;min-height:clamp(150px,14cqw,200px)}
+.vq-loading i{display:block;height:12px;width:36%;border-radius:5px;background:var(--line-2)}
+.vq-loading-grid i:first-child{height:22px;width:28%;margin-bottom:14px}
+.vq-loading-rows{margin-top:24px}
+.vq-loading-rows>div{border-top:1px solid var(--line);padding:22px 16px;display:grid;gap:24px;grid-template-columns:1fr 5fr 1fr}
+.vq-loading-rows i{width:100%}
+.vq-loading-rows i:nth-child(2){width:64%}
+.vq-loading-rows div:nth-child(2) i:nth-child(2){width:45%}
+@container vqapp (max-width:760px){.vq-loading-grid{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:no-preference){
+  .vq-page[data-motion="full"] .vq-loading i{animation:vqRead 1.4s ease-in-out infinite alternate}
+  @keyframes vqRead{from{opacity:.48}to{opacity:1}}
+}
 /* ---- toast (§4.6) ---- */
 .vq-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:60;
   display:flex;align-items:center;gap:9px;padding:11px 15px;border-radius:11px;
   background:var(--panel);border:1px solid var(--line-2);box-shadow:var(--shadow-pop);
   font-size:12.5px;color:var(--ink);opacity:0;pointer-events:none;
   transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.vq-page .vq-toast{width:max-content;max-width:min(460px,calc(100% - 24px));overflow-wrap:anywhere;line-height:1.55}
 .vq-toast[data-show="true"]{opacity:1;transform:translate(-50%,0)}
 .vq-toast .vq-dot{width:6px;height:6px;background:var(--mint)}
 .vq-toast[data-tone="error"] .vq-dot{background:var(--red)}
@@ -1677,7 +1921,6 @@ window.__ModuleLoader__.load({
   .vq-charts{grid-template-columns:minmax(0,1fr)}
 }
 @container vqapp (max-width:660px){
-  .vq-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px 0}
   .vq-stat{gap:4px}
   .vq-budget{border-left:none;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:auto 1fr}
   .vq-money{justify-content:flex-end}
@@ -1688,8 +1931,7 @@ window.__ModuleLoader__.load({
   .vq-queue-title{display:none}
   .vq-tabs{width:100%}
   .vq-charts{gap:10px}
-  .vq-insight-foot{gap:6px 14px}
-  .vq-insight-foot span:last-child{margin-left:0}
+  .vq-chart-caption>span:last-child{margin-left:0}
   .vq-tabs .vq-tab{font-size:13px;padding:0 7px}
   .vq-foot-tools{justify-content:flex-start}
   .vq-editor{padding:12px;gap:10px}
@@ -1743,7 +1985,6 @@ window.__ModuleLoader__.load({
   .vq-trow > .vq-k-time{padding-left:4px}
   .vq-trow{grid-template-columns:fit-content(40%) minmax(0,1fr) auto}
   .vq-tabs .vq-tab{font-size:12px;padding:0 4px;gap:4px}
-  .vq-insights > summary .vq-warning{order:1;flex-basis:100%}
   .vq-tname{font-size:13px}
 }
 @container vqapp (max-width:390px){
@@ -1823,7 +2064,7 @@ window.__ModuleLoader__.load({
 .vq-topbar .vq-actions{gap:10px;flex-wrap:nowrap}
 .vq-appearance>summary{font-size:var(--unit);height:36px;border-radius:var(--r-md)}
 .vq-appearance,.vq-row-menu{position:relative}
-.vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary,.vq-window>summary{
+.vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary{
   list-style:none;cursor:pointer;color:var(--ink-2)}
 .vq-app summary::-webkit-details-marker{display:none}
 .vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary{
@@ -1834,10 +2075,45 @@ window.__ModuleLoader__.load({
 .vq-appearance>summary::after{margin-left:.55em}
 .vq-swatch{width:2em;height:1em;border-radius:1em;background:var(--spectrum);box-shadow:0 0 0 2px var(--menu),0 0 0 3px var(--line)}
 .vq-appearance>summary svg,.vq-manage>summary svg,.vq-day-title svg{width:1.05em;height:1.05em;transform:rotate(90deg)}
-.vq-appearance[open]>summary svg,.vq-manage[open]>summary svg,.vq-window[open] .vq-day-title svg{transform:rotate(-90deg)}
+.vq-appearance[open]>summary svg,.vq-manage[open]>summary svg,.vq-window-toggle[aria-expanded="true"] .vq-day-title svg{transform:rotate(-90deg)}
 .vq-picker{position:absolute;z-index:4;top:100%;right:0;display:grid;gap:3px;min-width:156px;padding:7px;border:1px solid var(--line);
   background:var(--menu);box-shadow:var(--shadow-pop);border-radius:13px}
-.vq-appearance .vq-picker{width:max-content;min-width:192px;max-width:calc(100vw - 32px)}
+.vq-appearance .vq-picker{width:222px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 86px);
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.vq-motion-options,.vq-alert-settings{border-top:1px solid var(--line);padding:7px 9px;font-size:13px}
+.vq-motion-options>span{display:block;color:var(--ink-2);margin-bottom:6px}
+.vq-motion-options>div{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:2px;border-radius:9px;
+  padding:3px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.vq-motion-options button{font:inherit;font-size:12px;padding:6px 0;border:0;background:none;color:var(--ink-2);
+  border-radius:6px;cursor:pointer}
+.vq-motion-options button:hover{background:var(--line)}
+.vq-motion-options button[aria-pressed=true]{background:var(--panel-hi);box-shadow:0 1px 4px #0002;color:var(--link);font-weight:650}
+.vq-picker .vq-alert-settings summary{display:flex;gap:10px;align-items:center;cursor:pointer;min-height:23px;font-size:14px;
+  color:var(--ink);padding-inline:3px}
+.vq-alert-settings summary>svg{margin-left:auto;transition:transform .16s}
+.vq-alert-settings[open] summary>svg{transform:rotate(90deg)}
+.vq-alert-settings[open] summary{margin-bottom:6px}
+.vq-alert-option{display:flex;align-items:center;justify-content:space-between;padding:6px 2px;cursor:pointer;gap:6px}
+.vq-alert-option:hover,.vq-picker .vq-alert-settings summary:hover{color:var(--link)}
+.vq-alert-option input{margin:0;flex:none;cursor:pointer;accent-color:var(--link);width:16px;height:16px}
+@media (forced-colors:none){
+  .vq-alert-option input{appearance:none;width:30px;height:17px;background:color-mix(in srgb,var(--ink) 28%,transparent);
+    border-radius:12px;padding:3px}
+  .vq-alert-option input::after{content:"";display:block;width:11px;height:11px;border-radius:50%;background:var(--panel);transition:translate .13s}
+  .vq-alert-option input:checked{background:var(--link)}
+  .vq-alert-option input:checked::after{translate:13px 0}
+}
+.vq-picker small{display:block;font-size:11px;margin-top:5px;line-height:1.45;color:var(--ink-3)}
+.vq-picker small[role=alert]{color:var(--amber)}
+.vq-picker .vq-system-motion{display:none}
+.vq-page .vq-wallet .vq-balance[data-budget=high] :is(span#vq-balance-label,strong),
+.vq-state[data-state=waiting],.vq-line[data-kind=waiting] .vq-line-caption{color:var(--amber)}
+.vq-page .vq-wallet .vq-balance[data-budget=limit] :is(span#vq-balance-label,strong),
+.vq-tag--failed,.vq-state[data-state=failed],.vq-line[data-kind=failed] .vq-line-caption{color:var(--red)}
+.vq-state[data-state=completed],.vq-line[data-kind=completed] .vq-line-caption{color:var(--mint)}
+.vq-line[data-kind=failed] .vq-node,.vq-tag--failed .vq-dot,.vq-state[data-state=failed] .vq-dot{background:var(--red)}
+.vq-line[data-kind=waiting] .vq-node,.vq-state[data-state=waiting] .vq-dot{background:var(--amber-dot)}
+.vq-line[data-kind=completed] .vq-node,.vq-state[data-state=completed] .vq-dot{background:var(--mint)}
 .vq-picker .vq-palettes{display:grid;gap:1px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .vq-picker .vq-palette,.vq-picker .vq-btn,.vq-picker .vq-link{justify-content:flex-start;gap:10px;padding:0 12px;min-height:36px;font-size:14px}
 .vq-picker .vq-palette span{width:28px;height:14px}
@@ -1846,11 +2122,29 @@ window.__ModuleLoader__.load({
   font-size:16px;line-height:1;font-weight:550}
 .vq-page .vq-topbar+.vq-msg,.vq-topbar+.vq-sync-error{margin:0 0 14px}
 
-/* Continuous landscape, with the full window readings available on demand. */
-.vq-page .vq-app .vq-grid{
-  grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start;gap:10px;
-  padding:26px clamp(13px,2.5cqw,27px) 55px}
+/* Keep scenery below the controls even when a translated heading needs an extra line. */
+.vq-overview{--inset:clamp(16px,2.25cqw,30px);--card-top:clamp(16px,1.55cqw,22px);
+  --figure:clamp(19px,1.96cqw,28px);--height:clamp(144px,14cqw,200px)}
+.vq-window{display:contents}
+.vq-grid .vq-scene{--art:clamp(42px,3.8cqw,54px);--moon-x:76%}
+.vq-overview button{padding:0;cursor:pointer;font:inherit;text-align:left;background:transparent;
+  color:var(--ink-2);border:none;min-width:0;overflow-wrap:anywhere}
+.vq-page .vq-overview button:enabled:active{transform:none}
+.vq-grid .vq-window-toggle{display:flex;min-height:var(--height);justify-content:space-between;gap:10px;border-radius:inherit;
+  padding:var(--card-top) var(--inset) max(60px,calc(var(--height) * .46));align-items:flex-start;outline-offset:-3px}
+.vq-window-info{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-width:0;max-width:62%}
+.vq-window-status{display:flex;align-items:center;gap:8px;color:var(--amber);font-weight:600;font-size:clamp(14px,1.16cqw,16px)}
+.vq-window-status .vq-dot{background:currentColor}
+.vq-window-status[data-inside="true"]{color:var(--mint)}
+.vq-window-range{flex-basis:100%;font-size:clamp(14px,1.1cqw,16px);line-height:1.5}
+.vq-zone{white-space:nowrap}
+.vq-window-clock{flex:none;max-width:38%;text-align:right;line-height:1.5;padding-top:2px}
+.vq-window-clock,.vq-wallet button{font-size:clamp(13px,1.07cqw,15px)}
+.vq-window-clock strong{display:block;font-size:clamp(16px,1.5cqw,21px);color:var(--ink);margin-top:1px;line-height:1.35}
 .vq-grid .vq-scene .vq-lights{height:calc(var(--art) * 1.95)}
+.vq-reflection{transform-box:fill-box;transform-origin:center}
+.vq-bloom{position:absolute;bottom:0;left:0;width:100%;height:var(--art);opacity:0;
+  background:radial-gradient(ellipse 62% 100% at 50% 100%,var(--accent),transparent)}
 .vq-page[data-theme="light"] .vq-grid .vq-scene[data-scene="aurora"]{
   --rock:#9bb1ef;--ice:#fff;--range:#b7ceff;--ridge:#98aee8;
   background:radial-gradient(ellipse 48% 65% at 62% 98%,#a6c5ff9c,transparent),linear-gradient(120deg,#f4f6ff,#e1eaff 58%,#f3f2ff)}
@@ -1860,20 +2154,42 @@ window.__ModuleLoader__.load({
     radial-gradient(ellipse 36% 16% at 55% 56%,color-mix(in srgb,var(--blue) 55%,transparent),transparent),
     radial-gradient(ellipse 30% 15% at 68% 61%,color-mix(in srgb,var(--violet) 29%,transparent),transparent);
   transform:skewY(-13deg);filter:blur(4px)}
-.vq-window{min-width:0;grid-column:1/-1;grid-row:1}
-.vq-window>summary{width:60%;font-size:var(--unit);overflow-wrap:anywhere}
-.vq-window .vq-zone{white-space:nowrap}
-.vq-day-title,.vq-balance strong{display:block;color:var(--ink);font-size:23px;font-weight:700;line-height:1.3;letter-spacing:-.025em}
-.vq-day-title{margin-bottom:.15em}
+.vq-day-title,.vq-balance strong,.vq-spent strong{display:block;color:var(--ink);font-size:var(--figure);
+  font-weight:700;line-height:1.3;letter-spacing:-.025em}
 .vq-day-title svg{width:.52em;height:.52em;margin-left:.21em;color:var(--ink-3);vertical-align:middle}
-.vq-window>summary:hover .vq-day-title,.vq-appearance>summary:hover,.vq-balance:hover>span,.vq-manage>summary:hover{color:var(--link)}
-.vq-window .vq-hero{grid-template-columns:1fr 1fr 1.1fr;margin-top:16px;padding:14px 0;background:var(--glass);border-radius:12px}
-.vq-grid .vq-balance{grid-column:2;grid-row:1;justify-self:end;position:relative;max-width:100%;border:0;cursor:pointer;
-  background:transparent;color:var(--ink-2);font:inherit;font-size:var(--unit);text-align:right;overflow-wrap:anywhere;padding:.25em 0 0}
-.vq-balance>span{display:flex;align-items:center;justify-content:flex-end;gap:.35em}
+.vq-window-toggle:hover .vq-day-title,.vq-appearance>summary:hover,.vq-balance:hover>span,.vq-manage>summary:hover,
+.vq-usage-toggle:hover .vq-spent strong{color:var(--link)}
+.vq-wallet{--wallet-bottom:14px;display:grid;isolation:isolate;min-width:0;min-height:var(--height);border-radius:var(--r-card);
+  grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);grid-template-rows:auto minmax(46px,1fr) auto;
+  background:color-mix(in srgb,var(--vq-b) 8%,var(--panel));--curve:var(--link);
+  padding:var(--card-top) clamp(15px,2cqw,26px) var(--wallet-bottom)}
+.vq-page[data-palette="island"] .vq-wallet{--curve:color-mix(in srgb,var(--link) 65%,var(--vq-c))}
+.vq-page[data-palette="aurora"] .vq-wallet{--curve:color-mix(in srgb,var(--accent-alt) 60%,var(--accent))}
+.vq-wallet .vq-balance{grid-area:1/1;align-self:start;z-index:1;padding-right:10px}
+.vq-balance>span{display:flex;align-items:center;gap:.35em}
 .vq-balance>span svg{order:-1;width:1em;height:1em;flex:none}
-.vq-balance strong{color:color-mix(in srgb,var(--link) 70%,var(--ink));margin-top:.06em}
+.vq-balance strong,.vq-spent strong{margin-top:4px}
 .vq-balance strong[data-empty="true"]{font-size:1.1em;margin-top:.35em}
+.vq-usage-toggle{grid-area:1/1/-1/-1;display:grid;position:relative;grid-template-columns:subgrid;grid-template-rows:subgrid}
+.vq-spent{grid-area:1/2;align-self:start;padding-left:clamp(12px,2cqw,30px);border-left:1px solid var(--line-2)}
+.vq-spent strong{display:flex;align-items:center;gap:6px;color:var(--link)}
+.vq-spent svg{flex:none;color:var(--ink-3);transition:transform .2s var(--ease)}
+.vq-usage-toggle[aria-expanded="true"] .vq-spent svg{transform:rotate(90deg)}
+.vq-week{grid-area:3/1/4/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;color:var(--ink)}
+.vq-wallet:has(.vq-panorama[data-drawn]) .vq-week{text-shadow:0 1px 3px var(--scene-sky)}
+.vq-week strong{font-weight:550}
+.vq-usage-toggle:not(:has(.vq-trend)) .vq-week{justify-content:space-between}
+.vq-trend{grid-area:2/1/3/-1;position:absolute;inset:0;width:100%;height:100%;overflow:visible;
+  color:var(--curve);pointer-events:none;filter:drop-shadow(0 1px 2px #01142a94)}
+.vq-page[data-theme="light"] .vq-trend{color:var(--link);filter:drop-shadow(0 1px 2px #fff9)}
+.vq-page[data-palette="island"] .vq-trend{grid-row:2/4;
+  height:clamp(28px,calc(100% + var(--wallet-bottom) - var(--sea-offset,40px)),100%)}
+.vq-trend path:last-child{stroke:var(--ink);filter:drop-shadow(0 0 3px currentColor)}
+.vq-overview+.vq-pricing-source{margin-top:8px}
+.vq-digit{display:inline-block;vertical-align:bottom;overflow:clip}
+.vq-digit>span{display:block;position:relative}
+.vq-digit>span[data-was]::before{content:attr(data-was) / "";position:absolute;left:0;top:100%;pointer-events:none}
+.vq-digit>span[data-rise]::before{top:-100%}
 
 /* The two views use the same navigation baseline. */
 .vq-layout,.vq-queue{margin-top:var(--gap)}
@@ -1882,6 +2198,24 @@ window.__ModuleLoader__.load({
 .vq-layout .vq-viewbar{grid-area:views}
 .vq-viewbar,.vq-views,.vq-jumps{display:flex;gap:10px;align-items:center}
 .vq-viewbar{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--rule)}
+.vq-find{display:flex;align-items:center;flex:0 1 22em;margin:0 0 .56em auto;min-width:0;gap:.5em;
+  border:1px solid var(--rule);border-radius:.65em;background:var(--panel-hi);padding:0 .7em;
+  font-size:max(12px,.92em);color:var(--ink-3)}
+.vq-find:focus-within{border-color:var(--link)}
+.vq-find svg{flex:none}
+.vq-find input{min-width:0;flex:1;margin:0;padding:0;border:none;background:none;color:var(--ink);font:inherit;
+  height:max(32px,2.2em);appearance:none}
+.vq-find input:focus-visible{outline:none}
+.vq-find input::placeholder{color:var(--ink-3)}
+.vq-find input::-webkit-search-cancel-button{display:none}
+.vq-find button{display:grid;place-items:center;cursor:pointer;border:0;padding:6px;margin-right:-5px;
+  appearance:none;background:none;color:var(--ink-2);border-radius:5px}
+.vq-find button:hover{color:var(--link);background:var(--selected)}
+.vq-find span{white-space:nowrap;color:var(--link)}
+.vq-viewbar{container:vqviews/inline-size}
+@container vqviews (max-width:750px){
+  .vq-find{order:3;flex:1 1 100%;margin:0 0 8px}
+}
 .vq-views{gap:24px}
 .vq-views button{position:relative;cursor:pointer;appearance:none;background:none;font:inherit;font-size:var(--title);font-weight:500;
   line-height:1.45;color:var(--ink-2);border:0;padding:.05em .1em .6em}
@@ -1900,6 +2234,8 @@ window.__ModuleLoader__.load({
 
 /* Ordered list, fixed time column and one shared spine. */
 .vq-track{grid-area:track;--time:88px;--rail:40px;--node:12px}
+.vq-tbody{position:relative}
+.vq-line time,.vq-k-time{border-radius:.42em}
 .vq-track ol{position:relative;margin:var(--gap) 0;padding:0;list-style:none;isolation:isolate}
 .vq-track ol::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--time) + var(--rail) / 2 - .8px);
   width:1.6px;background:var(--accent);opacity:.82}
@@ -1911,7 +2247,10 @@ window.__ModuleLoader__.load({
 .vq-line[data-selected="true"][data-kind="review"]::before{background:var(--notice);box-shadow:inset 4px 0 var(--amber-dot)}
 .vq-line time{text-align:right;padding-right:17%;color:var(--ink);font-size:16px;font-weight:600;line-height:1.18;overflow-wrap:anywhere}
 .vq-node{width:var(--node);height:var(--node);border-radius:50%;justify-self:center;display:grid;place-content:center;
-  background:var(--accent);color:var(--amber-dot);box-shadow:0 0 0 3px var(--bg)}
+  position:relative;background:var(--accent);color:var(--amber-dot);box-shadow:0 0 0 3px var(--bg)}
+.vq-node>i{position:absolute;inset:-1px;opacity:0;border-radius:50%;pointer-events:none;color:var(--accent);
+  border:1px solid currentColor;background:color-mix(in srgb,currentColor 21%,transparent)}
+.vq-line[data-kind="running"] .vq-node>i{color:var(--mint-dot)}
 .vq-line[data-kind="running"] .vq-node{background:var(--mint-dot);box-shadow:0 0 0 5px color-mix(in srgb,var(--mint-dot) 24%,var(--bg))}
 .vq-line:is([data-kind="pending"],[data-kind="paused"],[data-kind="loading"]) .vq-node{background:var(--ink-3)}
 .vq-line[data-kind="review"] .vq-node{width:calc(var(--node)*1.5);height:calc(var(--node)*1.5);background:var(--bg)}
@@ -1971,7 +2310,7 @@ window.__ModuleLoader__.load({
 .vq-inspector .vq-inspect .vq-link--danger{font-size:max(13px,.88em);color:var(--red)}
 
 /* List, secondary filters, queue management and shared usage summary */
-.vq-queue-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;padding:0;border:0}
+.vq-queue-title,#vq-insights-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;margin:0;padding:0;border:0}
 .vq-queue .vq-queue-head{justify-content:space-between;padding:1.12em 0 .8em;gap:6px 14px;font-size:var(--unit);border-bottom-color:var(--rule)}
 .vq-queue .vq-tabs{width:auto;display:flex;gap:.75em;min-height:0}
 .vq-queue .vq-tabs::after{content:none}
@@ -1982,7 +2321,7 @@ window.__ModuleLoader__.load({
 .vq-queue .vq-state{font-size:inherit;padding:.3em .48em}
 .vq-queue .vq-state svg{width:1.18em;height:1.18em}
 .vq-queue .vq-state[data-state="review"]{font-weight:600}
-.vq-queue .vq-tbody .vq-trow[data-review="true"]::before{transform:none;opacity:1;background:var(--amber-dot);top:16%;bottom:16%;max-height:60px}
+.vq-queue .vq-tbody .vq-trow[data-review="true"]::before{transform:none;opacity:1;background:var(--amber-dot)}
 .vq-queue .vq-trow:has(.vq-row-menu[open]){z-index:3}
 .vq-name-stack{min-width:0;display:grid;text-align:left}
 .vq-name-stack small{color:var(--ink-2);font-size:max(12px,.95em)}
@@ -2016,9 +2355,9 @@ window.__ModuleLoader__.load({
 .vq-app>.vq-insights{border-top:1px solid var(--rule);padding-top:.48em;margin:var(--gap) 0 0;font-size:var(--unit)}
 .vq-app>.vq-insights>summary{font-size:14px;font-weight:600;color:var(--ink);gap:.55em}
 .vq-app>.vq-insights>summary>.vq-chev{width:1.05em;height:1.05em}
-.vq-app>.vq-insights>summary .vq-foot-side{margin-left:auto;font-size:12px;font-weight:400;color:var(--ink-2)}
-.vq-app>.vq-insights .vq-hero-date{font-size:13px;margin:8px 0}
-.vq-app>.vq-insights .vq-charts{font-size:13px}
+.vq-app>.vq-foot-side{justify-content:flex-end;border-top:1px solid var(--rule);margin-top:var(--gap);
+  font-size:12px;color:var(--ink-2);padding:13px 4px 0}
+#vq-usage-detail{font-size:var(--unit);margin:clamp(10px,1.05cqw,16px) 0 0}
 @container vqapp (min-width:761px){
   .vq-queue .vq-trow{grid-template-columns:minmax(0,2.12fr) minmax(112px,1fr) minmax(90px,1fr) minmax(92px,.86fr) minmax(146px,.94fr);
     padding:3px 12px;min-height:53px}
@@ -2026,6 +2365,10 @@ window.__ModuleLoader__.load({
 }
 
 @container vqapp (max-width:960px){
+  .vq-window-range,.vq-window-status{font-size:13px}
+  .vq-window-info{column-gap:10px}
+  .vq-window .vq-zone{display:none}
+  .vq-wallet{padding-inline:16px}
   .vq-layout[data-inspecting="true"]{grid-template-columns:minmax(0,1fr) 284px}
   .vq-layout .vq-inspector{padding-left:2.3cqw}
   .vq-line-title{padding-inline:.26em}
@@ -2039,8 +2382,8 @@ window.__ModuleLoader__.load({
   .vq-layout[data-inspecting="true"]{grid-template-columns:100%;grid-template-areas:"views" "track" "inspector";grid-template-rows:auto auto auto}
   .vq-layout .vq-inspector{border-left:0;border-top:1px solid var(--rule);padding:var(--gap) 0 0}
   .vq-inspector>section{position:relative;top:auto}
-  .vq-page .vq-app .vq-grid{padding-block:20px 44px}
-  .vq-day-title,.vq-balance strong{font-size:21px}
+  .vq-overview{grid-template-columns:minmax(0,1fr);--height:128px;--figure:20px;--card-top:14px}
+  .vq-wallet{--wallet-bottom:10px;min-height:112px;grid-template-rows:auto minmax(36px,1fr) auto}
   .vq-verify .vq-btn{max-width:360px}
   .vq-queue .vq-row-actions{justify-content:flex-end}
   .vq-window .vq-hero{grid-template-columns:1fr 1fr;gap:12px 0}
@@ -2063,7 +2406,7 @@ window.__ModuleLoader__.load({
   .vq-queue .vq-trow>.vq-task{gap:.45em}
   .vq-queue .vq-trow>.vq-row-actions>.vq-link:has(svg){font-size:13px;gap:.25em;padding:0 .3em}
   .vq-window .vq-hero .vq-stat+.vq-stat{border-left:0}
-  .vq-window .vq-hero{display:grid;grid-template-columns:1fr}
+  .vq-window .vq-hero{grid-template-columns:1fr}
   .vq-window .vq-hero .vq-stat{padding:0 14px}
   .vq-topbar .vq-actions{gap:5px}
   .vq-topbar .vq-h1{font-size:18px;gap:6px}
@@ -2072,7 +2415,7 @@ window.__ModuleLoader__.load({
   .vq-viewbar{gap:5px 10px}
   .vq-jumps svg:last-child{display:none}
   .vq-views{gap:14px}
-  .vq-app>.vq-insights>summary .vq-foot-side{gap:4px;font-size:12px}
+  .vq-app>.vq-foot-side{gap:4px 10px}
   .vq-queue .vq-tabs{gap:3px}
 }
 @container vqapp (max-width:455px){
@@ -2085,11 +2428,12 @@ window.__ModuleLoader__.load({
   .vq-topbar .vq-h1{font-size:16px}
   .vq-topbar .vq-actions>.vq-btn--primary{padding-inline:9px;gap:3px}
   .vq-topbar .vq-actions>.vq-btn--icon{width:26px}
-  .vq-page .vq-app .vq-grid{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);padding-inline:12px}
-  .vq-window>summary{width:54%;font-size:12px}
-  .vq-day-title,.vq-balance strong{font-size:18px}
-  .vq-grid .vq-balance{font-size:12px}
-  .vq-grid .vq-balance strong[data-empty="true"]{font-size:13px}
+  .vq-overview{--figure:18px;--inset:12px}
+  .vq-overview button,.vq-window-status,.vq-window-range,.vq-window-clock{font-size:12px}
+  .vq-window-info{gap:3px 9px}
+  .vq-window-clock strong{font-size:15px}
+  .vq-wallet{padding-inline:12px}
+  .vq-balance strong[data-empty="true"]{font-size:13px}
   .vq-track{--time:76px;--rail:29px;--node:11px}
   .vq-track .vq-line{grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;min-height:62px}
   .vq-now span{font-size:12px}
@@ -2098,7 +2442,6 @@ window.__ModuleLoader__.load({
   .vq-track .vq-line>.vq-link{font-size:12px;gap:2px;padding-inline:1px;min-height:34px}
   .vq-track .vq-line>.vq-link svg{display:none}
   .vq-track .vq-line time{padding-right:6%;font-size:14px}
-  .vq-app>.vq-insights>summary .vq-foot-side{margin-left:0;flex-basis:100%;padding-left:22px}
   .vq-line[data-kind="review"] .vq-node{box-shadow:0 0 0 1px var(--bg)}
 }
 @container vqapp (max-width:350px){
@@ -2121,14 +2464,117 @@ window.__ModuleLoader__.load({
 @media(max-height:800px){
   .vq-app{padding-bottom:24px}
   @container vqapp (min-width:761px){
-    .vq-page .vq-app .vq-grid{padding-block:16px 43px}
+    .vq-overview{--card-top:14px;--height:144px}
+    .vq-wallet{--wallet-bottom:10px}
     .vq-track ol{margin-block:10px}
     .vq-layout,.vq-app>.vq-insights{margin-top:12px}
     .vq-layout .vq-inspector{padding-bottom:12px}
     .vq-layout .vq-line{min-height:58px}
   }
 }
+/* A delivered session keeps one summary line and one place for the details. */
+.vq-queue .vq-trow[data-session-detail]{
+  grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:"task status cost actions";
+  padding:10px 14px 6px;gap:5px clamp(14px,2.2cqw,32px)}
+.vq-trow[data-session-detail]>.vq-task{grid-area:task}
+.vq-trow[data-session-detail]>.vq-k-status{grid-area:status;min-width:0}
+.vq-trow[data-session-detail]>.vq-cell.vq-k-cost{grid-area:cost;display:block;font-weight:600;color:var(--ink)}
+.vq-trow[data-session-detail]>.vq-row-actions{grid-area:actions;justify-self:end;gap:.65em}
+.vq-trow[data-session-detail]>.vq-detail{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:0 8px 0 1.73em}
+.vq-trow[data-session-detail]>.vq-detail>*{flex:1 1 100%;min-width:0;margin:0}
+.vq-trow[data-session-detail]>.vq-detail>.vq-receipt-note{flex:1 1 220px;color:var(--ink-3)}
+.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions{flex:0 0 auto;margin-left:auto}
+.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions .vq-btn{gap:4px;padding-inline:5px;font-size:12px}
+.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions svg{transition:transform .2s var(--ease)}
+.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions [aria-expanded="true"] svg{transform:rotate(90deg)}
+.vq-session-facts{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(180px,1fr);
+  gap:8px clamp(18px,3cqw,48px);border-block:1px solid var(--line);padding:13px 0;line-height:1.55}
+.vq-session-facts dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;align-content:start;margin:0}
+.vq-session-facts dl:only-child{grid-column:1/-1}
+.vq-session-facts dl>div{display:grid;grid-column:1/-1;grid-template-columns:subgrid}
+.vq-session-facts dt{color:var(--ink-3);font-size:12px;line-height:1.68}
+.vq-session-facts dd{margin:0;color:var(--ink);overflow-wrap:anywhere;text-wrap:balance}
+@container vqapp (max-width:760px){
+  .vq-queue .vq-trow[data-session-detail]{grid-template-columns:auto auto minmax(0,1fr);
+    grid-template-areas:"task task task" "status cost actions";gap:4px 12px}
+  .vq-trow[data-session-detail]>.vq-detail{padding:0 3px}
+}
+@container vqapp (max-width:620px){
+  .vq-session-facts{grid-template-columns:minmax(0,1fr);gap:7px}
+  .vq-session-facts dl{grid-template-columns:min(34%,9em) minmax(0,1fr);gap:7px 10px}
+}
+@container vqapp (max-width:375px){
+  .vq-queue .vq-trow[data-session-detail]{grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"task task" "status actions" "cost actions";padding:10px 12px;gap:3px 6px}
+  .vq-trow[data-session-detail]>.vq-detail{padding:6px 0 0;gap:7px}
+  .vq-session-facts dl{grid-template-columns:28% minmax(0,1fr);overflow-wrap:anywhere}
+}
+.vq-queue .vq-tbody .vq-trow:is(.is-open,[data-review="true"]){padding-left:20px}
+.vq-queue .vq-tabs{flex-wrap:wrap}
+.vq-history-tools{display:flex;align-items:center;gap:.35em .55em;flex-wrap:wrap;padding:.65em 0;color:var(--ink-2);
+  font-size:max(12px,.93em);border-bottom:1px solid var(--rule)}
+.vq-history-tools .vq-link{min-height:32px;height:auto;font:inherit}
+.vq-history-tools .vq-link:not(.vq-link--danger){color:var(--link)}
+.vq-history-tools .vq-link--danger{color:var(--red)}
+.vq-history-tools .vq-link:last-of-type{margin-left:auto}
+.vq-history-tools small{font-size:inherit;color:var(--ink-3)}
+.vq-history-tools strong{font-variant-numeric:tabular-nums;color:var(--ink)}
+.vq-queue .vq-tbody .vq-trow[data-selecting],.vq-queue .vq-table:has([data-selecting]) .vq-thead{padding-left:44px}
+.vq-queue .vq-trow[data-selecting]:has(.vq-select-record input:checked){background:var(--selected)}
+.vq-select-record{display:grid;place-items:center;position:absolute;inset:0 auto auto 5px;width:36px;height:48px}
+.vq-select-record input{margin:0;cursor:pointer;height:17px;width:17px;accent-color:var(--link)}
+.vq-select-record input:disabled{cursor:default;opacity:.42}
+.vq-select-record:has(:enabled){cursor:pointer}
+/* Paint above the scenery. The mask leaves chart tips, menus and focus rings unclipped. */
+.vq-sweep{display:none}
+:is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-budget-edit,.vq-trow.is-open){
+  position:relative;box-shadow:var(--card-shadow)}
+@supports (mask-composite:exclude){
+  @media (forced-colors:none){
+    :is(.vq-hero,.vq-chart,.vq-editor.vq-budget-edit){border-color:transparent;--edge-inset:-1px}
+    :is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-budget-edit,.vq-trow.is-open,.vq-window-toggle)::after,
+    .vq-sweep{
+      content:"";position:absolute;inset:var(--edge-inset,0);border-radius:inherit;
+      pointer-events:none;z-index:2;padding:1px;background:var(--card-edge);
+      mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+    .vq-grid .vq-window-toggle::after{opacity:0;z-index:3;border-radius:var(--r-card);
+      background:radial-gradient(ellipse 120px 90px at var(--shine-at,50% 0),var(--accent) 2%,
+        color-mix(in srgb,var(--accent) 52%,transparent) 41%,transparent 96%);
+      transition:opacity .15s ease-out}
+    @media (prefers-reduced-motion:no-preference){
+      .vq-grid .vq-window-toggle[data-shine]::after{opacity:.95}
+      @supports (offset-path:inset(0 round 10px)){
+        .vq-sweep{display:block;overflow:hidden;padding:1.5px;background:none;border-radius:var(--r-md)}
+        .vq-line .vq-sweep{inset:3px -.5em 3px var(--time);border-radius:.7em}
+        .vq-sweep::before{content:"";position:absolute;opacity:0;
+          width:clamp(110px,18%,210px);height:46px;offset-path:inset(0 round var(--r-md));offset-rotate:auto;
+          background:radial-gradient(ellipse closest-side,var(--mint) 4%,var(--mint-dot) 25%,
+            color-mix(in srgb,var(--vq-b) 60%,transparent) 65%,transparent)}
+      }
+    }
+  }
+}
+/* Mount the inspector once. Changing the selection only replaces its contents. */
+@media (prefers-reduced-motion:no-preference){
+  .vq-line[data-selected="true"][data-kind="review"]::before{animation:vqSelect .18s var(--ease)}
+  .vq-inspector:has(.vq-review-card){animation:vqInspect .21s .04s var(--ease) backwards}
+  .vq-inspector .vq-review-card{animation:vqReason .19s .13s var(--ease) backwards}
+  @keyframes vqSelect{from{opacity:0;clip-path:inset(0 95% 0 0)}to{opacity:1;clip-path:inset(0)}}
+  @keyframes vqInspect{from{opacity:0;translate:var(--vq-enter,10px 0)}to{opacity:1;translate:0 0}}
+  @keyframes vqReason{from{opacity:.4;translate:0 3px}to{opacity:1;translate:0 0}}
+  @container vqapp (max-width:760px){.vq-inspector{--vq-enter:0 8px}}
+}
+.vq-page[data-motion=simple] :is(.vq-sweep,.vq-running,.vq-dialog-head .vq-land,.vq-range-tag b,.vq-sb),
+.vq-page[data-motion=simple] .vq-detail{animation:none!important}
+.vq-page[data-motion=simple] *{transition-duration:.1s!important;animation-duration:.13s!important}
+.vq-page[data-motion=simple] .vq-spin{animation-duration:.8s!important}
+.vq-page[data-motion=off],.vq-page[data-motion=off] *,.vq-page[data-motion=off] *::before,.vq-page[data-motion=off] *::after{
+  transition:none!important;animation:none!important;scroll-behavior:auto!important}
+.vq-page[data-motion=off] .vq-choice .vq-select::picker(select){animation:none!important}
+.vq-page[data-motion=off] :is(.vq-palette:hover span,.vq-h1:hover .vq-mark,button:enabled:active){transform:none}
 @media (prefers-reduced-motion:reduce){
+  .vq-picker .vq-system-motion{display:block}
+  .vq-page[data-motion] *{transition:none!important;animation:none!important}
   .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
   .vq-grid:hover :is(.vq-ripples,.vq-lights),.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
@@ -2207,6 +2653,16 @@ window.__ModuleLoader__.load({
     }
     function moneySymbol(currency) {
       return currency === 'cny' ? '¥' : '$'
+    }
+
+    // A rounded display must not imply a zero balance or an exhausted cap.
+    function budgetMoney(value, currency, cap) {
+      const symbol = moneySymbol(currency)
+      const text = money(value, currency)
+      if (value > 0 && text === '0.00') return '<' + symbol + '0.01'
+      if (value < cap && text === money(cap, currency) &&
+          value * (currency === 'cny' ? CNY_PER_USD : 1) < Number(text)) return '<' + symbol + text
+      return symbol + text
     }
 
     /** `18:00` for a parsed clock, `--:--` when the Host gave nothing usable. */
@@ -2422,7 +2878,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function requestJson(path, init) {
+    async function fetchPanelJson(path, init) {
       const { timeoutMs, onPartial, ...rest } = init || {}
       const options = { credentials: 'same-origin', ...rest }
       if (onPartial && typeof TextDecoder === 'function' && typeof ReadableStream === 'function') {
@@ -2596,6 +3052,7 @@ window.__ModuleLoader__.load({
     const IconInfo = icon(['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'M12 11v5M12 7.5v.2'])
     const IconTick = icon(['m4.5 12.5 5 5 10-11'])
     const IconQueue = icon(['M4 6h16M4 12h8M4 18h6M17.5 12v8m-4-4h8'])
+    const IconDuplicate = icon(['M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2ZM16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1'])
     const IconBars = icon(['M5 18v-5M12 18V5M19 18v-8'])
     const IconTiers = icon(['M2 13h4l4-8 4 14 4-9 2 3h2'])
     const IconArrow = icon(['M4 12h15m-6-6 6 6-6 6'])
@@ -2670,19 +3127,22 @@ window.__ModuleLoader__.load({
         }
         return null
       }
+      if (item.receipt?.state === 'waiting') return { kind: 'waiting', reason: 'waiting' }
       if (item.executionActive || item.receipt?.state === 'running') return { kind: 'running' }
       if (!sent) return { kind: 'review', reason: 'missing' }
       if (pendingCosts && !item.receipt) return { kind: 'loading' }
       const kind = item.receipt?.state
-      if (kind === 'pending' || kind === 'done') return { kind, reason: kind }
+      if (['pending', 'done', 'completed', 'failed'].includes(kind)) return { kind, reason: kind }
       const age = now - Date.parse(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt)
       if (age >= 0 && age < 60_000) return { kind: 'pending', reason: 'syncing' }
+      if (kind === 'notFound') return { kind, reason: kind }
       return { kind: 'review', reason: 'unknown' }
     }
 
     function StatusTag(props) {
       const { status, activity, t } = props
-      const tone = activity === 'running' ? 'mint' : activity === 'review' ? 'amber'
+      const tone = activity === 'failed' ? 'failed' : activity === 'running' || activity === 'completed' ? 'mint'
+        : activity === 'review' || activity === 'waiting' ? 'amber'
         : activity || status === 'paused' ? 'muted' : 'waiting'
       const label = (activity === 'review' && t.reviewReasons[props.reason]) ||
         t.activity[activity] || (status === 'paused' ? t.statusPaused : t.statusActive)
@@ -2918,7 +3378,7 @@ window.__ModuleLoader__.load({
             hint ? h('span', { className: 'vq-choice-hint' }, hint) : null),
           h(IconChevron, { size: 15, className: 'vq-choice-chevron' })),
         h('select', {
-          className: 'vq-select', 'aria-label': label, title,
+          className: 'vq-select', 'aria-label': label, title, disabled: props.disabled,
           'aria-description': secondary || undefined,
           value, onChange: event => onChange(event.target.value),
         },
@@ -2975,11 +3435,11 @@ window.__ModuleLoader__.load({
       const inherit = label => ({ value: '', name: label ? t.configuredChoice(label) : t.followHost })
       return h('div', { className: 'vq-identity-fields' },
         h(Select, {
-          kind: 'model', label: t.modelLabel, value: model, onChange: onModel,
+          kind: 'model', label: t.modelLabel, value: model, onChange: onModel, disabled: props.busy,
           options: [inherit(modelText(t, props.defaults?.model)), ...modelGroups(t, modelOptions)], fallback: modelText(t, model),
         }),
         h(Select, {
-          kind: 'permission', label: t.permissionLabel, value: permission, onChange: onPermission,
+          kind: 'permission', label: t.permissionLabel, value: permission, onChange: onPermission, disabled: props.busy,
           options: [inherit(permissionText(t, props.defaults?.permission)), ...permissionChoices(t, permissionOptions)], fallback: permissionText(t, permission),
         }),
         h(EffortPicker, props))
@@ -3005,10 +3465,19 @@ window.__ModuleLoader__.load({
         const stamp = new Date(day * DAY_MS)
         buckets.push({ key: day, date: stamp.toISOString().slice(0, 10), dayOfMonth: stamp.getUTCDate(), total: 0, isToday: offset === 0 })
       }
+      // Older hosts may repeat the cumulative session bill on every delivery.
+      // Select the most recent one before assigning it to a local day.
+      const latest = new Map()
       for (const item of Array.isArray(items) ? items : []) {
-        if (!item || item.status !== 'ended') continue
+        if (!item || item.status !== 'ended' || item.receipt?.sharedCost) continue
         const when = parseLocal(item.delivery?.deliveredAtLocal ?? item.receipt?.finishedAtLocal)
         if (!when) continue
+        const id = item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId || item
+        const at = Date.parse(item.delivery?.deliveredAt ?? item.lastDelivery?.deliveredAt) || clockMs(when)
+        if (latest.get(id)?.at > at) continue
+        latest.set(id, { item, when, at })
+      }
+      for (const { item, when } of latest.values()) {
         const bucket = buckets.find(entry => entry.key === dayNumber(when))
         if (!bucket) continue
         const cost = hostNumber(item.receipt?.costUsd)
@@ -3037,6 +3506,7 @@ window.__ModuleLoader__.load({
       const ranges = priceRanges(info, now)
       const summary = t.bandSummary(ranges.map(range => tierLabel(t, range)).join(t.specJoin))
       const rows = scheduleRows(t, info?.windows, now)
+      const today = t.dateLine(t.weekdayNames[new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay()], now.mo, now.d)
       const hasWindows = Array.isArray(info?.windows) && info.windows.length > 0
       const zone = info?.windowZone || info?.timeZone
       const position = percent.toFixed(2) + '%'
@@ -3044,6 +3514,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'vq-chart vq-band-block', 'aria-label': t.bandTitle },
         h('div', { className: 'vq-chart-head' },
           h('h3', null, h(IconTiers, { size: 17 }), t.bandTitle),
+          h('span', { className: 'vq-hero-date' }, today),
           h('span', { className: 'vq-legend' },
             h('span', null, h('i', { className: 'vq-swatch' }), t.valley),
             h('span', null, h('i', { className: 'vq-swatch is-peak' }), t.peak))),
@@ -3067,7 +3538,8 @@ window.__ModuleLoader__.load({
         hasWindows ? h('div', { className: 'vq-chart-caption' },
           h('span', { className: info?.hoursOrigin === 'fallback' ? 'vq-warning' : undefined },
             t.scheduleTitle, ' · ', sourceText(t, info)),
-          zone ? h('span', null, zone) : null) : null,
+          zone ? h('span', null, zone) : null,
+          props.duration ? h('span', null, h(IconClock, { size: 14 }), props.duration) : null) : null,
       )
     }
 
@@ -3109,15 +3581,2100 @@ window.__ModuleLoader__.load({
         h('path', { d: VALLEY_MARK.star, fill: 'var(--vq-e)' }))
     }
 
-    function scenery(kind, ...layers) {
-      return h('div', { className: 'vq-scene', 'data-scene': kind, 'aria-hidden': 'true' }, ...layers)
+    // Each card owns its drawing resources. The dialog and the dashboard have
+    // different sizes and independent pointer targets, even with the same palette.
+    const landscapes = new WeakMap()
+    const sceneryTextures = {}
+    const VALLEY_ENTRY_MS = 6000
+    const SCENE_HEIGHT = 216
+    const SEA_LEVEL = 168
+
+    function Landscape({ kind, theme, motionLevel = 'full', dialog = false, obscured = false, inside }) {
+      const ref = useRef(null)
+      // Preserve the timeline while changing appearance, without restarting on clock ticks.
+      const entry = useRef({ start: null })
+      useLayoutEffect(() => {
+        const node = ref.current
+        if (!node) return
+        return attachLandscape(node, kind, theme === 'light', dialog, entry.current, motionLevel)
+      }, [dialog])
+      useLayoutEffect(() => {
+        landscapes.get(ref.current)?.update(inside, !dialog && obscured, kind, theme === 'light', motionLevel)
+      }, [inside, obscured, kind, theme, dialog, motionLevel])
+
+      const layers =
+        kind === 'island'
+          ? islandLayers()
+          : kind === 'aurora'
+            ? auroraLayers(dialog ? 'vq-dialog-tide' : 'vq-north')
+            : sunsetLayers()
+      return h(
+        'div',
+        { className: 'vq-scene', ref, 'data-scene': kind, 'aria-hidden': 'true' },
+        ...layers,
+        h('span', { className: 'vq-bloom' }),
+        // The number of fallback SVG layers varies by palette. Keep the same backing store.
+        h('canvas', { key: 'landscape', className: 'vq-landscape', 'data-mode': theme }),
+      )
     }
 
-    function Island() {
+    function attachLandscape(node, kind, light, dialog, entry, motionLevel) {
+      const canvas = node.querySelector('canvas')
+      const host = node.parentElement
+      const edge = dialog ? null : host.querySelector('.vq-window-toggle')
+      if (!canvas?.getContext || !window.Path2D || !window.requestAnimationFrame) return
+      // Paint through the gap on one canvas, then show the far crop behind the wallet.
+      // The two cards always share the same waterline, terrain, clock and pointer motion.
+      const overview = dialog ? null : host.closest('.vq-overview')
+      const tail = overview?.querySelector('.vq-panorama')
+      const crop = tail?.querySelector('canvas')
+      const context = crop?.getContext('2d', { alpha: false })
+      const surfaces = context ? [host, tail.parentElement] : [host]
+      const picker = overview?.closest('.vq-page')?.querySelector('.vq-appearance')
+      const preference = window.matchMedia?.(REDUCE_MOTION)
+      const labelSelector = dialog ? '.vq-plan' : '.vq-window-info, .vq-window-clock'
+      const still = () => motionLevel !== 'full' || preference?.matches
+      let painting,
+        startFrame = null,
+        frame = 0,
+        timer = 0,
+        idle = null,
+        preparing = false,
+        last = 0,
+        air = 0,
+        nextPaint = 0
+      let panX = 0,
+        panY = 0,
+        hover = 0,
+        targetX = 0,
+        targetY = 0,
+        over = 0
+      let ready = false,
+        disposed = false,
+        visible = true,
+        covered = false
+      const canShow = () => !disposed && visible && !covered && document.visibilityState !== 'hidden'
+      const enabled = () => ready && !preparing && canShow()
+      const resizeObserver = window.ResizeObserver && new ResizeObserver(resize)
+      const visibilityObserver =
+        window.IntersectionObserver &&
+        new IntersectionObserver(entries => {
+          const next = entries[entries.length - 1].isIntersecting
+          if (visible === next) return
+          visible = next
+          sync()
+        })
+
+      function cancel() {
+        if (frame) window.cancelAnimationFrame(frame)
+        if (timer) clearTimeout(timer)
+        frame = timer = last = nextPaint = 0
+      }
+
+      // Only warm other palettes while the appearance picker is in use.
+      function warm() {
+        if (!picker || idle !== null || !enabled() || !window.requestIdleCallback) return
+        idle = window.requestIdleCallback(deadline => {
+          idle = null
+          if (!enabled() || (!picker.open && !picker.matches(':hover,:focus-within'))) return
+          if (deadline.timeRemaining() < 1) return warm()
+          const until = performance.now() + Math.min(5, deadline.timeRemaining())
+          try {
+            if (!painting.prepare('aurora', light, until) ||
+                !painting.prepare('sunset', light, until) ||
+                !painting.prepare('aurora', !light, until)) warm()
+          } catch {
+            // Opportunistic preparation must not disturb the visible palette.
+          }
+        })
+      }
+
+      function schedule() {
+        // While switching, the timer continues preparation even if the pointer leaves.
+        if (preparing) return
+        if (timer) {
+          clearTimeout(timer)
+          timer = 0
+        }
+        if (!frame && enabled() && !still()) frame = window.requestAnimationFrame(tick)
+      }
+
+      function tick(now) {
+        frame = 0
+        if (!enabled() || still()) return
+        if (now < nextPaint) return schedule()
+        const dt = last ? Math.max(0, Math.min(0.14, (now - last) / 1000)) : 0.016
+        last = now
+        air += dt
+        const speed = 1 - Math.exp(-dt * 5.7)
+        panX += (targetX - panX) * speed
+        panY += (targetY - panY) * speed
+        hover += (over - hover) * (1 - Math.exp(-dt * 4))
+        const animating = paint(now)
+        const moving = Math.abs(targetX - panX) + Math.abs(targetY - panY) + Math.abs(over - hover) > 0.002
+        if (!enabled()) return
+        // Keep ambient motion inexpensive. A pointer or price change wakes it immediately.
+        if (animating || moving) {
+          nextPaint = now + (kind === 'aurora' ? 30 : 15)
+          schedule()
+        } else {
+          timer = setTimeout(
+            () => {
+              timer = 0
+              schedule()
+            },
+            kind === 'aurora' ? 91 : 65,
+          )
+        }
+      }
+
+      function paint(now) {
+        const elapsed = entry.start === null ? 0 : Math.max(0, Math.min(VALLEY_ENTRY_MS, now - entry.start))
+        const entering = entry.start !== null && elapsed < VALLEY_ENTRY_MS
+        try {
+          painting.paint(kind, light, elapsed, air, panX, panY, hover)
+          if (context) {
+            if (crop.width !== painting.cropWidth) crop.width = painting.cropWidth
+            if (crop.height !== canvas.height) crop.height = canvas.height
+            context.drawImage(canvas, canvas.width - crop.width, 0, crop.width, crop.height,
+              0, 0, crop.width, crop.height)
+            tail.toggleAttribute('data-drawn', true)
+          }
+          node.toggleAttribute('data-drawn', true)
+          node.toggleAttribute('data-entering', entering)
+        } catch {
+          // A failed or unsupported graphics context must never disable queue actions.
+          dispose()
+        }
+        return entering
+      }
+
+      function resize() {
+        if (disposed || startFrame !== null || (!ready && !canShow())) return
+        const box = node.getBoundingClientRect()
+        if (!box.width || !box.height) {
+          ready = false
+          cancel()
+          return
+        }
+        // If a translation wraps or the dialog is short, reserve sky above the
+        // drawing. Neither layout nor the aspect ratio of the sun is changed.
+        let room = box.height
+        for (const label of host.querySelectorAll(labelSelector))
+          room = Math.min(room, box.bottom - label.getBoundingClientRect().bottom)
+        const height = Math.max(1, Math.min(box.height, Math.floor(room / (dialog ? 0.61 : 0.55))))
+        // The top of a tall aurora may pass between the two text blocks. The
+        // dialog has two full rows of figures, so keep its highlights below both.
+        let textEnd = 0.27
+        if (!dialog) {
+          const range = document.createRange()
+          for (const label of host.querySelectorAll('.vq-day-title,.vq-window-status,.vq-window-range')) {
+            range.selectNodeContents(label)
+            textEnd = Math.max(textEnd, (range.getBoundingClientRect().right - box.left) / box.width)
+          }
+        }
+        const cutoff = Math.max(0, height - room)
+        canvas.style.maskImage = dialog
+          ? 'linear-gradient(transparent, #0001 ' +
+            cutoff +
+            'px, black ' +
+            (cutoff + Math.min(24, height * 0.2)) +
+            'px)'
+          : height < box.height - 1
+            ? 'linear-gradient(transparent, black 14%)'
+            : ''
+        const ratio = Math.min(2, Math.max(1.4, window.devicePixelRatio || 1))
+        const widthPx = Math.round(box.width * ratio)
+        const heightPx = Math.round(height * ratio)
+        const right = context && tail.getBoundingClientRect()
+        const cropWidth = right ? Math.max(1, Math.round(right.width * ratio)) : 0
+        const gap = right ? Math.round(Math.max(0, right.left - box.right) * ratio) : 0
+        const total = widthPx + gap + cropWidth
+        if (right) {
+          const water = Math.min(height, right.height) * (1 - SEA_LEVEL / SCENE_HEIGHT)
+          tail.parentElement.style.setProperty('--sea-offset', water + 'px')
+        }
+        if (ready && painting.total === total && painting.height === heightPx && painting.textEnd === textEnd &&
+            painting.leftWidth === widthPx && painting.cropWidth === cropWidth) return
+        try {
+          painting ??= createLandscape(canvas)
+          canvas.style.height = height + 'px'
+          if (context) {
+            canvas.style.width = (100 * total / widthPx) + '%'
+            crop.style.height = height + 'px'
+            crop.style.maskImage = canvas.style.maskImage
+          }
+          painting.resize(widthPx, heightPx, total, cropWidth, textEnd)
+          ready = true
+          sync()
+        } catch {
+          dispose()
+        }
+      }
+
+      function sync() {
+        if (disposed) return
+        cancel()
+        if (!canShow() || still()) {
+          targetX = targetY = over = panX = panY = hover = 0
+          edge?.removeAttribute('data-shine')
+          if (entry.start !== null) entry.start = performance.now() - VALLEY_ENTRY_MS
+          node.removeAttribute('data-entering')
+        }
+        if (!canShow()) return
+        if (!ready) return resize()
+        try {
+          // A quick click can beat the idle work. Yield between batches, leave
+          // the previous panorama intact and let subsequent choices supersede it.
+          preparing = !painting.prepare(kind, light, performance.now() + 5)
+          if (preparing) {
+            timer = setTimeout(sync, 0)
+            return
+          }
+        } catch {
+          return dispose()
+        }
+        const entering = paint(performance.now())
+        if (!enabled()) return
+        if (entering) schedule()
+        else if (!still()) timer = setTimeout(schedule, kind === 'aurora' ? 91 : 65)
+        if (picker?.open) warm()
+      }
+
+      function point(event) {
+        if (!enabled() || still()) return
+        const primary = event.currentTarget === host
+        const box = event.currentTarget.getBoundingClientRect()
+        const x = event.clientX - box.left
+        const y = event.clientY - box.top
+        targetX = Math.max(-1, Math.min(1, (2 * x) / box.width - 1))
+        targetY = Math.max(-1, Math.min(1, (2 * y) / box.height - 1))
+        if (edge) {
+          const near = primary && event.pointerType !== 'touch' && Math.min(x, y, box.width - x, box.height - y) < 48
+          if (near) edge.style.setProperty('--shine-at', Math.round(x) + 'px ' + Math.round(y) + 'px')
+          edge.toggleAttribute('data-shine', near)
+        }
+        over = 1
+        schedule()
+      }
+
+      function leave(event) {
+        if (event.type === 'pointerup' && event.pointerType === 'mouse') return
+        targetX = targetY = over = 0
+        edge?.removeAttribute('data-shine')
+        schedule()
+      }
+
+      const listeners = {
+        pointerenter: point,
+        pointermove: point,
+        pointerdown: point,
+        pointerleave: leave,
+        pointercancel: leave,
+        pointerup: leave,
+      }
+      function dispose() {
+        disposed = true
+        if (startFrame !== null) window.cancelAnimationFrame(startFrame)
+        cancel()
+        resizeObserver?.disconnect()
+        visibilityObserver?.disconnect()
+        if (idle !== null) window.cancelIdleCallback?.(idle)
+        picker?.removeEventListener('pointerenter', warm)
+        picker?.removeEventListener('toggle', warm)
+        preference?.removeEventListener?.('change', sync)
+        document.removeEventListener('visibilitychange', sync)
+        window.removeEventListener('resize', resize)
+        for (const surface of surfaces)
+          for (const [type, fn] of Object.entries(listeners)) surface.removeEventListener(type, fn)
+        tail?.removeAttribute('data-drawn')
+        tail?.parentElement?.style.removeProperty('--sea-offset')
+        canvas.style.removeProperty('width')
+        edge?.removeAttribute('data-shine')
+        edge?.style.removeProperty('--shine-at')
+        landscapes.delete(node)
+        node.removeAttribute('data-drawn')
+        node.removeAttribute('data-entering')
+      }
+
+      landscapes.set(node, {
+        enter() {
+          if (!canShow() || still() || entry.start !== null) return
+          entry.start = performance.now()
+          sync()
+        },
+        update(inside, obscured, nextKind, nextLight, nextMotion) {
+          const changed = kind !== nextKind || light !== nextLight || motionLevel !== nextMotion
+          motionLevel = nextMotion
+          kind = nextKind
+          light = nextLight
+          const reset = !inside && entry.start !== null
+          if (reset) entry.start = null
+          if (!changed && !reset && covered === obscured) return
+          covered = obscured
+          if (changed) {
+            air = 0
+            panX = panY = hover = targetX = targetY = over = 0
+          }
+          sync()
+        },
+      })
+      for (const surface of surfaces)
+        for (const [type, fn] of Object.entries(listeners)) surface.addEventListener(type, fn, { passive: true })
+      picker?.addEventListener('pointerenter', warm, { passive: true })
+      picker?.addEventListener('toggle', warm)
+      preference?.addEventListener?.('change', sync)
+      document.addEventListener('visibilitychange', sync)
+      window.addEventListener('resize', resize)
+      // Let the queue and SVG reach the screen before generating textures.
+      // ResizeObserver also runs before paint, so gate its first callback too.
+      startFrame = window.requestAnimationFrame(() => {
+        startFrame = window.requestAnimationFrame(() => {
+          startFrame = null
+          resize()
+        })
+      })
+      visibilityObserver?.observe(overview || node)
+      resizeObserver?.observe(node)
+      if (context) resizeObserver?.observe(tail)
+      for (const label of host.querySelectorAll(labelSelector + ',.vq-window-status,.vq-window-range'))
+        resizeObserver?.observe(label)
+      return dispose
+    }
+
+    // One painter per mounted surface. Palette changes reuse the same textures,
+    // logical coordinate system and animation clock, including during a valley entry.
+    function createLandscape(canvas) {
+      const g = canvas.getContext('2d', { alpha: false })
+      if (!g) throw new Error('Canvas unavailable')
+      let kind, light, view, w, span,
+        scale,
+        t = 0,
+        air = 0,
+        panX = 0,
+        panY = 0,
+        hover = 0
+      const tau = Math.PI * 2,
+        clamp = v => Math.min(1, Math.max(0, v)),
+        mix = (a, b, t) => a + (b - a) * t
+      function smooth(a, b, x) {
+        let k = clamp((x - a) / (b - a))
+        return k * k * (3 - 2 * k)
+      }
+      let seed = 73192
+      function rnd() {
+        seed = (1664525 * seed + 1013904223) >>> 0
+        return seed / 4294967296
+      }
+      const noiseTable = Float32Array.from({ length: 4096 }, () => rnd() * 2 - 1)
+      function noise(x) {
+        const i = Math.floor(x)
+        return mix(noiseTable[i & 4095], noiseTable[(i + 1) & 4095], smooth(0, 1, x - i))
+      }
+      const rgb = s => [0, 2, 4].map(i => parseInt(s.slice(i, i + 2), 16))
+      const blend = (a, b, t) => a.map((c, i) => mix(c, b[i], t))
+      const ink = (a, alpha = 1) => 'rgba(' + a.map(Math.round).join(',') + ',' + clamp(alpha) + ')'
+      function gradient(gr, stops) {
+        for (const [p, c] of stops) gr.addColorStop(p, c)
+        return gr
+      }
+      function wash(x, y, w, h, c, opacity, falloff = 0.42) {
+        g.save()
+        g.translate(x, y)
+        g.scale(w, h)
+        g.fillStyle = gradient(g.createRadialGradient(0, 0, 0, 0, 0, 1), [
+          [0, ink(c, opacity)],
+          [falloff, ink(c, opacity * 0.51)],
+          [1, ink(c, 0)],
+        ])
+        g.fillRect(-1, -1, 2, 2)
+        g.restore()
+      }
+
+      const H = SCENE_HEIGHT
+      function bitmap(width, height, gen) {
+        const tex = document.createElement('canvas')
+        tex.width = width
+        tex.height = height
+        const ctx = tex.getContext('2d'),
+          d = ctx.createImageData(width, height)
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) gen(d.data, (x + y * width) * 4, x, y)
+        ctx.putImageData(d, 0, 0)
+        return tex
+      }
+      // Fine, feathered layers of mist. Cache the texture, then advect it along the valley.
+      function vapor(id) {
+        const n = (x, y) => {
+          let ix = Math.floor(x),
+            iy = Math.floor(y),
+            u = smooth(0, 1, x - ix),
+            v = smooth(0, 1, y - iy)
+          const at = (a, b) => noiseTable[(a + b * 127 + id * 281) & 4095]
+          return mix(mix(at(ix, iy), at(ix + 1, iy), u), mix(at(ix, iy + 1), at(ix + 1, iy + 1), u), v)
+        }
+        return bitmap(820, 80, (d, i, x, y) => {
+          const u = x / 820,
+            v = y / 80
+          const density =
+            0.58 * n(u * 10, v * 3) + 0.26 * n(u * 30, v * 8) + 0.13 * n(u * 85, v * 18) + 0.065 * n(u * 180, v * 31)
+          const center = 0.49 + 0.095 * noise(u * 8 + id * 16) + 0.065 * noise(u * 18 + id * 9)
+          let a = Math.exp(-Math.pow((v - center) * (id === 1 ? 7 : 4), 2)) * smooth(0, 0.14, u) * smooth(1, 0.86, u)
+          const light = clamp((density + 0.33) * 1.42)
+          d[i] = 255
+          d[i + 1] = id === 1 ? 169 : 209
+          d[i + 2] = id === 1 ? 132 : 198
+          d[i + 3] = Math.round(255 * light * a)
+        })
+      }
+
+      const { sin, cos, abs, exp, pow, sqrt, PI } = Math
+      function makeRand(v) {
+        return () => {
+          v = (Math.imul(v, 1664525) + 1013904223) >>> 0
+          return v / 4294967296
+        }
+      }
+      function line(x1, y1, x2, y2, c, lineW = 1) {
+        g.strokeStyle = c
+        g.lineWidth = lineW
+        g.beginPath()
+        g.moveTo(x1, y1)
+        g.lineTo(x2, y2)
+        g.stroke()
+      }
+      function dot(x, y, r, col) {
+        g.fillStyle = col
+        g.beginPath()
+        g.arc(x, y, r, 0, tau)
+        g.fill()
+      }
+      function oval(x, y, rx, ry, col) {
+        g.fillStyle = col
+        g.beginPath()
+        g.ellipse(x, y, rx, ry, 0, 0, tau)
+        g.fill()
+      }
+      function shape(ps, c) {
+        g.fillStyle = c
+        g.beginPath()
+        for (const [x, y] of ps) g.lineTo(x, y)
+        g.closePath()
+        g.fill()
+      }
+      function spark(x, y, r, c, opacity) {
+        g.save()
+        g.translate(x, y)
+        wash(0, 0, r * 2.4, r * 2.4, c, opacity * 0.24)
+        shape(
+          [
+            [-0.88 * r, 0],
+            [-0.18 * r, -0.135 * r],
+            [0, -r * 1.43],
+            [0.15 * r, -0.16 * r],
+            [r * 0.88, 0],
+            [0.16 * r, 0.135 * r],
+            [0, r * 1.37],
+            [-0.16 * r, 0.135 * r],
+          ],
+          ink(c, opacity),
+        )
+        g.restore()
+      }
+      function vgrad(y1, y2, stops) {
+        return gradient(
+          g.createLinearGradient(0, y1, 0, y2),
+          stops.map(([n, c]) => [n, c[0] === '#' || c.startsWith('rgb') ? c : '#' + c]),
+        )
+      }
+      function distantStars(count, bright, twinkle, minY, maxY) {
+        const rand = makeRand(8976)
+        for (let i = 0; i < count * span / w; i++) {
+          const u = rand(),
+            v = mix(minY, maxY, rand()),
+            r = pow(rand(), 3) * 0.82 + 0.25
+          const cx = u * span - panX * 1.3
+          const clear = Math.max(
+            smooth(82, 111, v),
+            smooth(0.29, 0.43, cx / w) * smooth(0.85, 0.75, cx / w) * smooth(350, 810, w),
+          )
+          const luminosity = bright * (0.54 + 0.28 * sin(air * 0.9 + i * 2.1) + twinkle * 0.14) * (0.18 + 0.82 * clear)
+          if (luminosity < 0.045) continue
+          dot(cx, v, r, ink(i % 5 ? [227, 251, 255] : [255, 217, 184], luminosity))
+          if (r > 0.89 && i % 3 === 0) wash(cx, v, 3.8, 3.8, [162, 247, 255], luminosity * 0.4)
+        }
+      }
+      function vaporLayer(tex, x, y, width, height, a) {
+        g.globalAlpha = clamp(a)
+        g.drawImage(tex, x, y, width, height)
+        g.globalAlpha = 1
+      }
+      function axis(points, u) {
+        let i = 1
+        while (i < points.length - 1 && points[i][0] < u) i++
+        const a = points[i - 1],
+          b = points[i]
+        return mix(a[1], b[1], clamp((u - a[0]) / (b[0] - a[0])))
+      }
+      // Keep the original composition in the left card and dialog. Beyond its
+      // edge, distribute the new control points across the available second card.
+      function extendProfile(points, continuation) {
+        if (span === w) return points
+        const edge = points.at(-1)[0]
+        return points.concat(continuation.map(([u, y]) => [mix(edge, span / w, u), y]))
+      }
+      function breath(p) {
+        return sin(smooth(0, 1, p) * PI)
+      }
+      function locationCache(fn) {
+        let key = '',
+          ret
+        return (s, ...params) => {
+          if (s !== key) {
+            key = s
+            ret = fn(...params)
+          }
+          return ret
+        }
+      }
+
+      const nebula = sceneryTextures.nebula ??= vapor(0)
+      let clouds
+      if (!sceneryTextures.grain) {
+        sceneryTextures.grain = bitmap(205, 203, (d, i) => {
+          d[i] = d[i + 1] = d[i + 2] = rnd() > 0.5 ? 255 : 0
+          d[i + 3] = Math.round(rnd() * 6)
+        })
+        sceneryTextures.starSeed = seed
+      }
+      const pattern = g.createPattern(sceneryTextures.grain, 'repeat')
+      const views = new Map()
+      // Consume each preparation step once. An actual selection can take over a
+      // partially warmed view without duplicating work or changing the active one.
+      function prepareOnce(steps) {
+        let job
+        return until => {
+          if (job === null) return true
+          job ??= steps()
+          do {
+            if (job.next().done) {
+              job = null
+              return true
+            }
+          } while (performance.now() < until)
+          return false
+        }
+      }
+      const painter = {
+        textEnd: 0.27,
+        prepare(palette, isLight, until) {
+          if (palette !== 'aurora') clouds ??= sceneryTextures.clouds ??= vapor(1)
+          if (!views.has(palette)) {
+            views.set(palette, palette === 'island' ? createIsland() : palette === 'aurora' ? createAurora() : createSunset())
+          }
+          return views.get(palette).prepare?.(until, isLight) ?? true
+        },
+        resize(width, height, total, cropWidth, textEnd) {
+          this.cropWidth = cropWidth
+          if (this.total === total && this.height === height && this.leftWidth === width && this.textEnd === textEnd) return
+          this.total = total
+          this.height = height
+          this.textEnd = textEnd
+          scale = height / H
+          this.leftWidth = width
+          w = width / scale
+          span = total / scale
+          views.clear()
+        },
+        paint(palette, isLight, elapsed, seconds, x, y, over) {
+          // Resizing clears a canvas. Delay it until the replacement frame is ready.
+          if (canvas.width !== this.total) canvas.width = this.total
+          if (canvas.height !== this.height) canvas.height = this.height
+          kind = palette
+          light = isLight
+          view = views.get(kind)
+          t = elapsed
+          air = seconds
+          panX = x
+          panY = y
+          hover = over
+          g.setTransform(scale, 0, 0, scale, 0, 0)
+          g.globalAlpha = 1
+          g.globalCompositeOperation = 'source-over'
+          view.draw()
+          g.setTransform(1, 0, 0, 1, 0, 0)
+          g.globalAlpha = kind === 'sunset' ? 0.68 : 0.59
+          g.fillStyle = pattern
+          g.fillRect(0, 0, canvas.width, canvas.height)
+          g.globalAlpha = 1
+        },
+      }
+      return painter
+      function createIsland() {
+        // A lagoon with independent coastal silhouettes, forward-scattering light and moving capillary waves.
+        const shores = [
+          [
+            [0, 137],
+            [0.026, 142],
+            [0.052, 143],
+            [0.095, 158],
+            [0.134, 162],
+            [0.182, 166],
+            [0.24, 167],
+            [0.29, 160],
+            [0.312, 160],
+            [0.351, 151],
+            [0.366, 151],
+            [0.387, 146],
+            [0.402, 144],
+            [0.421, 147],
+            [0.441, 155],
+            [0.459, 156],
+            [0.478, 161],
+            [0.51, 162],
+            [0.536, 166],
+            [0.565, 168],
+            [0.735, 169],
+            [0.755, 165],
+            [0.779, 164],
+            [0.807, 156],
+            [0.832, 154],
+            [0.868, 143],
+            [0.905, 146],
+            [0.96, 136],
+            [1, 137],
+          ],
+          [
+            [0, 134],
+            [0.03, 138],
+            [0.055, 149],
+            [0.079, 151],
+            [0.107, 160],
+            [0.156, 166],
+            [0.221, 170],
+            [0.267, 166],
+            [0.29, 166],
+            [0.328, 158],
+            [0.38, 168],
+            [0.413, 169],
+            [0.45, 163],
+            [0.475, 166],
+            [0.513, 170],
+            [0.793, 170],
+            [0.821, 163],
+            [0.851, 161],
+            [0.863, 155],
+            [0.9, 152],
+            [0.925, 146],
+            [0.939, 135],
+            [0.951, 132],
+            [0.966, 135],
+            [0.982, 134],
+            [1, 129],
+          ],
+          [
+            [0, 148],
+            [0.043, 153],
+            [0.054, 158],
+            [0.088, 161],
+            [0.115, 168],
+            [0.141, 169],
+            [0.18, 171],
+            [0.831, 171],
+            [0.85, 166],
+            [0.876, 163],
+            [0.9, 163],
+            [0.936, 156],
+            [0.955, 155],
+            [0.985, 146],
+            [1, 145],
+          ],
+        ]
+        const headlands = [
+          [[.09, 144], [.16, 137], [.24, 141], [.34, 135], [.41, 138], [.56, 119], [.65, 123], [.82, 104], [1, 94]],
+          [[.12, 148], [.24, 151], [.38, 140], [.48, 143], [.61, 129], [.72, 130], [.91, 103], [1, 102]],
+          [[.08, 154], [.23, 163], [.35, 154], [.48, 149], [.62, 138], [.75, 130], [.86, 117], [1, 94]],
+        ]
+        const coastPaths = locationCache(() => {
+          return shores.map((shore, i) => {
+            const pts = extendProfile(shore, headlands[i])
+            const path = new Path2D()
+            path.moveTo(-45, 175)
+            for (let a = -45; a < span + 45; a += 0.72) {
+              const u = a / w,
+                y = axis(pts, u)
+              const rough =
+                (noise(u * 43 + 67 * i) * 1.45 +
+                  noise(u * 112 + 29 * i) * 0.7 +
+                  0.51 * noise(u * 272 + 13 * i) +
+                  0.35 * noise(u * 600)) *
+                smooth(169, 151, y)
+              path.lineTo(a, y + rough)
+            }
+            path.lineTo(span + 45, 176)
+            path.closePath()
+            return path
+          })
+        })
+        // Separate arc and feather shapes let the tips bend further than the crown.
+        function palmTree(x, y, sz, lean, breeze, trunk, leaves, rim) {
+          g.save()
+          g.translate(x, y)
+          g.scale(sz, sz)
+          const xt = lean + breeze * 1.65,
+            yt = -47 + Math.abs(lean) * 0.19
+          const tr = new Path2D()
+          tr.moveTo(-2.9, 0)
+          tr.quadraticCurveTo(xt * 0.13 - 2, -31, xt - 1.42, yt)
+          tr.lineTo(xt + 1.5, yt)
+          tr.quadraticCurveTo(xt * 0.13 + 1.4, -31, 2.45, 0)
+          tr.closePath()
+          g.fillStyle = trunk
+          g.fill(tr)
+          g.strokeStyle = rim
+          g.lineWidth = 0.6
+          g.beginPath()
+          g.moveTo(2.45, 0)
+          g.quadraticCurveTo(xt * 0.13 + 1.4, -31, xt + 1.5, yt)
+          g.stroke()
+          const rand = makeRand(470)
+          const tufts = [
+            [-28, -5, 14],
+            [-31, 9, 16],
+            [-18, 16, 9],
+            [-7, 15, 6],
+            [8, 16, 9],
+            [25, 11, 16],
+            [31, -3, 14],
+            [19, -15, 13],
+            [-19, -15, 12],
+            [9, -23, 5],
+          ]
+          for (let k = 0; k < tufts.length; k++) {
+            let [dx, dy, bow] = tufts[k]
+            dx += breeze * 2.3
+            dy += breeze * (dx * 0.105) + 0.6 * sin(k + air * 1.83)
+            const dir = Math.sign(dx)
+            const pt = u => [
+              xt + dx * u + dir * sin(PI * u) * (k >= 7 ? -2.6 : 0.72),
+              yt + dy * u - 4 * bow * u * (1 - u) * 0.64,
+            ]
+            const leaf = leaves[k % leaves.length]
+            g.beginPath()
+            for (let j = 0; j <= 13; j++) g.lineTo(...pt(j / 13))
+            g.strokeStyle = leaf
+            g.lineWidth = 1
+            g.stroke()
+            g.beginPath()
+            for (let j = 1; j < 20; j++) {
+              const u = j / 20
+              const [a, b] = pt(u),
+                [c, d] = pt(u - 0.087)
+              const len = pow(sin(PI * u), 0.64) * (4.3 + 2.7 * rand()) * (k >= 7 ? 0.8 : 1)
+              const drop = dy > 0 ? 0.96 : 0.7
+              g.moveTo(c, d)
+              g.lineTo(a, b - 0.45)
+              g.quadraticCurveTo(a + dir * len * 0.51, b + 0.8, a + dir * len * 0.67, b + len * drop)
+              g.lineTo(c + dir * len * 0.21, d + len * 0.45)
+              g.closePath()
+            }
+            g.fillStyle = leaf
+            g.fill()
+          }
+          dot(xt - 1.5, yt + 2.8, 2.15, trunk)
+          dot(xt + 2, yt + 2, 1.98, trunk)
+          g.restore()
+        }
+        function atoll(x, y, strength, tide) {
+          const sz = 0.81 + 0.19 * smooth(360, 780, w),
+            rand = makeRand(561)
+          const trunk = light ? '#185e65' : '#081f31',
+            scrub = light ? '#14817c' : '#0b3543',
+            sand = light ? '#ffdc98' : '#346675'
+          g.save()
+          g.translate(x, y)
+          g.scale(sz, sz)
+          for (let k = 0; k < 32; k++) {
+            const z = rand(),
+              cx = (rand() - 0.5) * (115 - z * 65) + sin(air * 1.1 + z * 12) * 3
+            oval(cx, z * 23 + 2, rand() * 18 * (1 - z) + 4, rand() + 0.4, light ? '#1e839c32' : '#04193259')
+          }
+          oval(0, 1, 93, 2.2, light ? '#eefff890' : '#99ffef59')
+          oval(-5, 0, 78, 2.9, sand)
+          shape(
+            [
+              [-70, 0],
+              [-52, -3],
+              [-30, -6],
+              [-15, -9],
+              [6, -11],
+              [23, -8],
+              [35, -6],
+              [45, -5],
+              [55, -2],
+              [78, 1],
+            ],
+            trunk,
+          )
+          for (let j = 0; j < 65; j++) {
+            let a = rand() * 85 - 42
+            dot(a, -6 + abs(a) * 0.095, 1 + rand() * (6 - abs(a) * 0.1), j % 3 ? trunk : scrub)
+          }
+          const breeze = sin(air * 0.96) * 0.48 + sin(air * 1.4 + 1.8) * 0.2 + strength + panX * 0.8
+          palmTree(
+            9,
+            -7,
+            0.84,
+            14,
+            breeze * 0.91,
+            trunk,
+            light ? ['#0c8176', '#168f7c', '#166a6a'] : ['#0a3040', '#0a3540', '#0b2839'],
+            light ? '#ffcd73' : '#51a395',
+          )
+          palmTree(
+            -10,
+            -8,
+            1.15,
+            -12,
+            breeze,
+            trunk,
+            light ? ['#086a69', '#167769', '#127c68'] : ['#08293a', '#0b3340', '#072535'],
+            light ? '#71ceb1' : '#2a7879',
+          )
+          for (let j = 0; j < 18; j++) {
+            const pos = rand() * 75 - 39,
+              hy = -2 + abs(pos) * 0.062
+            oval(pos, hy - 2.3, 3 + 4 * rand(), 1 + rand() * 3.3, j % 2 ? trunk : scrub)
+          }
+          g.fillStyle = sand
+          g.beginPath()
+          g.moveTo(-84, 0.55)
+          g.bezierCurveTo(-22, 0.8, 4, -5.8, 82, 0.6)
+          g.quadraticCurveTo(-5, 3, -84, 0.55)
+          g.fill()
+          for (let j = 0; j < 13; j++) {
+            const v = rand(),
+              pos = (rand() - 0.5) * 152 + sin(air * 1.2 + v * 14) * 4
+            oval(pos, 1 + v * 10 + tide * 0.58, rand() * 12 + 1, 0.45, light ? '#ffffedab' : '#79e1ce86')
+          }
+          g.restore()
+        }
+        function sailboat(flow) {
+          const swell = sin(flow * 1.4)
+          const x = w + (span - w) * (0.29 + 0.018 * sin(flow * 0.17)) - panX * 5
+          const size = Math.min(1, (span - w) / 370)
+          g.save()
+          g.translate(x, SEA_LEVEL - 2 + 0.65 * swell)
+          g.scale(size, size)
+          for (let i = 0; i < 8; i++) {
+            const drift = sin(flow * 1.9 + i * 2.7)
+            oval(drift * 2, 5 + i * 1.9, 7 - i * .65 + drift, .55, light ? '#ffeed2ab' : '#ffdc908c')
+          }
+          g.rotate(0.035 * swell)
+          line(0, 0, 0, -27, '#574536', .85)
+          shape([[-10, -4], [-1, -25], [-1, -4]], light ? '#f8a866' : '#ffe3ac')
+          shape([[1, -24], [8, -10], [10, -4], [1, -4]], '#fff9e3')
+          shape([[-12, -3], [12, -3], [8, 0], [-8, 0]], '#192f40')
+          line(-11, -3, 11, -3, '#f9c37e', .9)
+          g.restore()
+        }
+        function lagoon() {
+          const p = t / VALLEY_ENTRY_MS,
+            crest = breath(p),
+            rise = smooth(0.03, 0.86, p),
+            flow = air + p * 3.8
+          const breeze = crest * 1.48 + hover * 0.87
+          const h = SEA_LEVEL,
+            cx = w * 0.671 - 2 * panX + rise * 4,
+            cy = 133 - 23 * rise - 6 * hover + panY * 2
+          const aqua = light ? [44, 216, 203] : [32, 199, 192],
+            pearl = light ? [255, 253, 214] : [255, 228, 159]
+          g.fillStyle = vgrad(
+            0,
+            h,
+            light
+              ? [
+                  [0, 'd6ecff'],
+                  [0.42, 'c8eff9'],
+                  [0.78, '9de7ed'],
+                  [1, 'fff5cd'],
+                ]
+              : [
+                  [0, '11283f'],
+                  [0.47, '164158'],
+                  [0.8, '1c7180'],
+                  [1, '4cb1ad'],
+                ],
+          )
+          g.fillRect(0, 0, span, h + 1)
+          wash(w * 0.12, 167, w * 0.6, 93, aqua, light ? 0.3 : 0.43)
+          wash(cx, 165, w * 0.35, 85, light ? [255, 219, 156] : [250, 186, 120], 0.46 + 0.18 * crest)
+          wash(cx, 167, w * 0.23, 44, pearl, 0.59)
+          if (!light) distantStars(120, 0.62 + 0.18 * rise, crest, 5, 144)
+          vaporLayer(nebula, (-0.12 + 0.04 * sin(air * 0.064)) * w, 84, w * 0.78, 67, light ? 0.47 : 0.14)
+          vaporLayer(nebula, (0.64 + 0.03 * sin(air * 0.14)) * w, 98, w * 0.47, 52, light ? 0.6 : 0.19)
+          vaporLayer(clouds, (0.17 + 0.036 * sin(air * 0.16)) * w, 122, w * 0.52, 38, light ? 0.46 : 0.24)
+          wash(cx, cy, 110, 79, light ? [255, 217, 105] : [255, 218, 154], 0.25 + 0.17 * crest)
+          wash(cx, cy, 55, 54, pearl, 0.29 + 0.15 * hover + 0.1 * crest)
+          if (light) {
+            wash(cx, cy, 32, 32, [255, 176, 47], 0.95)
+            dot(
+              cx,
+              cy,
+              16.5,
+              vgrad(cy - 16, cy + 16, [
+                [0, 'ffffe0'],
+                [0.5, 'fff498'],
+                [1, 'ffd063'],
+              ]),
+            )
+          } else {
+            g.save()
+            g.translate(cx, cy)
+            g.rotate(-0.15 + 0.05 * breeze)
+            const cres = new Path2D('M -2 -16.89 A 17 17 0 1 0 13.81 9.95 A 15.85 15.85 0 0 1 -2 -16.89 Z')
+            g.fillStyle = vgrad(-17, 17, [
+              [0, 'ffffec'],
+              [1, 'ffdb91'],
+            ])
+            g.fill(cres)
+            g.restore()
+            spark(cx + 17, cy - 14, 3.35 + 0.8 * sin(air * 1.62), [255, 250, 212], 1)
+            spark(cx - 30, cy + 6, 2.42 + 0.48 * cos(air * 1.3), [255, 253, 217], 0.96)
+            spark(cx + 32, cy - 3, 1.25, pearl, 0.8)
+          }
+          const paths = coastPaths(w + ':' + span)
+          const bases = light ? ['#70bfc6', '#389da9', '#247b8c'] : ['#32697a', '#1b5064', '#11394d']
+          for (let i = 0; i < 3; i++) {
+            g.save()
+            g.translate(-(i + 1) * 2.9 * panX, -panY * i * 0.65)
+            g.fillStyle = bases[i]
+            g.fill(paths[i])
+            g.clip(paths[i])
+            wash(cx, h, 0.47 * w, 62, pearl, [0.74, 0.36, 0.16][i])
+            g.restore()
+          }
+          const sea = vgrad(
+            h,
+            216,
+            light
+              ? [
+                  [0, '8ee6dd'],
+                  [0.46, '43cdd1'],
+                  [1, '169aaf'],
+                ]
+              : [
+                  [0, '258994'],
+                  [0.42, '17677b'],
+                  [1, '0b3b5a'],
+                ],
+          )
+          g.fillStyle = sea
+          g.fillRect(0, h, span, H - h + 1)
+          wash(cx, h, w * 0.18, 73, pearl, 0.43 + 0.14 * crest)
+          wash(cx, h, w * 0.061, 72, pearl, 0.4 + 0.22 * rise)
+          wash(0.08 * w, 217, w * 0.29, 58, aqua, 0.48)
+          wash(0.92 * w, 218, w * 0.33, 52, aqua, 0.3 + 0.23 * crest)
+          line(0, h + 0.2, span, h + 0.2, light ? '#fffff4b3' : '#a0f2de88', 1)
+          const rand = makeRand(862)
+          // Foreshortened rows, with broken, phase-shifted highlights as the tide moves toward the viewer.
+          for (let j = 0; j < 24; j++) {
+            const depth = j / 23,
+              offset = 1 + depth * depth * 48
+            const cyw = h + offset,
+              drift = flow * (0.97 + depth * 0.96) + rand() * 13
+            const roller = smooth(-0.23, 0, p * 1.4 - 0.12 - depth) * smooth(0.28, 0.01, p * 1.4 - 0.12 - depth)
+            let x0 = -40
+            while (x0 < span + 30) {
+              const length = 1 + rand() * (10 + depth * 45)
+              const a = x0 + (1 + depth * 5) * sin(drift + rand() * 3) + panX * depth * 8
+              const y0 = cyw + (rand() - 0.5) * depth * 3 + sin(drift + a * 0.046) * (0.4 + depth * 0.68)
+              const shade = rand(),
+                f = sin(drift + rand() * 12) * 0.5 + 0.5
+              const bright = shade > 0.39
+              const alpha = (0.045 + 0.27 * f + roller * 0.38) * (1 - 0.38 * depth)
+              g.fillStyle = bright ? (light ? '#ebffff' : '#7cede9') : light ? '#058ba1' : '#052239'
+              g.globalAlpha = alpha
+              g.fillRect(a, y0, length * (0.58 + 0.24 * f), 0.4 + rand() * (0.36 + depth * 1.3))
+              x0 += length + rand() * 9
+            }
+            g.globalAlpha = 1
+            const wave = sin(drift * 0.78) * 0.5 + 0.5
+            const mid = cx + sin(drift * 1.29) * (1 + depth * 10)
+            for (let k = 0; k < 4; k++) {
+              const d = (rand() - 0.5) * 2,
+                spread = (23 + depth * 34) * (1 + 0.52 * crest + 0.44 * hover)
+              const a = mid + d * spread,
+                shine = (1 - abs(d) * 0.9) * (0.57 + 0.37 * sin(drift + rand() * tau))
+              const len = (1 + rand() * 16 + wave * 14) * (1 - 0.57 * depth) * (0.75 + shine + 0.34 * hover)
+              oval(
+                a,
+                cyw + 0.48 * sin(a * 0.04 + drift) + rand() * 1.1,
+                len * 0.54,
+                0.39 + shine * 0.49 + depth * 0.36,
+                ink(pearl, 0.21 + shine * 0.86),
+              )
+            }
+            oval(
+              mid,
+              cyw + 0.2,
+              2 + wave * 10 * (1 - depth) + roller * 5,
+              0.32 + 0.48 * wave,
+              ink([255, 251, 217], 0.45 + 0.55 * wave),
+            )
+          }
+          const glimmer = crest * 0.91 + hover * 0.39
+          for (let i = 0; i < 23; i++) {
+            let u = rand(),
+              v = rand(),
+              x1 = w * u - panX * 6
+            const e = smooth(0.12, 0.03, abs(v * 0.19 + 0.81 * u - p * 1.3 + 0.08))
+            const strength = 0.25 + glimmer * (0.6 + 0.85 * e)
+            const tw = pow(0.5 + 0.5 * sin(air * 2.37 + i * 12 + p * 8), 4) * strength
+            if (tw > 0.13) spark(x1, h + 3 + v * 40, 1.12 + tw * 2.25, pearl, tw)
+          }
+          atoll(0.243 * w - panX * 14, 193 - panY * 2.5 + crest * 0.65, breeze, sin(flow))
+          if (span > w) sailboat(flow)
+        }
+
+        return { draw: lagoon }
+      }
+
+      function createAurora() {
+        // The lower edges are eased splines in space. Each ray reaches upward at its own angle.
+        const northW = 940,
+          northH = 187
+        const northCanvas = document.createElement('canvas')
+        northCanvas.width = northW
+        northCanvas.height = northH
+        const polarCtx = northCanvas.getContext('2d')
+        const northernFrame = polarCtx.createImageData(northW, northH)
+        const northLight = new Float32Array(northW * northH * 3)
+        const pathField = [
+          // A faint sweep well behind the green fold.
+          [
+            [-0.16, 78],
+            [0.06, 80],
+            [0.24, 168],
+            [0.437, 143],
+            [0.573, 128],
+            [0.612, 102],
+            [0.685, 103],
+            [0.839, 107],
+            [0.893, 116],
+            [1.16, 32],
+          ],
+          // Subordinate high violet train.
+          [
+            [0.09, 173],
+            [0.304, 148],
+            [0.452, 160],
+            [0.591, 130],
+            [0.745, 97],
+            [0.663, 76],
+            [0.736, 54],
+            [0.772, 39],
+            [0.924, 30],
+            [1.05, -25],
+          ],
+          // A folded, pale-green lower edge.
+          [
+            [-0.18, 155],
+            [0.108, 160],
+            [0.447, 149],
+            [0.548, 121],
+            [0.706, 77],
+            [0.394, 128],
+            [0.408, 91],
+            [0.425, 47],
+            [0.642, 79],
+            [0.779, 1],
+            [0.838, -34],
+            [0.892, -37],
+            [0.956, -45],
+          ],
+          // A dim detached foreground wisp.
+          [
+            [0.14, 180],
+            [0.306, 146],
+            [0.516, 139],
+            [0.612, 90],
+            [0.68, 57],
+            [0.52, 84],
+            [0.46, 45],
+          ],
+        ]
+        function polarArc(ps, k) {
+          const n = (ps.length - 1) / 3,
+            i = Math.min(n - 1, Math.floor(k * n)),
+            j = i * 3
+          const q = k * n - i,
+            f = 1 - q,
+            c0 = f ** 3,
+            c1 = 3 * f * f * q,
+            c2 = 3 * f * q * q,
+            c3 = q ** 3
+          return [
+            ps[j][0] * c0 + ps[j + 1][0] * c1 + ps[j + 2][0] * c2 + ps[j + 3][0] * c3,
+            ps[j][1] * c0 + ps[j + 1][1] * c1 + ps[j + 2][1] * c2 + ps[j + 3][1] * c3,
+          ]
+        }
+        const trails = pathField.map((path, id) => {
+          const pts = []
+          for (let k = 0; k < (path.length - 1) / 3; k++) {
+            const seg = path.slice(k * 3, k * 3 + 4)
+            const len = Math.ceil(
+              seg.slice(1).reduce((sum, p, i) => sum + Math.hypot(northW * (p[0] - seg[i][0]), p[1] - seg[i][1]), 0) *
+                1.74,
+            )
+            const num = (path.length - 1) / 3
+            for (let j = 0; j < len; j++) {
+              const u = (k + j / len) / num
+              const [x, y] = polarArc(path, u)
+              pts.push({ x, y, u })
+            }
+          }
+          return pts
+        })
+        const diffuse = Float32Array.from({ length: 811 }, (_, i) => {
+          const q = i / 400
+          return exp(-q * 3.48) * (0.93 + 0.19 * exp(-q * 11)) * (1 - smooth(1.2, 2, q))
+        })
+        function* traceRays(p, flare, air, panX, panY, hover, sliced) {
+          const field = northLight,
+            W = northW,
+            H = northH,
+            phi = 0.212 * air + p * 2.5
+          const openness = smooth(490, 810, w),
+            lift = 11 * flare + 5 * hover + 3 * p
+          const center = panX * 0.27 + 0.5,
+            travel = smooth(0.04, 0.98, p)
+          field.fill(0)
+          for (let id = 0; id < trails.length; id++) {
+            const main = id === 2,
+              trail = trails[id],
+              off = phi + id * 2.8
+            let prevX, prevY
+            for (let n = 0; n < trail.length; n++) {
+              if (sliced && n % 192 === 0) yield
+              const { x, y, u } = trail[n]
+              const walk = u * 2.83 - phi * 0.06 + id * 11
+              const coil = sin(u * PI)
+              const ripple = 2.3 * noise(walk * 5) + 0.74 * noise(walk * 16) + 0.34 * noise(walk * 48)
+              const billow = sin(9 * u + off) + 0.43 * sin(21 * u - 0.8 * off)
+              const bend = main ? 0.56 + 0.52 * coil : 0.87
+              const a =
+                x * W +
+                (17 * sin(off + 0.7 + 5 * u) + 6 * sin(17 * u - off * 0.75) + 20 * panX + 14 * flare * cos(6 * u)) *
+                  bend
+              const b =
+                y +
+                (150 - y) * 0.35 * (1 - openness) +
+                billow * (3.8 + 1.2 * hover) +
+                ripple * 1.14 -
+                bend * (lift + 2.8 * panY) +
+                panX * 4 * sin(7 * u)
+              if (n === 0) {
+                prevX = a
+                prevY = b
+                continue
+              }
+              const run = abs(a - prevX),
+                climb = abs(b - prevY)
+              prevX = a
+              prevY = b
+              if (b < -9 || a < -160 || a > W + 160) continue
+              const weight = Math.min(1.15, Math.sqrt(run * run + climb * climb * 0.24) + 0.001)
+              const squeeze = smooth(0, 0.153, u) * smooth(1, 0.808, u)
+              const ruffle =
+                0.84 +
+                0.117 * noise(walk * 71) +
+                0.09 * noise(walk * 184) +
+                0.06 * noise(walk * 387) +
+                0.045 * noise(walk * 808)
+              const peak = exp(-pow((u - travel * 0.94 - 0.015) / 0.139, 2))
+              const local = exp(-pow((x - center) / 0.19, 2))
+              const pulse = peak * flare
+              const modulus =
+                (0.95 + 0.13 * noise(walk * 7) + 0.11 * sin(u * 25 + off)) *
+                (1 + 0.22 * hover * local + 0.17 * flare + 0.62 * pulse)
+              const intensity =
+                [0.33, 0.73, 0.85, 0.2][id] * squeeze * modulus * (main ? 0.68 + 0.43 * sin(PI * u) : 0.87)
+              const ramp = main ? smooth(0.09, 0.41, u) : smooth(0.03, 0.68, u)
+              const alt = main ? smooth(0.45, 0.75, u) : smooth(0.2, 0.89, u)
+              const cr = main ? 0.07 + 0.23 * alt + 0.1 * ramp : id === 3 ? 0.08 : 0.27 + 0.4 * ramp
+              const cg = main ? 1.13 - 0.49 * alt : id === 3 ? 0.79 : 0.37 - 0.17 * ramp
+              const cb = main ? 0.22 + 0.28 * ramp + 0.73 * alt : id === 3 ? 0.79 : 1
+              const ray = 0.83 + 0.21 * noise(walk * 14) + 0.14 * noise(walk * 46) + 0.045 * noise(walk * 173)
+              const len = Math.max(16, ([62, 99, 121, 56][id] + 12 * billow + 10 * hover + 12 * pulse) * ray)
+              const slant = 0.42 + 0.2 * sin(u * 6 + off * 0.46) + 0.53 * (0.48 - x) + 0.062 * noise(walk * 88)
+              const fold = main
+                ? 1 - 0.96 * exp(-pow((u - 0.322) / 0.078, 2)) - 0.7 * exp(-pow((u - 0.49) / 0.07, 2))
+                : 1
+              const color = intensity * weight
+              const end = Math.min(H - 1, Math.floor(b + 13)),
+                start = Math.max(0, Math.floor(b - len * 1.96))
+              const radius = 3.8 + 1.12 * noise(walk * 7) + 0.84 * flare
+              for (let j = start; j <= end; j++) {
+                const h = b - j
+                const dx = a + h * (slant + 0.00115 * h)
+                if (dx < 0 || dx > W - 2) continue
+                const px = dx | 0,
+                  frac = dx - px
+                const corona = 1 / (1 + (h / radius) ** 2)
+                const volume = h > 0 ? diffuse[((h * 400) / len) | 0] * ruffle : 0.36 * corona
+                const power = color * ((0.38 + 0.24 * fold) * corona + (0.095 + 0.69 * fold) * volume)
+                const fringe = main ? clamp(h / len) * 0.57 : 0.05
+                const r = power * (cr + fringe * 0.36 + 0.14 * corona)
+                const green = power * cg * (1 - 0.67 * fringe)
+                const blue = power * (cb + fringe * 0.35)
+                const q = (j * W + px) * 3
+                field[q] += r * (1 - frac)
+                field[q + 1] += green * (1 - frac)
+                field[q + 2] += blue * (1 - frac)
+                field[q + 3] += r * frac
+                field[q + 4] += green * frac
+                field[q + 5] += blue * frac
+              }
+            }
+          }
+        }
+        function* colorSky(light, target, sliced) {
+          const W = northW, H = northH, field = northLight, openness = smooth(490, 810, w)
+          // Integrate the thin rays; keep both text areas free of moving high-contrast detail.
+          const d = northernFrame.data
+          for (let i = 0; i < W; i++) {
+            if (sliced && i % 100 === 0) yield
+            const x = i / W,
+              gap = smooth(painter.textEnd, painter.textEnd + 0.158, x) * smooth(0.825, 0.678, x) * openness
+            const warm = light ? 1.14 : 0.98
+            for (let j = 0; j < H; j++) {
+              const k = j * W + i,
+                idx = k * 3,
+                z = k * 4
+              const e = field[idx] + field[idx + 1] + field[idx + 2]
+              if (e < 0.0008) {
+                d[z + 3] = 0
+                continue
+              }
+              const vis = 0.06 + 0.94 * (gap + (1 - gap) * smooth(72, 111 + 22 * openness, j))
+              const f = warm * vis
+              const r = field[idx] * f,
+                green = field[idx + 1] * f,
+                b = field[idx + 2] * f
+              if (light) {
+                const lum = Math.max(green, b, r)
+                const blueRim = clamp((1.4 * (b - green)) / lum)
+                d[z] = 15 + 117 * blueRim
+                d[z + 1] = 218 - 100 * blueRim
+                d[z + 2] = 193 + 62 * blueRim
+                d[z + 3] = Math.min(208, (lum * 259) / (1 + 0.56 * lum))
+              } else {
+                d[z] = (222 * r) / (1 + 0.85 * r)
+                d[z + 1] = (222 * green) / (1 + 0.7 * green)
+                d[z + 2] = (203 * b) / (1 + 0.8 * b)
+                d[z + 3] = 255
+              }
+            }
+          }
+          target.putImageData(northernFrame, 0, 0)
+        }
+        // Both modes share the same resting ray field. Bake the two tone maps
+        // separately so a mode change never needs to trace those rays again.
+        const skies = new Map()
+        const prepareSky = prepareOnce(function* () {
+          yield* traceRays(0, 0, 0, 0, 0, 0, true)
+          for (const mode of [false, true]) {
+            const still = document.createElement('canvas')
+            still.width = northW
+            still.height = northH
+            yield* colorSky(mode, still.getContext('2d'), true)
+            skies.set(mode, still)
+          }
+        })
+        function spinSky(p, flare) {
+          let sky = skies.get(light)
+          if (air || p || hover) {
+            traceRays(p, flare, air, panX, panY, hover, false).next()
+            colorSky(light, polarCtx, false).next()
+            sky = northCanvas
+          }
+          g.save()
+          g.globalCompositeOperation = light ? 'source-over' : 'lighter'
+          g.globalAlpha = light ? 0.71 : 0.72
+          g.filter = 'blur(' + 0.88 * scale + 'px)'
+          g.drawImage(sky, 0, 0, w, H)
+          g.globalAlpha = light ? 0.52 : 0.62
+          g.filter = 'blur(' + 6.3 * scale + 'px)'
+          g.drawImage(sky, 0, 0, w, H)
+          g.restore()
+        }
+
+        // A high pass: snow and rock rise above three overlapping belts of firs.
+        const northernRidges = [
+          [
+            [-0.08, 142],
+            [0.032, 156],
+            [0.085, 149],
+            [0.121, 154],
+            [0.176, 147],
+            [0.192, 150],
+            [0.236, 148],
+            [0.247, 151],
+            [0.293, 142],
+            [0.315, 148],
+            [0.339, 146],
+            [0.376, 152],
+            [0.409, 146],
+            [0.42, 149],
+            [0.455, 143],
+            [0.47, 147],
+            [0.492, 146],
+            [0.517, 151],
+            [0.55, 145],
+            [0.572, 147],
+            [0.625, 137],
+            [0.672, 145],
+            [0.721, 139],
+            [0.773, 142],
+            [0.809, 136],
+            [0.872, 147],
+            [0.915, 141],
+            [0.962, 146],
+            [1.024, 134],
+          ],
+          [
+            [-0.02, 143],
+            [0.044, 148],
+            [0.071, 154],
+            [0.101, 153],
+            [0.145, 145],
+            [0.168, 143],
+            [0.195, 133],
+            [0.208, 138],
+            [0.221, 137],
+            [0.247, 148],
+            [0.261, 147],
+            [0.287, 154],
+            [0.336, 161],
+            [0.367, 165],
+            [0.426, 173],
+            [0.482, 166],
+            [0.519, 168],
+            [0.562, 161],
+            [0.586, 157],
+            [0.621, 146],
+            [0.645, 153],
+            [0.681, 144],
+            [0.715, 139],
+            [0.73, 134],
+            [0.746, 136],
+            [0.779, 116],
+            [0.787, 118],
+            [0.799, 113],
+            [0.812, 121],
+            [0.827, 124],
+            [0.858, 140],
+            [0.876, 138],
+            [0.899, 147],
+            [0.933, 139],
+            [0.966, 145],
+            [1.06, 132],
+          ],
+          [
+            [-0.03, 150],
+            [0.06, 166],
+            [0.126, 159],
+            [0.151, 162],
+            [0.195, 159],
+            [0.234, 170],
+            [0.262, 168],
+            [0.317, 177],
+            [0.355, 174],
+            [0.452, 187],
+            [0.505, 186],
+            [0.54, 180],
+            [0.602, 176],
+            [0.641, 169],
+            [0.672, 172],
+            [0.752, 151],
+            [0.799, 166],
+            [0.833, 165],
+            [0.857, 161],
+            [0.92, 155],
+            [0.969, 161],
+            [1.047, 157],
+          ],
+          [
+            [-0.03, 157],
+            [0.01, 166],
+            [0.075, 176],
+            [0.111, 182],
+            [0.177, 183],
+            [0.229, 190],
+            [0.263, 187],
+            [0.299, 192],
+            [0.34, 192],
+            [0.45, 202],
+            [0.485, 199],
+            [0.518, 202],
+            [0.555, 198],
+            [0.612, 196],
+            [0.685, 185],
+            [0.727, 185],
+            [0.812, 174],
+            [0.895, 172],
+            [0.951, 162],
+            [1.036, 155],
+          ],
+          [
+            [-0.04, 158],
+            [0.042, 176],
+            [0.072, 183],
+            [0.14, 193],
+            [0.201, 192],
+            [0.271, 203],
+            [0.335, 201],
+            [0.381, 205],
+            [0.49, 213],
+            [0.542, 207],
+            [0.601, 209],
+            [0.635, 206],
+            [0.751, 198],
+            [0.853, 186],
+            [0.91, 180],
+            [0.979, 164],
+            [1.04, 160],
+          ],
+          [
+            [-0.072, 156],
+            [0.023, 180],
+            [0.075, 193],
+            [0.157, 203],
+            [0.224, 206],
+            [0.28, 210],
+            [0.328, 208],
+            [0.43, 218],
+            [0.503, 219],
+            [0.59, 222],
+            [0.669, 212],
+            [0.763, 209],
+            [0.819, 201],
+            [0.894, 198],
+            [0.967, 185],
+            [1.09, 162],
+          ],
+        ]
+        function firOutline(rnd, c, x, y, h, col, frost) {
+          const half = h * (0.122 + rnd() * 0.098),
+            lean = (rnd() - 0.5) * h * 0.094
+          const ps = []
+          const count = 5 + Math.floor(h * 0.147)
+          const branch = dir => {
+            const side = []
+            for (let i = 1; i <= count; i++) {
+              const u = i / count,
+                wide = half * pow(u, 0.74) * (0.75 + 0.42 * rnd())
+              const fy = y - h + u * h * 0.952
+              const px = x + lean * (1 - u)
+              side.push(
+                [px + dir * wide * 0.29, fy - (h * (0.7 + rnd() * 0.85)) / count],
+                [px + dir * wide, fy + h * 0.045],
+              )
+              if (h > 10) side.push([px + dir * wide * 0.72, fy + h * 0.007], [px + dir * wide * 0.76, fy + h * 0.043])
+            }
+            return side
+          }
+          ps.push(...branch(-1).reverse(), [x + lean, y - h * 1.1], ...branch(1))
+          c.fillStyle = col
+          c.beginPath()
+          ps.forEach(p => c.lineTo(...p))
+          c.closePath()
+          c.fill()
+          c.fillRect(x - half * 0.084, y - h * 0.45, half * 0.168, h * 0.54)
+          if (frost && h > 12) {
+            c.strokeStyle = frost
+            c.lineWidth = 0.62
+            c.beginPath()
+            for (let k = 1; k < ps.length; k++)
+              if (ps[k][1] < ps[k - 1][1] - h * 0.14) {
+                c.moveTo(...ps[k - 1])
+                c.lineTo(...ps[k])
+              }
+            c.stroke()
+          }
+        }
+        const easternPass = [
+          [[.13, 143], [.21, 136], [.28, 144], [.4, 130], [.48, 143], [.6, 137], [.78, 147], [1, 126]],
+          [[.1, 148], [.22, 141], [.31, 124], [.35, 127], [.39, 115], [.43, 128], [.46, 126], [.51, 142],
+            [.56, 138], [.69, 146], [.76, 145], [.85, 133], [1, 129]],
+          [[.16, 167], [.26, 150], [.38, 155], [.52, 164], [.64, 155], [.75, 159], [.91, 142], [1, 138]],
+          [[.16, 174], [.3, 163], [.39, 173], [.52, 166], [.63, 172], [.78, 159], [.93, 148], [1, 143]],
+          [[.08, 171], [.25, 182], [.35, 177], [.49, 181], [.66, 172], [.86, 161], [1, 136]],
+          [[.15, 180], [.32, 190], [.51, 193], [.69, 178], [.8, 168], [.94, 151], [1, 148]],
+        ]
+        const terrain = new Map()
+        function* buildTerrain(light) {
+          const shade = light
+            ? ['#98b6d7', '#678bc0', '#6887b7', '#5879a6', '#375888', '#26406b']
+            : ['#344c80', '#1e335c', '#1e3056', '#172340', '#0d1a34', '#081023']
+          const face = light
+            ? ['#d3dff3', '#a1bbdf', '#91acd4', '#7694bb', '#54739e', '#3e5581']
+            : ['#7187b9', '#4d689d', '#394f7c', '#253b5c', '#172947', '#12203a']
+          const frost = light ? ['#f9ffff', '#c8ecff', '#dbe6ff'] : ['#95ddf1', '#72a2d6', '#a8b6ed']
+          const plans = []
+          for (const [k, ridge] of northernRidges.entries()) {
+            yield
+            const line = extendProfile(ridge, easternPass[k])
+            const tex = document.createElement('canvas'),
+              bb = tex.getContext('2d'),
+              rand = makeRand(65612 + k)
+            tex.width = Math.ceil((span + 80) * scale)
+            tex.height = Math.ceil(134 * scale)
+            bb.setTransform(scale, 0, 0, scale, scale * 40, -scale * 96)
+            const at = u =>
+              axis(line, u) +
+              (0.65 + 0.35 * smooth(460, 840, w)) *
+                (noise(u * 73 + k * 14) * 1.59 +
+                  noise(u * 155 + 129 * k) * 0.97 +
+                  noise(u * 357 + 749 * k) * 0.91 +
+                  noise(u * 586 + k * 34) * 0.36)
+            const mask = new Path2D()
+            mask.moveTo(-40, 237)
+            for (let x = -40; x <= span + 40; x += 0.55) mask.lineTo(x, at(x / w))
+            mask.lineTo(span + 40, 237)
+            mask.closePath()
+            const base = bb.createLinearGradient(0, 128, 0, 210)
+            base.addColorStop(0, face[k])
+            base.addColorStop(1, shade[k])
+            bb.fillStyle = base
+            bb.fill(mask)
+            if (k <= 2) {
+              bb.save()
+              bb.clip(mask)
+              const poly = (pts, fill, a) => {
+                bb.fillStyle = fill
+                bb.globalAlpha = a
+                bb.beginPath()
+                pts.forEach(q => bb.lineTo(...q))
+                bb.closePath()
+                bb.fill()
+              }
+              for (let m = 1; m < line.length; m++) {
+                const [a, b] = line[m - 1],
+                  [d, e] = line[m],
+                  sign = a < 0.4 ? 1 : -1
+                const visible = b > e === a > 0.4
+                const high = Math.min(b, e)
+                const shadowDrift = (0.024 + rand() * 0.027) * w
+                const edge = (a < 0.4 ? -1 : 1) * shadowDrift
+                const apex = (b > e ? d : a) * w
+                const ledge = apex + edge
+                poly(
+                  [
+                    [a * w, b - 4],
+                    [d * w, e - 4],
+                    [mix(d * w, ledge, 0.53), e + 10],
+                    [ledge, Math.max(e, b) + 23],
+                    [mix(a * w, ledge, 0.68), b + 13],
+                  ],
+                  visible ? face[k] : shade[k],
+                  visible ? 0.15 : 0.27,
+                )
+                const budget = Math.ceil((d - a) * w * 0.85)
+                for (let n = 0; n < budget; n++) {
+                  const u = mix(a, d, rand()),
+                    x = w * u,
+                    y = at(u) - 1
+                  const snow = smooth(k === 0 ? 160 : 165, k === 0 ? 140 : 120, y)
+                  const len =
+                    (0.52 + rand() * 0.67) * ((visible ? 22 : 12) * snow + 1.2) * (k === 2 ? 0.56 : k === 0 ? 0.49 : 1)
+                  const wid = (0.5 + rand() * 3.9) * (0.5 + snow * 0.66)
+                  const shift = sign * len * (0.17 + 0.81 * rand()) + (rand() - 0.5) * 5
+                  const mid = 0.35 + 0.25 * rand()
+                  const q = rand() * 2.4 - 1.2
+                  const tip = x + shift
+                  const tint =
+                    rand() < (visible ? 0.15 : 0.55)
+                      ? shade[k]
+                      : frost[visible ? (u < 0.66 ? 0 : rand() < 0.6 ? 0 : 1) : 2]
+                  const edgeFade = smooth(169, 143, y) * (0.32 + 0.55 * rand()) * (visible ? 1 : 0.48)
+                  poly(
+                    [
+                      [x - wid, y - 0.5],
+                      [x + wid, y - 1],
+                      [x + shift * mid + q + wid * 0.35, y + len * mid],
+                      [tip, y + len],
+                      [x + shift * mid + q - wid * 0.46, y + len * mid],
+                    ],
+                    tint,
+                    edgeFade,
+                  )
+                }
+              }
+              bb.restore()
+            }
+            if (k >= 3) {
+              const frostline = light ? '#d6f4ff90' : null
+              for (let x = -36; x < span + 36; ) {
+                const u = x / w,
+                  proximity = x <= w || span === w ? smooth(0.15, 0.52, abs(u - 0.476))
+                    : 1 - .85 * sin(PI * clamp((x - w) / (span - w)))
+                const base = [0, 0, 0, 7, 14, 28][k]
+                const cluster = clamp(
+                  0.62 + 0.62 * noise(u * 17 + k * 14) + 0.32 * noise(57 * u + 90 * k) + 0.2 * noise(113 * u + k),
+                )
+                const ht = (1.7 + base * (0.25 + proximity) * (0.28 + 0.72 * cluster)) * (0.44 + rand() * 0.83)
+                firOutline(rand, bb, x, at(u) + 1.2, ht, rand() < 0.78 ? shade[k] : face[k], frostline)
+                x += 0.51 + rand() * (ht * 0.142 + 0.5)
+              }
+              if (k === 5)
+                for (const [u, height] of [
+                  [0.015, 37],
+                  [0.04, 29],
+                  [0.114, 22],
+                  [0.91, 28],
+                  [0.965, 34],
+                  [0.983, 32],
+                ]) {
+                  firOutline(rand, bb, u * w, at(u) + 2, height * 0.99, shade[5], frostline)
+                }
+            }
+            plans.push({ mask, tex })
+          }
+          terrain.set(light, plans)
+        }
+        const buildDark = prepareOnce(() => buildTerrain(false))
+        const buildLight = prepareOnce(() => buildTerrain(true))
+        function prepare(until, isLight) {
+          return prepareSky(until) && (isLight ? buildLight : buildDark)(until)
+        }
+        function polar() {
+          const p = t / VALLEY_ENTRY_MS,
+            flare = breath(p)
+          const tinge = light ? [96, 206, 220] : [27, 174, 166],
+            amethyst = light ? [177, 160, 238] : [124, 93, 220]
+          const zenith = w * (0.51 + 0.024 * sin(0.23 * air) + panX * 0.031)
+          g.fillStyle = vgrad(
+            0,
+            216,
+            light
+              ? [
+                  [0, 'd7e5fd'],
+                  [0.42, 'e0f3ff'],
+                  [0.77, 'f3eeff'],
+                  [1, 'aec7dc'],
+                ]
+              : [
+                  [0, '0a142f'],
+                  [0.44, '132551'],
+                  [0.77, '39396e'],
+                  [1, '182145'],
+                ],
+          )
+          g.fillRect(0, 0, span, H)
+          wash(w * 0.315, 163, w * 0.53, 91, tinge, 0.32 + 0.1 * flare)
+          wash(w * 0.835, 163, w * 0.38, 80, amethyst, 0.42 + 0.08 * hover)
+          wash(zenith, 129, w * 0.26, 120, tinge, light ? 0.12 : 0.19)
+          wash(w * 0.5, 168, w * 0.42, 57, light ? [249, 239, 252] : [169, 151, 211], 0.53)
+          spinSky(p, flare)
+          if (!light) distantStars(407, 1.14, 0.1 * hover, 1, 166)
+          const skytint = light ? [255, 255, 255] : [219, 249, 255]
+          for (const [x, y, r] of [
+            [0.055, 114, 1.2],
+            [0.287, 110, 1.37],
+            [0.405, 46, 2.1],
+            [0.494, 25, 1.14],
+            [0.586, 118, 1.75],
+            [0.668, 68, 1.26],
+            [0.902, 119, 1.56],
+          ]) {
+            if (w < 655 && y < 95) continue
+            const factor = 0.82 + 0.21 * sin(air * 1.12 + x * 145) + 0.29 * flare
+            spark(x * w - panX * 0.76, y, r * factor, skytint, 0.9 * factor)
+          }
+          const plans = terrain.get(light)
+          for (let k = 0; k < plans.length; k++) {
+            const { tex, mask } = plans[k]
+            const dx = -[0.8, 2.6, 4.5, 7.4, 10.5, 15][k] * panX
+            g.save()
+            g.translate(dx, -panY * [0.32, 0.45, 0.7, 1.25, 1.87, 2.64][k])
+            g.drawImage(tex, -40, 96, span + 80, 134)
+            if (k <= 3) {
+              g.clip(mask)
+              wash(0.47 * w, 165, 0.41 * w, 49, light ? [219, 237, 250] : [90, 135, 187], 0.41 - k * 0.066)
+              wash(w * 0.78, 133, 0.31 * w, 64, amethyst, 0.2 - k * 0.05)
+              wash(w * 0.245, 136, w * 0.25, 49, tinge, 0.195 - k * 0.044)
+              const travel = smooth(0.02, 0.87, p)
+              wash(
+                (0.09 + 0.83 * travel) * w,
+                140,
+                w * 0.19,
+                49,
+                light ? [238, 251, 255] : [129, 255, 221],
+                0.3 * flare,
+              )
+            }
+            g.restore()
+            if (k === 2)
+              vaporLayer(nebula, (0.01 + 0.045 * sin(0.12 * air)) * w, 151, w * 0.94, 46, light ? 0.29 : 0.103)
+            if (k === 3) vaporLayer(nebula, (0.27 - 0.044 * sin(0.17 * air)) * w, 168, w * 0.59, 39, light ? 0.2 : 0.08)
+          }
+        }
+
+        return { draw: polar, prepare }
+      }
+
+      function createSunset() {
+        // Each contour is anchored to the same valley mouth. Offsets increase towards the viewer.
+        const profiles = [
+          [
+            [0, 148],
+            [0.09, 157],
+            [0.195, 143],
+            [0.22, 144],
+            [0.263, 136],
+            [0.29, 144],
+            [0.32, 142],
+            [0.355, 149],
+            [0.394, 146],
+            [0.435, 156],
+            [0.47, 155],
+            [0.526, 169],
+            [0.566, 174],
+            [0.617, 165],
+            [0.657, 155],
+            [0.71, 151],
+            [0.742, 143],
+            [0.76, 144],
+            [0.805, 135],
+            [0.837, 143],
+            [0.875, 137],
+            [0.92, 144],
+            [0.958, 139],
+            [1, 132],
+          ],
+          [
+            [0, 158],
+            [0.042, 158],
+            [0.077, 148],
+            [0.124, 157],
+            [0.157, 154],
+            [0.212, 162],
+            [0.25, 161],
+            [0.272, 164],
+            [0.315, 157],
+            [0.36, 162],
+            [0.377, 159],
+            [0.412, 164],
+            [0.43, 164],
+            [0.493, 176],
+            [0.521, 175],
+            [0.57, 185],
+            [0.64, 176],
+            [0.686, 162],
+            [0.723, 159],
+            [0.765, 150],
+            [0.821, 162],
+            [0.866, 150],
+            [0.884, 152],
+            [0.949, 140],
+            [1, 151],
+          ],
+          [
+            [0, 149],
+            [0.045, 154],
+            [0.119, 171],
+            [0.159, 168],
+            [0.18, 166],
+            [0.226, 176],
+            [0.273, 170],
+            [0.33, 181],
+            [0.392, 174],
+            [0.427, 181],
+            [0.49, 185],
+            [0.535, 193],
+            [0.57, 194],
+            [0.61, 187],
+            [0.65, 186],
+            [0.74, 172],
+            [0.806, 170],
+            [0.87, 165],
+            [0.934, 157],
+            [1, 146],
+          ],
+          [
+            [0, 166],
+            [0.065, 176],
+            [0.099, 182],
+            [0.151, 177],
+            [0.195, 187],
+            [0.26, 190],
+            [0.307, 185],
+            [0.346, 188],
+            [0.394, 194],
+            [0.443, 193],
+            [0.54, 204],
+            [0.601, 199],
+            [0.635, 193],
+            [0.69, 194],
+            [0.764, 181],
+            [0.845, 185],
+            [0.907, 174],
+            [0.961, 166],
+            [1, 161],
+          ],
+          [
+            [0, 175],
+            [0.047, 183],
+            [0.082, 181],
+            [0.17, 197],
+            [0.25, 199],
+            [0.31, 196],
+            [0.395, 203],
+            [0.427, 206],
+            [0.5, 207],
+            [0.577, 216],
+            [0.654, 205],
+            [0.701, 202],
+            [0.752, 195],
+            [0.79, 194],
+            [0.84, 188],
+            [0.885, 190],
+            [0.939, 180],
+            [1, 168],
+          ],
+        ]
+        const foothills = [
+          [[.1, 141], [.19, 134], [.27, 138], [.45, 116], [.55, 126], [.65, 118], [.8, 123], [1, 100]],
+          [[.06, 144], [.17, 148], [.32, 132], [.41, 140], [.52, 131], [.65, 139], [.8, 115], [1, 113]],
+          [[.12, 155], [.21, 149], [.31, 155], [.48, 139], [.6, 145], [.72, 132], [.83, 136], [1, 109]],
+          [[.14, 167], [.29, 156], [.39, 159], [.54, 146], [.59, 151], [.77, 142], [.96, 112], [1, 108]],
+          [[.1, 173], [.21, 169], [.33, 177], [.44, 166], [.56, 168], [.76, 148], [.93, 108], [1, 93]],
+        ]
+        function elevation(layer, points, x) {
+          let i = 1
+          while (i < points.length - 1 && points[i][0] < x) i++
+          const a = points[i - 1],
+            b = points[i],
+            u = clamp((x - a[0]) / (b[0] - a[0]))
+          const y = mix(a[1], b[1], mix(u, smooth(0, 1, u), 0.35))
+          const seed = layer * 197 + 32
+          const rough =
+            2 * noise(x * 48 + seed) +
+            noise(x * 110 + seed + 31) * 1.12 +
+            noise(x * 240 + seed + 57) * 0.68 +
+            noise(x * 420 + seed + 121) * 0.4
+          return y + rough * (0.34 + 0.52 * smooth(0.015, 0.19, Math.abs(x - 0.57)))
+        }
+
+        const paths = []
+        seed = sceneryTextures.starSeed
+        const stars = Array.from({ length: 84 }, () => [
+          0.012 + 0.98 * rnd(),
+          0.03 + 0.61 * rnd(),
+          0.35 + rnd() * 0.84,
+          rnd() * tau,
+        ])
+        function* terrain() {
+          seed = 5744
+          for (const [layer, profile] of profiles.entries()) {
+            yield
+            const points = extendProfile(profile, foothills[layer])
+            const solid = new Path2D()
+            for (let x = -40; x < span + 41; x += 0.72) {
+              const y = elevation(layer, points, x / w)
+              if (x === -40) solid.moveTo(x, y)
+              else solid.lineTo(x, y)
+            }
+            solid.lineTo(span + 42, 242)
+            solid.lineTo(-41, 242)
+            solid.closePath()
+            const trees = new Path2D()
+            if (layer >= 3) {
+              const near = layer === 4
+              for (let x = -20; x < span + 20; x += 0.45 + rnd() * (near ? 1.3 : 0.85)) {
+                const u = x / w,
+                  edge = smooth(0.19, 0.5, Math.abs(u - 0.51))
+                const grove = clamp(0.47 + noise(u * 17 + 19 * layer) * 0.58 + noise(u * 44 + 7) * 0.33)
+                const ht = (near ? 13 : 6) * Math.pow(rnd(), 1.25) * (0.25 + grove) * edge
+                if (ht < 0.45) continue
+                const y = elevation(layer, points, u) + 1.2,
+                  foot = ht * (0.105 + rnd() * 0.095),
+                  tip = x + (rnd() - 0.5) * ht * 0.05
+                for (let j = 0; j < 3; j++) {
+                  const v = 0.25 * j
+                  trees.moveTo(tip, y - ht * (1 - v))
+                  trees.lineTo(x + foot * (0.52 + v), y - ht * (0.53 - v) + 1.5)
+                  trees.lineTo(x - foot * (0.57 + v), y - ht * (0.53 - v) + 1.5)
+                  trees.closePath()
+                }
+              }
+            }
+            paths.push({ solid, trees })
+          }
+        }
+        // Color keys for the two modes share geometry, solar position and motion.
+        const lightStops = [
+          ['303352', '171f3e', 'f0ebff', 'ddd9f7'],
+          ['493e64', '342f59', 'fff0e6', 'f6e4ed'],
+          ['ac5a78', '674473', 'ffccc1', 'ffcfbf'],
+          ['f78568', 'ba607a', 'ffad83', 'ffa48d'],
+          ['ffb170', 'fa9369', 'ffe0a2', 'ffbc92'],
+          ['875079', '413b69', 'c894b3', 'ad91bd'],
+          ['724368', '333558', 'b185ab', '9b83ad'],
+          ['57385e', '272c52', '996fa0', '8977a7'],
+          ['393153', '1c2448', '826599', '776594'],
+          ['202441', '121a37', '5e507e', '5a517c'],
+          ['ff9e70', 'ae587d', 'ffba86', 'ee93a5'],
+          ['ffce88', 'f1886c', 'fff0ac', 'ffb36d'],
+        ].map(set => set.map(rgb))
+        function drawSunset() {
+          const p = t / VALLEY_ENTRY_MS,
+            fade = smooth(0.16, 0.96, p),
+            drop = smooth(0.065, 0.745, p)
+          const lift = hover * (1 - smooth(0, 0.46, p))
+          const x = w * 0.565 - panX * 0.9 + drop * 3,
+            y = 163 + drop * 42 - 10 * lift - 3 * Math.sin(p * Math.PI * 2.3) * smooth(0, 0.08, p) * (1 - drop)
+          const r = 20.7
+          const flame = Math.sin(Math.PI * smooth(0.015, 0.84, p)),
+            lightPulse = clamp(0.61 + lift * 0.32 + flame * 0.32 - fade * 0.38)
+          const tones = lightStops.map(([a, b, c, d]) => (light ? blend(c, d, fade) : blend(a, b, fade)))
+          g.setTransform(scale, 0, 0, scale, 0, 0)
+          g.globalAlpha = 1
+          g.fillStyle = gradient(g.createLinearGradient(0, 0, 0, H), [
+            [0, ink(tones[0])],
+            [0.37, ink(tones[1])],
+            [0.615, ink(tones[2])],
+            [0.79, ink(tones[3])],
+            [1, ink(tones[4])],
+          ])
+          g.fillRect(0, 0, span, H)
+          wash(x, 177, w * 0.49, 116, tones[10], 0.42 + lightPulse * 0.39, 0.49)
+          wash(x, 174, w * 0.28, 67, tones[11], 0.63 + 0.2 * lightPulse)
+          wash(x, 174, w * 0.43, 23, tones[11], 0.28 + 0.12 * flame)
+          // A few pinpoints only become visible as the canopy cools.
+          for (const [u, v, radius, phase] of stars) {
+            const opacity =
+              (0.075 + fade * 0.77) *
+              Number(!light) *
+              (0.75 + 0.25 * Math.sin(air * 0.84 + phase)) *
+              (1 - smooth(0.34, 0.67, v)) *
+              (0.19 + 0.81 * smooth(0.15, 0.32, u) * smooth(0.87, 0.69, u))
+            if (opacity < 0.04 || (v < 0.44 && (u < 0.34 || u > 0.76 || w < 630))) continue
+            g.fillStyle = ink([250, 224, 209], opacity)
+            g.beginPath()
+            g.arc(u * w, v * H, radius, 0, tau)
+            g.fill()
+          }
+          // The broad haze survives after the disk itself is occluded.
+          g.save()
+          g.beginPath()
+          g.rect(0, 0, w, H)
+          g.clip()
+          const radiance = 1 - smooth(0.38, 0.85, p)
+          if (radiance > 0.001) {
+            wash(x, y, 138, 86, [255, 165, 94], (0.51 + 0.16 * lift) * radiance)
+            wash(x, y, 63, 58, [255, 206, 112], (0.82 + 0.14 * flame) * radiance)
+            wash(x, y, 32, 32, [255, 234, 159], 0.82 * radiance, 0.71)
+            g.beginPath()
+            g.arc(x, y, r, 0, tau)
+            g.fillStyle = gradient(g.createLinearGradient(0, y - r, 0, y + r), [
+              [0, '#fffde2'],
+              [0.38, '#fff4bd'],
+              [0.82, '#ffda85'],
+              [1, '#ffbe77'],
+            ])
+            g.fill()
+          }
+          g.restore()
+          const drift = Math.sin(air * 0.078)
+          function haze(pic, x, y, width, height, alpha) {
+            g.globalAlpha = clamp(alpha)
+            g.drawImage(pic, x, y, width, height)
+            g.globalAlpha = 1
+          }
+          haze(clouds, w * (-0.05 + 0.029 * drift), 92, w * 0.54, 42, (0.23 + 0.14 * lift) * (1 - fade * 0.56))
+          haze(clouds, w * (0.3 - 0.016 * drift), 119, w * 0.37, 26, 0.3 * (1 - fade * 0.5))
+          haze(
+            clouds,
+            w * (0.6 + 0.026 * Math.sin(air * 0.086 + 2)),
+            91,
+            w * 0.46,
+            44,
+            (0.3 + 0.09 * lift) * (1 - fade * 0.7),
+          )
+          haze(clouds, w * (0.14 + 0.019 * drift), 127, w * 0.34, 21, 0.34 * (1 - fade * 0.52))
+          if (span > w) haze(clouds, w * (0.92 - 0.014 * drift), 87, span - w * .82, 48, .17 * (1 - fade))
+          const fog = 0.3 + 0.18 * hover + 0.075 * Math.cos(air * 0.28)
+          const dx = [0.5, 2.5, 5, 9, 15]
+          for (let i = 0; i < paths.length; i++) {
+            const { solid, trees } = paths[i],
+              spread = [0.405, 0.36, 0.29, 0.26, 0.255][i],
+              strength = [0.86, 0.77, 0.66, 0.42, 0.19][i]
+            const shift = -dx[i] * (panX + flame * 0.09)
+            g.save()
+            g.translate(shift, -panY * dx[i] * 0.18 + drop * 0.36 * i)
+            const color = tones[5 + i],
+              glow = blend(color, tones[10], strength * lightPulse * 1.32)
+            const base = gradient(g.createLinearGradient(-shift, 0, w - shift, 0), [
+              [0, ink(color)],
+              [0.565 - spread, ink(color)],
+              [0.565, ink(glow)],
+              [0.565 + spread, ink(color)],
+              [1, ink(color)],
+            ])
+            if (i < 4) {
+              // A slightly raised silhouette leaves a lit rim when the opaque
+              // mountain is painted over it, without stroking a long gradient path.
+              const middle = 0.565 + panX * 0.012
+              g.save()
+              g.translate(0, i === 0 ? -1.15 : -0.84)
+              g.fillStyle = gradient(g.createLinearGradient(0, 0, w, 0), [
+                [0.17, ink(tones[11], 0)],
+                [middle - 0.1, ink(tones[11], (0.46 - i * 0.065) * lightPulse)],
+                [middle, ink([255, 226, 147], lightPulse * (1.08 - i * 0.115))],
+                [middle + 0.18, ink(tones[11], 0.22 * lightPulse)],
+                [0.9, ink(tones[11], 0)],
+              ])
+              g.fill(solid)
+              g.restore()
+            }
+            g.fillStyle = base
+            g.fill(solid)
+            g.fill(trees)
+            if (i < 4) {
+              g.clip(solid)
+              wash(x - shift, 176, w * (0.23 - i * 0.017), 33, tones[11], lightPulse * (0.72 - 0.14 * i))
+            }
+            g.restore()
+            if (i === 1) {
+              haze(nebula, (-0.12 + 0.046 * Math.sin(air * 0.15)) * w - panX * 3, 148, w * 0.64, 45, fog * 0.78)
+              haze(nebula, (0.58 + 0.045 * Math.cos(0.14 * air)) * w - panX * 3, 138, w * 0.48, 55, fog * 0.72)
+            }
+            if (i === 2) {
+              haze(
+                nebula,
+                (0.12 - 0.06 * Math.sin(0.13 * air + 1)) * w - panX * 5,
+                164,
+                w * 0.62,
+                49,
+                fog * (0.85 + 0.22 * flame),
+              )
+              haze(nebula, (0.45 + 0.05 * Math.sin(0.13 * air + 2)) * w - panX * 5, 155, w * 0.53, 52, fog * 0.7)
+            }
+            if (i === 3) haze(clouds, w * (0.23 + 0.05 * drift) - panX * 8, 181, w * 0.57, 36, fog * 0.63)
+          }
+        }
+
+        return { draw: drawSunset, prepare: prepareOnce(terrain) }
+      }
+    }
+
+    function islandLayers() {
       const palm = transform => h('g', { transform },
         h('path', { d: 'M-1.4 0Q-.4-11-5-21L-4-21Q1-13 1.5 0Z' }),
         h('path', { d: 'M-4-20Q-11-24-18-19Q-14-26-6-23Q-11-29-17-27Q-9-31-4-24Q-5-29 0-31Q-3-27-2-23Q4-28 10-24Q3-24-1-21Q6-22 9-15Q4-20-3-20Q0-17-1-12L-5-20Q-10-18-13-12Q-13-18-4-20Z' }))
-      return scenery('island',
+      return [
         h('svg', { className: 'vq-land', viewBox: '0 0 1000 42', preserveAspectRatio: 'none', focusable: 'false' },
           h('path', { fill: 'var(--coast)', d: 'M0 13Q20 11 53 21T122 29L138 32H0ZM328 32Q362 30 386 24T440 27L512 32ZM770 32Q803 30 842 21T906 17Q948 19 966 12L1000 7V32Z' }),
           h('path', { fill: 'var(--water)', d: 'M0 30H1000V42H0Z' }),
@@ -3131,14 +5688,14 @@ window.__ModuleLoader__.load({
         h('svg', { className: 'vq-moonlight', viewBox: '0 0 90 42', fill: 'var(--glint)', focusable: 'false' },
           h('circle', { className: 'vq-sun', cx: 45, cy: 17, r: 10 }),
           h('path', { className: 'vq-crescent', d: 'M47 6a10 10 0 1 0 8 14A9 9 0 0 1 47 6ZM26 14l.8 2.3L29 17l-2.2.7L26 20l-.8-2.3L23 17l2.2-.7ZM62 6l.6 1.5L64 8l-1.4.5L62 10l-.6-1.5L60 8l1.4-.5Z' }),
-          h('path', { stroke: 'var(--glint)', opacity: .85, strokeLinecap: 'round', d: 'M27 30.5h35M35 33h22M37 35.5h14M45 38h7M41 40h4' })))
+          h('path', { className: 'vq-reflection', stroke: 'var(--glint)', opacity: .85, strokeLinecap: 'round', d: 'M27 30.5h35M35 33h22M37 35.5h14M45 38h7M41 40h4' }))]
     }
 
-    function Aurora({ id = 'vq-north' }) {
+    function auroraLayers(id) {
       const light = 'url(#' + id + ')'
       const arc = 'M-30 43C148 66 248 12 381 39C426 48 374 54 454 50S571 17 712 36S813 65 938 35Q978 25 1030 32'
       const fold = 'M-30 22C111 29 47 45 140 45S236 13 358 27S486 56 588 42S645 17 768 28S888 64 1030 22'
-      return scenery('aurora',
+      return [
         h('svg', { className: 'vq-lights', viewBox: '0 0 1000 65', preserveAspectRatio: 'none', focusable: 'false' },
           h('defs', null, h('linearGradient', { id },
             ['blue', 'polar', 'blue', 'violet', 'polar'].map((color, i) => h('stop', {
@@ -3153,18 +5710,18 @@ window.__ModuleLoader__.load({
           h('path', { fill: 'var(--range)', d: 'M0 22L53 29L110 18L152 26L214 11L283 32L322 17L415 36L492 19L554 33L587 28L658 32L710 16L807 32L883 22L917 28L1000 10V42H0Z' }),
           h('path', { fill: 'var(--ridge)', d: 'M0 30L78 35L126 28L157 30L243 10L307 26L348 23L449 38L545 25L620 35L677 29L721 32L796 12L860 31L923 19L1000 34V42H0Z' }),
           h('path', { fill: 'var(--ice)', opacity: .9, d: 'M183 24L243 10L280 19L252 16L265 22L239 15L224 21L225 17ZM725 31L796 12L835 24L805 19L811 24L793 17L770 26L773 21ZM881 27L923 19L950 25L920 22L912 26L913 23Z' }),
-          h('path', { fill: 'var(--rock)', d: 'M0 30L62 36L150 31L187 36L243 15L223 32L266 29L315 37L378 31L482 39L551 33L603 39L693 30L731 35L796 16L785 30L828 27L875 36L947 28L1000 23V42H0Z' })))
+          h('path', { fill: 'var(--rock)', d: 'M0 30L62 36L150 31L187 36L243 15L223 32L266 29L315 37L378 31L482 39L551 33L603 39L693 30L731 35L796 16L785 30L828 27L875 36L947 28L1000 23V42H0Z' }))]
     }
 
-    function Dusk() {
-      return scenery('sunset',
+    function sunsetLayers() {
+      return [
         h('svg', { className: 'vq-land', viewBox: '0 0 1000 46', preserveAspectRatio: 'none', focusable: 'false' },
           h('path', { fill: 'var(--distant)', opacity: .62,
             d: 'M0 27Q49 12 103 16T224 21Q297 7 365 17T482 25Q511 26 550 33T628 27Q656 17 706 23T825 12Q892 3 1000 24V46H0Z' }),
           h('path', { fill: 'var(--hills)', opacity: .87,
             d: 'M0 9Q66 11 118 25T225 29Q287 22 344 28T459 33Q503 31 560 39L608 36Q674 23 713 26T794 22Q865 9 925 19T1000 20V46H0Z' }),
           h('path', { fill: 'var(--near-hills)',
-            d: 'M0 20C86 25 83 15 170 28S309 30 386 37S473 35 552 41Q631 43 693 34T801 32C901 37 911 10 1000 11V46H0Z' })))
+            d: 'M0 20C86 25 83 15 170 28S309 30 386 37S473 35 552 41Q631 43 693 34T801 32C901 37 911 10 1000 11V46H0Z' }))]
     }
 
     function isFullDay(start, end) {
@@ -3221,22 +5778,38 @@ window.__ModuleLoader__.load({
       const zone = info?.timeZone === 'Asia/Shanghai' ? t.localZone : info?.timeZone
       const day = start && now && dayNumber(start) !== dayNumber(now)
         ? slotText(t, inside ? current?.startLocal : next?.startLocal, info.nowLocal).split(' ')[0] : ''
-      const subtitle = [inside ? t.valley : t.nextWindow, day, range].filter(Boolean).join(' ')
-      return h('details', { className: 'vq-window' },
-        h('summary', null,
-          h('span', { className: 'vq-day-title' }, t.planHeading, h(IconChevron, { size: 16 })),
-          h('span', null, subtitle, zone ? h('span', { className: 'vq-zone' }, ' · ', zone) : null)),
-        h('section', { className: 'vq-hero', 'aria-label': inside ? t.opened : t.nextWindow },
-        h('div', { className: 'vq-stat' },
-          h(Pill, { tone: inside ? 'mint' : 'amber' }, inside ? t.inside : t.outside),
-          h('strong', { className: 'vq-stat-value' }, range),
-          h('span', { className: 'vq-countdown' }, inside ? t.remaining : t.toStart, ' ', h('span', { className: 'vq-num' }, countdown))),
-        h('div', { className: 'vq-stat' },
-          h('span', { className: 'vq-stat-title' }, t.slotLabel),
-          h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
-          h('span', null, roomLabel, ' ', room === null ? '—' : String(room),
-            h('span', { className: 'vq-stat-unit' }, t.unitTask))),
-        props.budgetCard))
+      // Keep the two summary lines short. The full zone and exact seconds stay in the disclosure.
+      const minutes = Math.floor(remainMs / 60_000)
+      const timeLeft = remainMs === null ? null : remainMs < 60_000
+        ? t.secondsLeft(Math.ceil(remainMs / 1000))
+        : t.hoursLeft(Math.floor(minutes / 60), minutes % 60)
+      const [open, setOpen] = useState(false)
+      return h('div', { className: 'vq-window' },
+        h('div', { className: 'vq-grid' },
+          h(Landscape, { ...props.backdrop, inside }),
+          h('button', { className: 'vq-window-toggle', type: 'button',
+            'aria-expanded': open, 'aria-controls': 'vq-window-detail', onClick: () => setOpen(!open) },
+            h('span', { className: 'vq-window-info' },
+              h('span', { className: 'vq-day-title' }, t.planHeading, h(IconChevron, { size: 16 })),
+              h('span', { className: 'vq-window-status', 'data-inside': inside },
+                h('span', { className: 'vq-dot' }), inside ? t.valleyNow : start ? t.valleyNext : t.peak),
+              h('span', { className: 'vq-window-range', title: zone },
+                [day, range].filter(Boolean).join(' '),
+                zone && zone.length <= 12 ? h('span', { className: 'vq-zone' }, ' · ', zone) : null)),
+            timeLeft && h('span', { className: 'vq-window-clock', title: countdown },
+              inside ? t.valleyEnds : t.valleyStarts, h('strong', null, timeLeft)))),
+        h('section', { className: 'vq-hero', id: 'vq-window-detail', hidden: !open, 'aria-label': inside ? t.opened : t.nextWindow },
+          h('div', { className: 'vq-stat' },
+            h(Pill, { tone: inside ? 'mint' : 'amber' }, inside ? t.inside : t.outside),
+            h('strong', { className: 'vq-stat-value' }, range),
+            zone && h('span', null, t.timeDisplayed(zone)),
+            h('span', { className: 'vq-countdown' }, inside ? t.remaining : t.toStart, ' ', h('span', { className: 'vq-num' }, countdown))),
+          h('div', { className: 'vq-stat' },
+            h('span', { className: 'vq-stat-title' }, t.slotLabel),
+            h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
+            h('span', null, roomLabel, ' ', room === null ? '—' : String(room),
+              h('span', { className: 'vq-stat-unit' }, t.unitTask))),
+          props.budgetCard))
     }
 
     const BUDGET_RANGE_MAX = 100
@@ -3263,7 +5836,7 @@ window.__ModuleLoader__.load({
                 h('b', { key: (text.length - i) + ':' + digit }, digit)))) : null),
           h('input', {
             type: 'range', id: 'vq-budget-range', min: 0, max: BUDGET_RANGE_MAX, step: 1, disabled, value,
-            'aria-label': t.budgetRange(symbol), 'aria-valuetext': symbol + value.toFixed(2),
+            'aria-label': t.budgetRange(symbol), 'aria-valuetext': symbol + (text || value.toFixed(2)),
             'aria-describedby': 'vq-budget-hint', onInput: slide,
             // A click on an already-clamped end does not fire input.
             onClick: withinRange ? undefined : slide,
@@ -3272,17 +5845,68 @@ window.__ModuleLoader__.load({
     }
 
 
-    // The editor sits below the complete summary so its height doesn't
-    // stretch either time column or the decorative wave.
+    // The headline and the expanded daily bars must use the same seven local days.
+    function recentSpend({ items, info, t, currency, curSymbol, pendingCosts, costsUnavailable }) {
+      const days = pendingCosts || costsUnavailable ? [] : dailySpend(items, info?.nowLocal)
+      const total = days.reduce((sum, day) => sum + day.total, 0)
+      const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
+      const incomplete = days.some(day => day.incomplete)
+      const amount = curSymbol + money(total, currency)
+      const status = pendingCosts ? t.readingCosts
+        : costsUnavailable || (incomplete && !total) ? t.costsMissing
+          : incomplete ? t.knownCosts(amount) : !days.length ? '—' : null
+      return { days, peak, incomplete, hasPlot: days.length > 0 && (!incomplete || peak > 0), summary: status ?? amount,
+        spendLabel: status ?? t.spendTotal(money(total, currency), curSymbol) }
+    }
+
+    function SpendTrend({ week, island }) {
+      const id = useRef(null)
+      if (!id.current) id.current = 'vq-curve-' + ++nextMark
+      if (!week.peak || week.incomplete) return null
+      // Horizontal control points keep each segment between its two actual readings.
+      const values = week.days.map(day => 50 - 44 * day.total / week.peak)
+      let line = 'M0 ' + values[0]
+      for (let i = 1; i < values.length; i++) {
+        const mid = i * 50 - 25
+        line += ' C' + mid + ' ' + values[i - 1] + ' ' + mid + ' ' + values[i] + ' ' + i * 50 + ' ' + values[i]
+      }
+      return h('svg', { className: 'vq-trend', 'aria-hidden': 'true', focusable: 'false',
+        viewBox: island ? '0 0 300 50' : '0 0 300 64', preserveAspectRatio: 'none' },
+        h('defs', null, h('linearGradient', { id: id.current, x2: 0, y2: 1 },
+          h('stop', { stopColor: 'currentColor', stopOpacity: .36 }),
+          h('stop', { offset: 1, stopColor: 'currentColor', stopOpacity: 0 }))),
+        h('path', { d: line + ' V64 H0 Z', fill: 'url(#' + id.current + ')' }),
+        h('path', { d: line, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, vectorEffect: 'non-scaling-stroke' }),
+        h('path', { d: 'M300 ' + values[6] + 'h0', stroke: 'currentColor', strokeWidth: 7,
+          strokeLinecap: 'round', vectorEffect: 'non-scaling-stroke' }))
+    }
+
     function QueueSummary(props) {
-      const { t, budget, onBudgetSaved, onToast, curSymbol, currency } = props
+      const { t, budget, onRefresh, onToast, curSymbol, currency } = props
       // The policy survives a failed ledger read. Missing spend is not zero.
       const spent = hostNumber(budget?.spentTodayUsd)
       const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)
       const hasBudget = daily > 0
       const measured = hasBudget && spent !== null
-      const pct = measured ? Math.min(100, Math.max(0, Math.round((spent / daily) * 100))) : null
+      const level = measured && spent >= daily ? 'limit' : measured && spent / daily >= 0.8 ? 'high' : ''
+      // Keep the meter, its accessible label and the warning in the same band.
+      const pct = !measured ? null : level === 'limit' ? 100
+        : Math.min(level === 'high' ? 99 : 79, Math.max(0, Math.round((spent / daily) * 100)))
+      const alert = level === 'limit' ? t.budgetReached : level ? t.budgetHigh(pct) : ''
+      const temporary = props.info?.budgetPersistent === false
+      const unreadable = props.info?.budgetLoadFailed === true
       const remaining = measured ? hostNumber(budget.remainingUsd) ?? Math.max(0, daily - spent) : null
+      const remainingLabel = remaining === null ? '' : budgetMoney(remaining, currency)
+      const [usageOpen, setUsageOpen] = useState(false)
+      const week = recentSpend(props)
+      const today = week.days.at(-1)
+      // The host skips its daily meter when there is no cap. Label queue-only receipts explicitly.
+      const queueOnly = !hasBudget && spent === null
+      const spentLabel = spent !== null ? budgetMoney(spent, currency, daily)
+        : queueOnly && today && !today.incomplete ? curSymbol + money(today.total, currency)
+          : '—'
+      const missing = Array.isArray(props.info?.windows) && !props.info.windows.length
+      const warning = missing ? t.noWindows : props.info?.hoursOrigin === 'fallback' ? t.sourceUnavailable : ''
       const bar = measured ? h('div', {
         className: 'vq-bar', role: 'progressbar',
         'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': t.usedPct(pct),
@@ -3296,7 +5920,8 @@ window.__ModuleLoader__.load({
         ? Number(draft.value) < 0 ? t.budgetNegative : t.budgetInvalid
         : draft?.error
       const openEdit = () => setDraft({
-        currency, value: daily === null ? '' : money(daily, currency), dailyBudgetUsd: daily, valid: true,
+        currency, value: daily === null || unreadable ? '' : money(daily, currency), dailyBudgetUsd: unreadable ? null : daily,
+        original: daily, valid: true,
       })
       const cancelEdit = () => {
         setDraft(null)
@@ -3316,12 +5941,19 @@ window.__ModuleLoader__.load({
         if (saving || !draft?.valid) return
         setSaving(true)
         try {
-          const body = JSON.stringify({ dailyBudgetUsd: draft.dailyBudgetUsd })
-          const result = await requestJson('/budget', { method: 'POST', body })
+          const body = JSON.stringify({ dailyBudgetUsd: draft.dailyBudgetUsd,
+            ...(typeof props.info?.budgetPersistent === 'boolean' && draft.original !== null && !unreadable
+              ? { expectedDailyBudgetUsd: draft.original } : {}) })
+          const result = await props.requestJson('/budget', { method: 'POST', body })
+          if (result?.result?.code === 'budget_changed') {
+            setDraft({ ...draft, error: t.budgetChanged })
+            onRefresh({ manual: true })
+            return
+          }
           if (!result?.ok) throw new Error(t.budgetEditFailed)
           cancelEdit()
-          onBudgetSaved?.({ manual: true })
-          onToast?.(t.budgetEditSaved)
+          onRefresh({ manual: true })
+          onToast?.(result?.result?.persistent === false ? t.budgetTemporary : t.budgetEditSaved)
         } catch {
           setDraft({ ...draft, error: t.budgetEditFailed })
         } finally {
@@ -3332,23 +5964,44 @@ window.__ModuleLoader__.load({
       const budgetCard = h('section', { className: 'vq-budget vq-stat', 'aria-label': t.budgetTitle },
         h('span', { className: 'vq-stat-title' }, t.budgetTitle),
         h('div', { className: 'vq-money vq-stat-value' },
-          h('strong', null, spent === null ? '—' : curSymbol + money(spent, currency)),
-          h('span', { className: 'vq-total' }, hasBudget ? '/' + curSymbol + money(daily, currency) : t.noBudget)),
+          h('strong', null, spent === null ? '—' : spentLabel),
+          h('span', { className: 'vq-total' }, hasBudget ? '/' + budgetMoney(daily, currency) : t.noBudget)),
         h('div', { className: 'vq-meta' },
           measured ? h('span', null, t.usedPct(pct))
             : !hasBudget ? t.budgetResetDaily : props.pendingCosts ? t.readingCosts : t.budgetUnreadable,
           bar,
-          remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))))
+          remaining === null ? null : h('span', null, t.leftMoney(remainingLabel))))
       return h('div', null,
-        h('div', { className: 'vq-grid' }, h(props.backdrop), h(WindowHero, { ...props, budgetCard }),
-          h('button', {
-            type: 'button', ref: trigger, className: 'vq-balance', onClick: saving ? undefined : editing ? cancelEdit : openEdit,
-            'aria-expanded': editing, 'aria-disabled': saving, 'aria-controls': editing ? 'vq-budget-edit' : undefined,
-            'aria-label': t.budgetEdit, title: t.budgetEdit,
-          },
-          h('span', null, hasBudget ? t.leftToday : t.budgetTitle, h(IconSliders, { size: 16 })),
-          h('strong', { 'data-empty': !hasBudget }, remaining !== null ? curSymbol + money(remaining, currency) : hasBudget ? '—' : t.noBudget),
-          hasBudget && !measured ? h('small', null, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null)),
+        h('div', { className: 'vq-overview' },
+          h(WindowHero, { ...props, budgetCard }),
+          h('div', { className: 'vq-wallet' },
+            h('div', { className: 'vq-panorama', 'aria-hidden': 'true' }, h('canvas')),
+            h('button', {
+              type: 'button', ref: trigger, className: 'vq-balance', disabled: props.readOnly,
+              'data-budget': unreadable ? 'limit' : level,
+              onClick: saving || props.readOnly ? undefined : editing ? cancelEdit : openEdit,
+              'aria-expanded': editing, 'aria-disabled': saving || props.readOnly, 'aria-controls': editing ? 'vq-budget-edit' : undefined,
+              'aria-label': t.budgetEdit, 'aria-describedby': 'vq-balance-label vq-balance-amount',
+              title: alert ? t.leftToday + ' · ' + alert + ' · ' + t.budgetScope : t.budgetEdit,
+            },
+              h('span', { id: 'vq-balance-label', 'aria-live': 'polite' }, alert || (hasBudget ? t.leftToday : t.budgetTitle),
+                h(alert || unreadable ? IconWarning : IconSliders, { size: 16 })),
+              h('strong', { id: 'vq-balance-amount', key: currency, 'data-empty': !hasBudget },
+                unreadable ? '—' : remainingLabel.startsWith('<') ? remainingLabel
+                  : remaining !== null ? [curSymbol, ...Array.from(remainingLabel.slice(1), (digit, i) =>
+                  digit === '.' ? digit : h('span', { className: 'vq-digit', key: i }, h('span', null, digit)))]
+                  : hasBudget ? '—' : t.noBudget),
+              hasBudget && !measured ? h('small', null, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null),
+            h('button', { type: 'button', className: 'vq-usage-toggle',
+              'aria-expanded': usageOpen, 'aria-controls': 'vq-usage-detail', 'aria-label': t.insights,
+              'aria-describedby': 'vq-today-spend vq-week-spend', title: t.spendScope, onClick: () => setUsageOpen(!usageOpen) },
+              h('span', { id: 'vq-today-spend', className: 'vq-spent' },
+                queueOnly ? t.queueToday : t.spentToday,
+                h('strong', null, spentLabel, h(IconChevron, { size: 16 }))),
+              h(SpendTrend, { week, island: props.backdrop.kind === 'island' }),
+              h('span', { id: 'vq-week-spend', className: 'vq-week' }, t.spendTitle, h('strong', null, week.summary))))),
+        warning && h('div', { className: 'vq-pricing-source' }, h('span', { className: 'vq-warning' }, warning)),
+        unreadable ? h('div', { className: 'vq-pricing-source', role: 'alert' }, t.budgetLost) : null,
 
         editing ? h('section', {
           id: 'vq-budget-edit', className: 'vq-editor vq-budget-edit', 'aria-label': t.budgetEdit,
@@ -3357,12 +6010,18 @@ window.__ModuleLoader__.load({
           h('div', { className: 'vq-editor-title' },
             h('span', { className: 'vq-glyph' }, h(IconSliders, { size: 18 })),
             h('div', null, h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(moneySymbol(draft.currency))),
-              h('small', { id: 'vq-budget-hint' }, t.budgetEditHint))),
+              h('small', { id: 'vq-budget-hint' }, t.budgetEditHint, ' ', temporary ? t.budgetTemporary : t.budgetScope))),
           h(BudgetRange, { t, draft, disabled: saving, onSlide: updateDaily }),
           h('div', { className: 'vq-amount' },
+            h('span', { className: 'vq-currency-sign', 'aria-hidden': 'true' }, moneySymbol(draft.currency)),
             h('input', {
               id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
               autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
+              onKeyDown: event => {
+                if (event.key !== 'Enter' || isComposing(event) || event.repeat || event.defaultPrevented) return
+                event.preventDefault()
+                return saveBudget()
+              },
               'aria-describedby': validation ? 'vq-budget-error vq-budget-hint' : 'vq-budget-hint',
               value: draft.value, onInput: event => updateDaily(event.target.value, event.target.validity), placeholder: t.budgetDailyPh,
             }),
@@ -3370,14 +6029,47 @@ window.__ModuleLoader__.load({
           h('div', { className: 'vq-editor-actions' },
             h(Button, { variant: 'ghost', onClick: cancelEdit, disabled: saving }, t.budgetEditCancel),
             h(Button, { variant: 'primary', icon: IconTick, onClick: saveBudget, disabled: saving || !draft.valid },
-              saving ? t.working : t.budgetEditSave))) : null)
+              saving ? t.working : t.budgetEditSave))) : null,
+        h(UsageDetails, { ...props, week, open: usageOpen }))
+    }
+
+    function SpendPlot({ t, week, currency, curSymbol, pendingCosts, onRefresh }) {
+      const { days, peak, incomplete } = week
+      const [retrying, setRetrying] = useState(false)
+      // No readings and a confirmed zero are different chart states.
+      if (!week.hasPlot) {
+        const reading = pendingCosts || retrying
+        const retry = async () => {
+          setRetrying(true)
+          try { await onRefresh({ manual: true }) } finally { setRetrying(false) }
+        }
+        return h('div', { className: 'vq-spend-state' },
+          h('div', { role: 'status' },
+            h('strong', null, reading ? t.readingCosts : t.costsMissing),
+            !reading && h('span', null, incomplete ? t.costsIncomplete : t.costsReadFailed)),
+          !pendingCosts && h(Button, { variant: 'ghost', icon: IconRefresh, spin: retrying,
+            disabled: retrying, onClick: retry }, t.retryCosts))
+      }
+      return h('div', { className: 'vq-spend-plot' },
+        peak === 0 ? h('p', { className: 'vq-empty-spend' }, t.noSpend) : null,
+        h('div', { className: 'vq-spark', 'data-empty': peak === 0 ? 'true' : undefined },
+          days.map(day => {
+            const recorded = curSymbol + money(day.total, currency)
+            const amount = !day.incomplete ? recorded : day.total ? t.knownCosts(recorded) : t.costsMissing
+            return h('div', {
+              key: day.key, className: 'vq-day', role: 'img',
+              'aria-label': day.date + ' · ' + amount, 'data-tip': amount,
+              'data-today': day.isToday || undefined, 'data-incomplete': day.incomplete || undefined,
+            },
+              h('div', { className: 'vq-day-track' },
+                day.total > 0 ? h('span', { className: 'vq-sb', style: { height: day.total / peak * 100 + '%' } }) : null),
+              h('span', null, String(day.dayOfMonth)))
+          })))
     }
 
     // Keep the two charts and their sources available below the compact summary.
     function UsageDetails(props) {
-      const { t, budget, info, items, currency, curSymbol } = props
-      const now = parseLocal(info?.nowLocal)
-      const today = now ? t.dateLine(t.weekdayNames[new Date(Date.UTC(now.y, now.mo - 1, now.d)).getUTCDay()], now.mo, now.d) : ''
+      const { t, budget, info, currency, curSymbol } = props
       const period = info?.insideValley ? info.currentValley : info?.nextValley
       const start = parseLocal(period?.startLocal)
       const end = parseLocal(period?.endsAtLocal)
@@ -3390,68 +6082,29 @@ window.__ModuleLoader__.load({
       // `averageRunCostUsd` is measured from real finished runs. Zero samples
       // means nothing has finished yet, so there is no average to show at all.
       const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
-      const days = props.pendingCosts || props.costsUnavailable ? [] : dailySpend(items, info?.nowLocal)
-      const weekTotal = days.reduce((sum, day) => sum + day.total, 0)
-      const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
-      const incomplete = days.some(day => day.incomplete)
-      const spendLabel = props.pendingCosts ? t.readingCosts
-        : props.costsUnavailable || (incomplete && !weekTotal) ? t.costsMissing
-          : incomplete ? t.knownCosts(curSymbol + money(weekTotal, currency))
-            : days.length ? t.spendTotal(money(weekTotal, currency), curSymbol) : '—'
-      const missing = Array.isArray(info?.windows) && !info.windows.length
-      const warning = missing ? t.noWindows : info?.hoursOrigin === 'fallback' ? t.sourceUnavailable : ''
-      return h('details', { className: 'vq-insights' },
-        h('summary', null,
-          h(IconChevron, { className: 'vq-chev', size: 15 }), t.insights,
-          warning ? h('span', { className: 'vq-warning' }, warning) : null,
-          h('span', { className: 'vq-foot-side' },
-            h('span', { className: 'vq-sync-status', 'data-failed': props.stale,
-              title: props.stale ? undefined : t.refreshRate(props.pollSeconds) },
-              h('span', { className: 'vq-dot' }), props.stale ? t.syncFailed : t.footConnected),
-            h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--')))),
-        h('div', { className: 'vq-hero-date' }, today),
+      const { hasPlot, spendLabel } = props.week
+      const duration = hours > 0 && (isFullDay(start, end) ? t.fullDay : t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end)))
+      return h('section', { className: 'vq-insights', id: 'vq-usage-detail', hidden: !props.open, 'aria-labelledby': 'vq-insights-title' },
+        h('h2', { id: 'vq-insights-title' }, t.insights),
         h('div', { className: 'vq-charts' },
-          h(PriceBand, { t, info, nowMs: props.nowMs, syncedMs: props.syncedMs }),
+          h(PriceBand, { t, info, duration, nowMs: props.nowMs, syncedMs: props.syncedMs }),
           h('section', { className: 'vq-chart vq-spend', 'aria-label': t.spendTitle },
             h('div', { className: 'vq-chart-head' },
-              h('h3', null, h(IconBars, { size: 17 }), t.spendTitle),
-              h('strong', null, spendLabel)),
-            days.length && !incomplete && peak === 0 ? h('p', { className: 'vq-empty-spend' }, t.noSpend) : null,
-            h('div', { className: 'vq-spark', 'data-empty': peak === 0 ? 'true' : undefined },
-              days.map(day => {
-                const recorded = curSymbol + money(day.total, currency)
-                const amount = !day.incomplete ? recorded : day.total ? t.knownCosts(recorded) : t.costsMissing
-                return h('div', {
-                  key: day.key,
-                  className: 'vq-day',
-                  role: 'img',
-                  'aria-label': day.date + ' · ' + amount,
-                  'data-today': day.isToday ? 'true' : undefined,
-                  'data-tip': amount,
-                },
-                  h('div', { className: 'vq-day-track' },
-                    day.total > 0 ? h('span', {
-                      className: 'vq-sb',
-                      style: { height: day.total / peak * 100 + '%' },
-                    }) : null),
-                  h('span', null, String(day.dayOfMonth)))
-              })),
+              h('h3', { title: t.spendScope }, h(IconBars, { size: 17 }), t.spendTitle),
+              hasPlot ? h('strong', null, spendLabel) : null),
+            h(SpendPlot, props),
             h('dl', { className: 'vq-spend-stats' },
-              h('dt', null, t.statCost),
-              h('dd', null, hasAverage
-                ? curSymbol + money(averageCost, currency)
-                : props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol),
-              hasAverage ? h('small', null, ' ' + t.unitPerTask) : null)),
-            hasAverage || measured ? h('div', { className: 'vq-chart-caption' },
-              h('span', null, hasAverage ? t.estimateHistory(samples) : t.estimateNone),
-              hasAverage && measured && affordable !== null
-                ? h('strong', null, t.affordable(Math.max(0, affordable))) : null) : null)),
-        h('div', { className: 'vq-insight-foot' },
-          hours > 0 ? h('span', null, h(IconClock, { size: 14 }),
-            isFullDay(start, end) ? t.fullDay : t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end))) : null,
-          h('span', null, h(IconQueue, { size: 14 }), t.statQueued, ' ', String(props.activeCount), t.unitTask),
-          props.pausedCount > 0 ? h('span', null, h(IconPause, { size: 14 }), t.statusPaused, ' ', String(props.pausedCount), t.unitTask) : null,
-          h('span', null, h(IconRefresh, { size: 14 }), t.budgetResetDaily)))
+              h('div', null, h('dt', null, t.statCost),
+                h('dd', null, hasAverage ? curSymbol + money(averageCost, currency)
+                  : props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol),
+                hasAverage ? h('small', null, ' ' + t.unitPerTask) : null)),
+              h('div', null, h('dt', null, t.statQueued),
+                h('dd', null, String(props.activeCount), h('small', null, t.unitTask),
+                  props.pausedCount > 0 && h('small', null, t.statusPaused, ' ', String(props.pausedCount), t.unitTask)))),
+            h('div', { className: 'vq-chart-caption' },
+              hasAverage || measured ? h('span', null, hasAverage ? t.estimateHistory(samples) : t.estimateNone) : null,
+              hasAverage && measured && affordable !== null ? h('strong', null, t.affordable(Math.max(0, affordable))) : null,
+              h('span', null, h(IconRefresh, { size: 14 }), t.budgetResetDaily)))))
     }
 
     /* ------------------------------------------------------------------ */
@@ -3489,7 +6142,7 @@ window.__ModuleLoader__.load({
       }
       for (const item of items) {
         if (item.status !== 'active' && !item.executionActive &&
-            !['running', 'pending'].includes(item.receipt?.state)) continue
+            !['running', 'pending', 'waiting'].includes(item.receipt?.state)) continue
         const paths = keys(item.cwd || (item.usesHostDirectory ? defaultPath : ''), item.workspaceId)
         if (!paths.length) continue
         active.set(item.id, paths)
@@ -3546,7 +6199,7 @@ window.__ModuleLoader__.load({
         'scheduled_utc=' + utc(item.scheduledAt),
         'delivery_utc=' + utc(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt),
         'session=' + (item.executionActive ? 'running' : activity?.kind === 'loading' ? 'loading'
-          : pick(item.receipt?.state, ['running', 'pending', 'done'])),
+          : pick(item.receipt?.state, ['running', 'waiting', 'completed', 'failed', 'pending', 'done', 'notFound'])),
         'price_source=' + origin,
         origin === 'fallback' && 'fallback=' + pick(info?.fallbackReason, ['meter_missing', 'read_failed', 'invalid_policy']),
         activity?.kind === 'review' && 'review=' + pick(activity.reason, ['manual', 'overdue', 'missing', 'verify']),
@@ -3594,11 +6247,24 @@ window.__ModuleLoader__.load({
     }
 
     function titleFor(item, labelOf) {
-      return item.editTitle || labelOf(item.title) || labelOf(item.prompt) || '—'
+      const label = item.editTitle || labelOf(item.title) || labelOf(item.prompt) || '—'
+      return item.followup && !label.startsWith('↪ ') ? '↪ ' + label : label
     }
 
     function sessionFor(item) {
       return item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId || item.sessionId || ''
+    }
+
+    function openableSession(item) {
+      return item.receipt?.state === 'notFound' ? '' : sessionFor(item)
+    }
+
+    // The session on a waiting schedule can be an empty pre-created one.
+    // Offer continuations only for a confirmed delivery.
+    function followupTarget(item) {
+      if (item?.status !== 'ended' || item.receipt?.state === 'notFound') return null
+      const delivery = item.delivery ?? item.lastDelivery
+      return delivery?.targetSessionId && delivery.deliveredAt ? delivery : null
     }
 
     function canToggleTask(item) {
@@ -3610,17 +6276,36 @@ window.__ModuleLoader__.load({
       return item.workspaceMissing ? t.workspaceMissing : item.workspaceTitle || item.cwd?.split(/[\\/]/).filter(Boolean).pop() || ''
     }
 
-    function ViewBar({ t, view, onView, review, counts, onList }) {
+    const IconFindTask = icon(['M16 16l5 5', 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z'])
+    const IconArchive = icon(['M3 4h18v4H3z', 'M5 8v12h14V8M10 12h4'])
+    const IconRestoreHistory = icon(['M3 5v6h6', 'M3 11a9 9 0 1 1 2 7'])
+
+    function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches }) {
       const timeline = view === 'timeline'
       return h('div', { className: 'vq-viewbar' },
         h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
           ['list', 'timeline'].map(key => h('button', {
             key, type: 'button', 'aria-pressed': view === key, onClick: () => onView(key),
           }, key === 'timeline' ? t.timeline : t.taskList))),
+        h('div', { className: 'vq-find' },
+          h(IconFindTask, { size: 16 }),
+          h('input', {
+            type: 'search', value: query, placeholder: t.findTask, 'aria-label': t.searchTasks,
+            autoComplete: 'off', onChange: event => onQuery(event.target.value),
+            onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
+          }),
+          query.trim() ? h('span', { role: 'status' }, t.matches(matches)) : null,
+          query ? h('button', { type: 'button', 'aria-label': t.clearSearch, title: t.clearSearch,
+            onClick: event => {
+              event.currentTarget?.parentElement?.querySelector('input')?.focus()
+              onQuery('')
+            } }, h(IconClose, { size: 15 })) : null),
         timeline ? h('div', { className: 'vq-jumps' },
           review > 0 ? h(LinkButton, { icon: IconWarning, className: 'vq-review-link', onClick: () => onList('all', 'review') },
             t.activity.review, ' ', String(review)) : null,
-          h(LinkButton, { icon: IconLayers, onClick: () => onList('ended', '') }, t.tabEnded, ' ', String(counts.ended), h(IconChevron, { size: 15 })))
+          !counts.ended && counts.archived
+            ? h(LinkButton, { icon: IconArchive, onClick: () => onList('archive', '') }, t.archivedTab, ' ', String(counts.archived), h(IconChevron, { size: 15 }))
+            : h(LinkButton, { icon: IconLayers, onClick: () => onList('ended', '') }, t.tabEnded, ' ', String(counts.ended), h(IconChevron, { size: 15 })))
           : null)
     }
 
@@ -3650,7 +6335,7 @@ window.__ModuleLoader__.load({
         const state = states.get(item.id)
         const title = titleFor(item, props.labelOf)
         const reviewing = state?.kind === 'review'
-        const session = sessionFor(item)
+        const session = openableSession(item)
         const paused = item.status === 'paused'
         const workspace = workspaceFor(t, item)
         const selected = expandedId === item.id
@@ -3668,7 +6353,7 @@ window.__ModuleLoader__.load({
           key, className: 'vq-line', 'data-id': item.id, 'data-selected': selected,
           'data-kind': state?.kind || item.status,
         }, time,
-        h('span', { className: 'vq-node' }, reviewing ? h(IconWarning, { size: 22 }) : null),
+        h('span', { className: 'vq-node', 'aria-hidden': true }, reviewing ? h(IconWarning, { size: 22 }) : h('i')),
         h('button', {
           type: 'button', className: 'vq-line-title', onClick: select, title, 'aria-pressed': selected,
           ref: selected ? props.selectedTitle : null, 'aria-controls': selected ? 'vq-inspector' : undefined,
@@ -3676,10 +6361,11 @@ window.__ModuleLoader__.load({
         h('span', { className: 'vq-line-caption', title: state?.reason ? t.receiptNote[state.reason] : caption },
           state?.kind === 'running' ? h('i', { className: 'vq-running' }) : null,
           context ? h('span', null, context) : null, context ? ' · ' : null, status)),
-        primary)
+        primary,
+        state?.kind === 'running' ? h('span', { className: 'vq-sweep', 'aria-hidden': true }) : null)
       }
       return h('section', { className: 'vq-track', 'aria-label': t.timeline },
-        visible.length ? null : h(EmptyState, { t, kind: props.items.length ? 'live' : 'all', onAdd: props.onAdd }),
+        visible.length ? null : h(EmptyState, { t, kind: props.query.trim() ? 'search' : props.items.length ? 'live' : 'all', onAdd: props.onAdd }),
         events.length ? h('ol', null, events.map(nodeFor)) : null)
     }
 
@@ -3699,7 +6385,7 @@ window.__ModuleLoader__.load({
       const reason = activity?.reason
       const delivery = item.delivery ?? item.lastDelivery
       const workspace = workspaceFor(t, item)
-      const session = sessionFor(item)
+      const session = openableSession(item)
       const locked = busy || stale
       const heading = useRef(null)
       useEffect(() => focusPanel(heading.current), [item.id])
@@ -3758,7 +6444,8 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function Appearance({ t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency }) {
+    function Appearance({ t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency,
+      motionLevel, chooseMotion, alerts, setAlert, denied }) {
       return h('details', { className: 'vq-appearance', onBlur: closeOutside, onKeyDown: closeOptions },
         h('summary', { title: t.appearance, 'aria-label': t.appearance + ' · ' + t.colors[palette] },
           h('span', { className: 'vq-swatch' }), t.colors[palette], h(IconChevron, { size: 14 })),
@@ -3773,16 +6460,41 @@ window.__ModuleLoader__.load({
             h('span', null, theme === 'dark' ? t.toLight : t.toDark)),
           h(Button, { variant: 'ghost', onClick: toggleCurrency, 'aria-label': currency === 'cny' ? t.toUSD : t.toCNY },
             h('span', { className: 'vq-menu-symbol', 'aria-hidden': 'true' }, currency === 'cny' ? '¥' : '$'),
-            h('span', null, currency === 'cny' ? t.toUSD : t.toCNY))))
+            h('span', null, currency === 'cny' ? t.toUSD : t.toCNY)),
+          h('div', { className: 'vq-motion-options' },
+            h('span', null, t.motion),
+            h('div', { role: 'group', 'aria-label': t.motion }, Object.entries(t.motions).map(([value, label]) =>
+              h('button', { key: value, type: 'button', 'aria-pressed': motionLevel === value,
+                onClick: () => chooseMotion(value) }, label))),
+            h('small', { className: 'vq-system-motion' }, t.motionSystem)),
+          h('details', { className: 'vq-alert-settings' },
+            h('summary', null, h('span', { className: 'vq-menu-symbol' }, h(IconBell, { size: 16 })), t.alerts, h(IconChevron, { size: 14 })),
+            Object.entries({ ...t.alertTypes, desktop: t.desktop }).map(([key, label]) =>
+              h('label', { key, className: 'vq-alert-option' }, label,
+                h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: alerts[key],
+                  onChange: event => setAlert(key, event.target.checked) }))),
+            h('small', { role: denied ? 'alert' : undefined }, denied ? t.desktopBlocked : t.desktopHelp))))
     }
 
+
+    // Long paths and model routes get their own column, independent of the short settings.
+    function SessionFacts({ meta }) {
+      const context = [], settings = []
+      for (const entry of meta) {
+        const group = ['effort', 'permission', 'session'].includes(entry.key) ? settings : context
+        group.push(entry)
+      }
+      return h('div', { className: 'vq-session-facts' }, [context, settings].map((group, index) =>
+        group.length ? h('dl', { key: index }, group.map(({ key, k, v }) =>
+          h('div', { key }, h('dt', null, k), h('dd', null, v)))) : null))
+    }
 
     function TaskRow(props) {
       const { t, item, nowLocal, curSymbol, currency, activity } = props
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
-      const sessionId = sessionFor(item)
+      const sessionId = openableSession(item)
       const title = titleFor(item, props.labelOf)
       const workspace = workspaceFor(t, item)
       const reviewing = activity?.kind === 'review'
@@ -3799,6 +6511,15 @@ window.__ModuleLoader__.load({
       const confirming = props.confirming
       const paused = status === 'paused'
       const ended = status === 'ended'
+      const session = expanded && ended && !reviewing && !props.inspector
+      const content = expanded ? splitFiles(item.prompt ?? '—') : null
+      // Unfold a shortened first line in place. Keep distinct titles, long prompts and files.
+      const unfold = session && content.prompt.length <= 96 && !/[\r\n]/.test(content.prompt)
+        && /(?:…|\.\.\.)$/.test(title) && content.prompt.startsWith(title.replace(/(?:…|\.\.\.)$/, ''))
+      const heading = unfold ? content.prompt : title
+      const duplicate = item.prompt?.trim() ? {
+        icon: IconDuplicate, disabled: props.busy || props.stale, onClick: props.onDuplicate,
+      } : null
 
       let when = ''
       if (ended) when = delivery?.deliveredAtLocal ? slotText(t, delivery.deliveredAtLocal, nowLocal) : t.neverDelivered
@@ -3808,7 +6529,7 @@ window.__ModuleLoader__.load({
       let cost = ''
       if (ended) {
         const actual = hostNumber(receipt?.costUsd)
-        cost = actual === null ? '' : `${curSymbol}${money(actual, currency)}`
+        cost = receipt?.sharedCost ? t.sharedCost : actual === null ? '' : `${curSymbol}${money(actual, currency)}`
       } else if (!reviewing && !paused && typeof props.estimatePerTask === 'number' && Number.isFinite(props.estimatePerTask)) {
         cost = t.estimateCost(money(props.estimatePerTask, currency), curSymbol)
       }
@@ -3828,13 +6549,19 @@ window.__ModuleLoader__.load({
           v: effortName(t, item.reasoningEffort, props.modelOptions.find(entry => entry.value === item.model)),
         })
         if (item?.permission) meta.push({ key: 'permission', icon: IconShield, k: t.permissionLabel, v: permissionText(t, item.permission), mono: false })
-        if (item?.scheduledAtLocal) meta.push({ key: 'scheduled', icon: IconClock, k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
+        const onTime = session && item.scheduledAtLocal && item.scheduledAtLocal === delivery?.deliveredAtLocal
+        if (item?.scheduledAtLocal && !onTime) meta.push({ key: 'scheduled', icon: IconClock, k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
         if (ended) {
-          if (receipt?.state) meta.push({ key: 'receipt', icon: IconTiers, k: t.colStatus, v: t.receipt[receipt.state] ?? t.receipt.unknown })
-          if (delivery?.deliveredAtLocal) meta.push({ key: 'delivered', icon: IconClock, k: t.deliveredLabel, v: slotText(t, delivery.deliveredAtLocal, nowLocal), mono: true })
-          if (sessionId) meta.push({ key: 'session', icon: IconExternal, k: t.sessionLabel, v: shortSessionId(sessionId), mono: true })
+          const state = activity?.reason === 'syncing' ? 'pending' : receipt?.state
+          if (state && (!session || state !== activity?.kind)) meta.push({ key: 'receipt', icon: IconTiers, k: t.colStatus, v: t.receipt[state] ?? t.receipt.unknown })
+          if (session || delivery?.deliveredAtLocal) meta.push({ key: 'delivered', icon: IconClock, k: onTime ? t.onTimeLabel : t.deliveredLabel, v: when, mono: true })
+          const targetId = sessionFor(item)
+          if (targetId) meta.push({ key: 'session', icon: IconExternal, k: t.sessionLabel, v: shortSessionId(targetId), mono: true })
         }
-        if (cost) meta.push({ key: 'cost', icon: IconBars, k: ended ? t.costLabel : t.estimateLabel, v: cost, mono: true, compact: !ended })
+        if (item.followup && !ended) meta.push({
+          key: 'session', icon: IconExternal, k: t.followupTarget, v: shortSessionId(item.sessionId), mono: true,
+        })
+        if (cost && !session) meta.push({ key: 'cost', icon: IconBars, k: ended ? t.costLabel : t.estimateLabel, v: cost, mono: true, compact: !ended })
       }
 
       const actions = [
@@ -3859,8 +6586,9 @@ window.__ModuleLoader__.load({
         }) : null
       const detail = expanded
           ? h('div', { className: 'vq-detail' },
-            h(TaskContent, { t, prompt: item?.prompt ?? '—' }),
-            meta.length > 0
+            !session || content.prompt !== heading ? h('p', { className: 'vq-detail-prompt' }, content.prompt) : null,
+            content.files.length ? h(FileList, { t, files: content.files }) : null,
+            session ? h(SessionFacts, { meta }) : meta.length > 0
               ? h('div', { className: 'vq-meta-grid' }, meta.map(entry => h('div', { key: entry.key, className: entry.compact ? 'vq-meta-item vq-compact-cost' : 'vq-meta-item' },
                 h('span', { className: 'vq-k' }, entry.icon ? h(entry.icon, { size: 14 }) : null, entry.k),
                 h('span', { className: `vq-v${entry.mono ? ' vq-mono' : ''}` }, entry.v))))
@@ -3872,7 +6600,11 @@ window.__ModuleLoader__.load({
             !props.inspector && !canRequeue && ['verify', 'missing'].includes(activity?.reason)
               ? h('p', { className: 'vq-receipt-note' }, t.checkAtHost) : null,
             h('div', { className: 'vq-detail-actions' },
-              sessionId && !(props.inspector && reviewing)
+              duplicate ? h(Button, { ...duplicate, variant: 'ghost' }, t.copyTask) : null,
+              followupTarget(item) ? h(Button, {
+                variant: 'ghost', icon: IconPlus, disabled: props.busy || props.stale, onClick: props.onFollowup,
+              }, t.followup) : null,
+              sessionId && !session && !(props.inspector && reviewing)
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
               canAdvance
@@ -3890,11 +6622,11 @@ window.__ModuleLoader__.load({
               editable
                 ? h(Button, { variant: 'ghost', icon: IconEdit, disabled: props.busy, onClick: props.onEditText }, t.editText)
                 : null,
-              editable
+              editable && !item.followup
                 ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
                 : null,
               props.inspector ? null : h(Button, {
-                icon: IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
+                icon: session ? IconChevron : IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
                 onClick: props.showDiagnostic ? props.onDismiss : props.onDiagnostic,
               }, t.diagnostic)),
             props.showDiagnostic ? h(DiagnosticPanel, {
@@ -3926,34 +6658,46 @@ window.__ModuleLoader__.load({
       if (props.inspector) return h(Inspector, { row: props, detail, title, actions, canRequeue, requeuing, confirm })
       const primary = reviewing
         ? h(LinkButton, { className: 'vq-review-link', onClick: () => props.onInspect(item.id) }, t.seeReason)
-        : actions[0] || (sessionId ? h(LinkButton, { onClick: () => props.onOpenSession(sessionId) }, t.openSession) : null)
+        : actions[0] || (sessionId ? h(LinkButton, { icon: session ? IconExternal : null, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
+          : h(LinkButton, { onClick: props.onToggle }, expanded ? t.detailHide : t.detail))
 
       return h('div', {
-        className: `vq-trow${expanded ? ' is-open' : ''}${props.isNew ? ' vq-new' : ''}`,
+        className: `vq-trow${expanded ? ' is-open' : ''}`,
+        'data-kind': activity?.kind || status,
+        'data-session-detail': session || undefined,
         'data-id': item?.id ?? '', 'data-review': reviewing,
+        'data-selecting': props.selection ? true : undefined,
       },
+        props.selection ? h('label', { className: 'vq-select-record' },
+          h('input', { type: 'checkbox', disabled: props.selection.disabled,
+            'aria-label': t.bulkSelect(title), checked: props.selection.checked, onChange: props.selection.toggle })) : null,
         h('button', {
           type: 'button', className: 'vq-task', 'aria-expanded': expanded,
-          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title + (overlap ? ' · ' + t.overlapTag : ''),
-          title, onClick: props.onToggle,
+          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + heading + (overlap ? ' · ' + t.overlapTag : ''),
+          title: heading, onClick: props.onToggle,
         }, h(IconChevron, { className: 'vq-chev' }),
         h('span', { className: 'vq-name-stack' },
-          h('span', { className: 'vq-tname' }, title),
-          workspace ? h('small', null, workspace) : null),
+          h('span', { className: 'vq-tname' }, heading),
+          !session && workspace ? h('small', null, workspace) : null),
         overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null,
         h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
-        h('div', { className: 'vq-cell vq-mono vq-k-time' }, reviewing && paused && item.scheduledAtLocal
+        session ? null : h('div', { className: 'vq-cell vq-mono vq-k-time' }, reviewing && paused && item.scheduledAtLocal
           ? t.original + ' ' + compactTime(t, item.scheduledAtLocal, nowLocal) : when),
         h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status, activity: activity?.kind, reason: activity?.reason })),
-        h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
+        h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost', title: session ? t.costLabel : undefined }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, primary,
           h('details', { className: 'vq-row-menu', onBlur: closeOutside, onKeyDown: closeOptions },
             h('summary', { 'aria-label': t.more + ' · ' + title, title: t.more }, '•••'),
             h('div', { className: 'vq-picker' },
               h(LinkButton, { onClick: props.onToggle }, expanded ? t.detailHide : t.detail),
+              duplicate ? h(LinkButton, duplicate, t.copyTask) : null,
+              followupTarget(item) ? h(LinkButton, {
+                icon: IconPlus, disabled: props.busy || props.stale, onClick: props.onFollowup,
+              }, t.followup) : null,
               reviewing ? actions[0] : null, actions[1]))),
         confirm,
         detail,
+        activity?.kind === 'running' ? h('span', { className: 'vq-sweep', 'aria-hidden': true }) : null,
       )
     }
 
@@ -3979,48 +6723,162 @@ window.__ModuleLoader__.load({
           h(Button, { variant: icon ? 'primary' : 'danger', onClick: onConfirm, disabled: busy }, label)))
     }
 
+    // Lightweight silhouettes use the same five local swatches as the header.
+    function EmptyLandscape() {
+      const fill = (d, tone, opacity = 1) => h('path', { d, fill: 'var(--vq-' + tone + ')', opacity })
+      const line = (d, tone, width = 1.5) => h('path', {
+        d, fill: 'none', stroke: 'var(--vq-' + tone + ')', strokeLinecap: 'round', strokeWidth: width,
+      })
+      return h('svg', { className: 'vq-empty-art', viewBox: '0 0 172 78', 'aria-hidden': true, focusable: 'false' },
+        h('g', { className: 'vq-mini-island' },
+          fill('M129 10a13 13 0 1 0 14 17 14 14 0 0 1-14-17', 'e'),
+          fill('M9 57Q34 37 66 51T113 47Q143 38 164 57Z', 'b', .18),
+          fill('M14 57Q45 42 79 57Z', 'c', .92),
+          line('M49 53Q51 37 41 24M56 52Q56 42 64 36', 'c', 2.5),
+          fill('M42 24Q33 12 22 26Q32 21 42 24Q27 24 30 39Q35 29 42 24Q53 24 57 32Q56 21 42 24Q48 16 57 14Q44 11 42 24Q41 11 31 10Q37 15 42 24M64 36Q61 27 53 31L64 36Q67 27 75 30L64 36Q76 33 75 46Q70 38 64 36Q58 33 54 40Z', 'c'),
+          fill('M89 56H119L113 60H95Z M103 29V52H91Z', 'a'),
+          fill('M106 35V52H119Z', 'b'),
+          line('M8 57h78m36 0h42M23 62h36m10 0h10m21 2h31M46 68h23m47-1h9', 'b')),
+        h('g', { className: 'vq-mini-aurora' },
+          fill('M17 40Q27 3 69 26T121 12Q112 56 68 34T17 40', 'a', .45),
+          fill('M41 14Q59 41 100 21T157 27Q136 15 102 31T41 14', 'c', .55),
+          line('M18 40Q33 19 69 34T118 20', 'a'),
+          fill('M9 60L41 36 57 46 81 23 108 45 128 31 162 60Z', 'b', .72),
+          fill('M57 46L81 23 102 40 88 35 84 41 76 34Z M108 45L128 31 146 46 130 38 125 42 124 38Z', 'a'),
+          fill('M7 60Q48 42 80 56T164 60Q89 77 7 60', 'c', .8),
+          fill('M23 58L29 42 35 58H23M33 58L40 35 47 58H33M117 63L124 41 131 63H117M130 61L135 47 140 61M142 60L148 41 154 60', 'b')),
+        h('g', { className: 'vq-mini-sunset' },
+          h('circle', { cx: 97, cy: 37, r: 29, fill: 'var(--vq-d)', opacity: .13 }),
+          h('circle', { cx: 97, cy: 37, r: 19, fill: 'var(--vq-e)' }),
+          line('M73 39h54m-72 5h29m23-10h31', 'd'),
+          fill('M9 49Q33 22 82 47T165 43Q112 84 9 49', 'c', .75),
+          fill('M11 50Q55 64 102 48T165 47Q112 85 11 50', 'a', .82),
+          fill('M24 58Q54 45 95 59T158 51Q107 81 24 58', 'b'),
+          line('M28 23q5-1 8 4 3-6 10-7M48 14q4 0 6 3 2-5 7-5', 'a')),
+        line('M19 12v4m-2-2h4m120 23v4m-2-2h4m15-16v2m-1-1h2', 'e', 1.25))
+    }
+
     function EmptyState(props) {
       const { t, kind } = props
-      const body = kind === 'live'
-        ? { title: t.emptyLiveTitle, text: t.emptyLiveBody, cta: t.emptyLiveCta }
-        : kind === 'ended'
-          ? { title: t.emptyEndedTitle, text: t.emptyEndedBody, cta: '' }
-          : { title: t.emptyAllTitle, text: t.emptyAllBody, cta: t.emptyAllCta }
+      const body = {
+        search: { title: t.noMatch, text: t.noMatchHint },
+        archive: { title: t.archiveEmpty, text: t.archiveHint },
+        archivedOnly: { title: t.allArchived, text: t.allArchivedHint },
+        live: { title: t.emptyLiveTitle, text: t.emptyLiveBody, cta: t.emptyLiveCta },
+        ended: { title: t.emptyEndedTitle, text: t.emptyEndedBody },
+        all: { title: t.emptyAllTitle, text: t.emptyAllBody, cta: t.emptyAllCta },
+      }[kind]
       return h('div', { className: 'vq-empty' },
-        h('div', { className: 'vq-empty-icon' }, h(IconClock, { size: 20 })),
+        h(EmptyLandscape),
         h('h3', null, body.title),
         h('p', null, body.text),
-        body.cta ? h(Button, { variant: 'primary', onClick: props.onAdd }, body.cta) : null)
+        body.cta ? h(Button, { variant: 'primary', disabled: !props.onAdd, onClick: props.onAdd }, body.cta) : null)
+    }
+
+    // Never persist task contents, session ids or paths. A new delivery of the
+    // same schedule must not inherit an earlier delivery's archive flag.
+    const archiveKey = item => {
+      const delivery = item.delivery ?? item.lastDelivery
+      return JSON.stringify([item.id, delivery?.deliveredAt || delivery?.deliveredAtLocal])
+    }
+    const closedActivity = kind => ['done', 'completed', 'failed', 'notFound'].includes(kind)
+    const historyStamp = (item, kind) => JSON.stringify([archiveKey(item), item.updatedAt, sessionFor(item), kind])
+    const bulkRemovable = item => {
+      const delivery = item.delivery ?? item.lastDelivery
+      return Boolean(item.updatedAt && delivery?.targetSessionId && Number.isFinite(Date.parse(delivery.deliveredAt)))
+    }
+
+    function HistoryTools({ t, archived, busy, selected, eligible, selecting, onSelect, onAsk }) {
+      const all = eligible.size > 0 && selected.length === eligible.size
+      const removable = selected.every(bulkRemovable)
+      return h('div', { className: 'vq-history-tools', role: 'group', 'aria-label': t.tabEnded },
+        selecting ? h('strong', { role: 'status' }, t.bulkCount(selected.length)) : null,
+        selecting ? h(LinkButton, { disabled: busy || !eligible.size, icon: IconTick,
+          onClick: () => onSelect(all ? new Map() : eligible) }, all ? t.deselectAllHistory : t.selectAllHistory) : null,
+        selecting ? h(LinkButton, { disabled: busy || !selected.length, icon: archived ? IconRestoreHistory : IconArchive,
+          onClick: event => onAsk(event, archived ? 'restore' : 'archive') }, archived ? t.bulkRestore : t.bulkArchive) : null,
+        selecting ? h(LinkButton, { disabled: busy || !selected.length || !removable, tone: 'danger', icon: IconTrash,
+          onClick: event => onAsk(event, 'delete') }, t.bulkDelete) : null,
+        selecting || !eligible.size ? h('small', null, removable ? t.bulkEligible : t.bulkNoVersion) : null,
+        h(LinkButton, { icon: selecting ? IconClose : IconLayers, disabled: busy || (!selecting && !eligible.size),
+          onClick: () => onSelect(selecting ? null : new Map()) }, selecting ? t.bulkFinish : t.bulkStart))
     }
 
     function QueueTable(props) {
-      const { t, items, counts, tab, endedOpen } = props
-      const { live, ended } = props
+      const { t, tab, endedOpen, live, query } = props
       const states = new Map()
-      const totals = { review: 0, running: 0, pending: 0, done: 0 }
-      for (const item of items) {
+      const totals = { review: 0, running: 0, waiting: 0, pending: 0, failed: 0, completed: 0, done: 0, notFound: 0 }
+      const archived = []
+      const items = props.items.filter(item => {
         const state = taskActivity(item, props.pendingCosts, props.hostNow)
-        if (!state) continue
+        if (!state) return true
         states.set(item.id, state)
+        // An archived session that starts running or needs attention must
+        // surface in the active views again. Keep the full ledger untouched.
+        if (closedActivity(state.kind) && props.archive.has(archiveKey(item))) {
+          archived.push(item)
+          return false
+        }
         if (state.kind !== 'loading') totals[state.kind]++
+        return true
+      })
+      const ended = items.filter(item => item.status === 'ended')
+      const counts = { all: items.length, live: live.length, ended: ended.length, archived: archived.length }
+      const needle = query.trim().toLowerCase()
+      const matches = item => !needle || [titleFor(item, props.labelOf), item.prompt, item.workspaceTitle, item.cwd]
+        .some(field => typeof field === 'string' && field.toLowerCase().includes(needle))
+      // Group by the displayed activity after the delivery grace period.
+      // Keep the original receipt for status filters, details and costs.
+      const endedGroup = []
+      const visible = live.filter(matches)
+      for (const item of ended) {
+        const kind = states.get(item.id)?.kind
+        if (!needle && closedActivity(kind)) endedGroup.push(item)
+        else if (matches(item)) visible.push(item)
       }
-      const done = ended.filter(item => states.get(item.id)?.kind === 'done')
-      const visible = live.concat(ended.filter(item => states.get(item.id)?.kind !== 'done'))
-        .sort((a, b) => Number(states.get(b.id)?.kind === 'review') - Number(states.get(a.id)?.kind === 'review'))
-      const filters = Object.entries(totals).filter(([, n]) => n > 0)
+      visible.sort((a, b) => Number(states.get(b.id)?.kind === 'review') - Number(states.get(a.id)?.kind === 'review'))
+      const inArchive = tab === 'archive'
+      const filters = inArchive ? [] : Object.entries(totals).filter(([, n]) => n > 0)
       const filter = totals[props.activityFilter] ? props.activityFilter : ''
-      const shown = filter ? items.filter(item => states.get(item.id)?.kind === filter)
-        : tab === 'ended' ? ended : tab === 'live' ? live : visible
-      const emptyKind = tab === 'ended' ? 'ended' : tab === 'live' ? 'live' : 'all'
-      const showEmpty = tab === 'ended' ? ended.length === 0 : tab === 'live' ? live.length === 0 : items.length === 0
+      const shown = filter ? items.filter(item => states.get(item.id)?.kind === filter && matches(item))
+        : inArchive ? archived.filter(matches) : tab === 'ended' ? ended.filter(matches) : tab === 'live' ? live.filter(matches) : visible
+      const emptyKind = needle ? 'search' : inArchive ? 'archive' : tab === 'live' ? 'live'
+        : archived.length ? 'archivedOnly' : tab === 'ended' ? 'ended' : 'all'
+      const showEmpty = !shown.length && (tab !== 'all' || filter || !endedGroup.length)
       const tabs = [
         { key: 'all', label: t.tabAll, count: counts.all },
         { key: 'live', label: t.tabLive, count: counts.live },
         { key: 'ended', label: t.tabEnded, count: counts.ended },
       ]
+      if (archived.length || inArchive) tabs.push({ key: 'archive', label: t.archivedTab, count: archived.length })
+      const historical = props.view === 'list' && (tab === 'ended' || inArchive)
+      const picking = historical && props.selection !== null
+      const eligible = new Map()
+      if (historical) for (const item of shown) {
+        const kind = states.get(item.id)?.kind
+        if (item.status === 'ended' && !item.executionActive && closedActivity(kind)) {
+          eligible.set(item.id, historyStamp(item, kind))
+        }
+      }
+      const checked = item => picking && eligible.has(item.id) && eligible.get(item.id) === props.selection.get(item.id)
+      const selection = picking ? shown.filter(checked) : []
+      const locked = props.busy || props.stale || props.pendingCosts
+      const operation = picking && props.historyAction
+      const confirmed = operation && operation !== 'changed' && selection.length > 0 && selection.length === props.selection.size
+      const deleting = operation === 'delete'
+      const restoring = operation === 'restore'
 
       const rowFor = (item, inspector = false) => h(TaskRow, {
         inspector, onInspect: props.onInspect,
+        selection: picking ? {
+          checked: checked(item), disabled: locked || !eligible.has(item.id),
+          toggle: () => {
+            const next = new Map(selection.map(entry => [entry.id, eligible.get(entry.id)]))
+            if (checked(item)) next.delete(item.id)
+            else next.set(item.id, eligible.get(item.id))
+            props.onSelectHistory(next)
+          },
+        } : null,
         key: item.id,
         t,
         item,
@@ -4031,12 +6889,13 @@ window.__ModuleLoader__.load({
         currency: props.currency,
         activity: states.get(item.id),
         workspaceGroup: props.folderGroups.byId.get(item.id),
-        isNew: props.newIds.has(item.id),
         pendingChoices: props.pendingChoices,
         expanded: props.expandedId === item.id,
         confirming: Boolean(props.confirmingId) && props.confirmingId === item.id,
         retaskOpen: props.retaskId === item.id,
         stale: props.stale,
+        onFollowup: event => props.onFollowup(event, item),
+        onDuplicate: event => props.onDuplicate(event, item),
         timingAction: props.timingAction?.id === item.id ? props.timingAction : null,
         onTiming: (event, kind) => props.onTiming(event, kind, item),
         onConfirmTiming: props.onConfirmTiming,
@@ -4053,7 +6912,7 @@ window.__ModuleLoader__.load({
         onToggle: () => props.onToggleDetail(item.id),
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
-        busy: props.busy,
+        busy: props.busy || picking,
         onAskCancel: event => props.onAskCancel(item.id, event),
         onAskCancelBack: props.onAskCancelBack,
         onConfirmCancel: () => props.onCancel(item.id),
@@ -4067,12 +6926,13 @@ window.__ModuleLoader__.load({
       })
 
       const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review,
+        query, onQuery: props.onQuery, matches: props.view === 'timeline' ? visible.length : shown.length,
         onView: props.onView, onList: props.onList })
       if (props.view === 'timeline') {
         const selected = visible.find(item => item.id === props.expandedId)
         return h('section', { className: 'vq-layout', 'data-inspecting': Boolean(selected) },
           viewBar,
-          h(Timeline, { ...props, visible, states }),
+          h(Timeline, { ...props, items, visible, states }),
           selected ? h('aside', { className: 'vq-inspector', id: 'vq-inspector' }, rowFor(selected, true)) : null)
       }
 
@@ -4101,6 +6961,16 @@ window.__ModuleLoader__.load({
           filter ? h(LinkButton, { icon: IconClose, onClick: () => props.onFilter('') }, t.activityClear) : null) : null),
         filter === 'review' ? h('p', { className: 'vq-receipt-note', 'data-review': true },
           h(IconInfo, { size: 14 }), t.reviewHint) : null,
+        historical && (picking || shown.length) ? h(HistoryTools, {
+          t, archived: inArchive, busy: locked, selected: selection, eligible, selecting: picking,
+          onSelect: props.onSelectHistory, onAsk: props.onAskHistory,
+        }) : null,
+        confirmed ? h(ConfirmAction, {
+          t, busy: locked, icon: deleting ? null : restoring ? IconRestoreHistory : IconArchive,
+          label: deleting ? t.confirmDelete : restoring ? t.confirmRestore : t.confirmArchive,
+          question: (deleting ? t.deleteHistoryQuestion : restoring ? t.restoreQuestion : t.archiveQuestion)(selection.length),
+          onCancel: props.onDismiss, onConfirm: () => props.onConfirmHistory(operation, selection),
+        }) : operation && !locked ? h('p', { className: 'vq-msg', role: 'alert' }, t.historyChanged) : null,
         h('div', { className: 'vq-table', role: 'table' },
           h('div', { className: 'vq-trow vq-thead', role: 'row' },
             h('span', { role: 'columnheader' }, t.colTask),
@@ -4112,7 +6982,7 @@ window.__ModuleLoader__.load({
             ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd })
             : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(item => rowFor(item)))),
         h('div', { className: 'vq-queue-foot' },
-          !filter && tab === 'all' && done.length > 0 ?
+          !filter && tab === 'all' && endedGroup.length > 0 ?
             h('button', {
               type: 'button',
               className: 'vq-group-head',
@@ -4121,10 +6991,10 @@ window.__ModuleLoader__.load({
               onClick: props.onToggleEnded,
             },
               h(IconChevron, { size: 13, className: 'vq-chev' }),
-              h('span', null, t.doneGroup(done.length)),
+              h('span', null, t.doneGroup(endedGroup.length)),
               h('span', { className: 'vq-spacer' }),
               h('span', { className: 'vq-more' }, endedOpen ? t.collapse : t.expand)) : null,
-          h('details', { className: 'vq-manage' },
+          picking || inArchive || needle ? null : h('details', { className: 'vq-manage' },
             h('summary', null, t.manage, h(IconChevron, { size: 15 })),
             h('div', { className: 'vq-foot-tools' },
               h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
@@ -4132,8 +7002,8 @@ window.__ModuleLoader__.load({
                 icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
                 disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
               }, t.clear)))),
-        !filter && tab === 'all' && done.length > 0 && endedOpen
-          ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, done.map(item => rowFor(item)))
+        !filter && tab === 'all' && endedGroup.length > 0 && endedOpen
+          ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, endedGroup.map(item => rowFor(item)))
           : null,
         props.clearing && counts.live ? h(ConfirmAction, {
           t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(counts.live),
@@ -4190,14 +7060,47 @@ window.__ModuleLoader__.load({
       return { prompt, files: [] }
     }
 
-    function FileList({ t, files, onRemove, disabled }) {
+    // Only send host paths, never file bytes. Preserve selection order across
+    // batches, including when a user edits a task created on another machine.
+    async function inspectFiles(request, paths) {
+      const errors = new Map()
+      let unavailable = false
+      for (let i = 0; i < paths.length; i += 64) {
+        const batch = paths.slice(i, i + 64)
+        try {
+          const response = await request('/check-files', {
+            method: 'POST', timeoutMs: 5000, body: JSON.stringify({ paths: batch }),
+          })
+          const results = response?.results
+          if (!response?.ok || !Array.isArray(results) || results.length !== batch.length) {
+            unavailable = true
+            break
+          }
+          results.forEach((state, idx) => {
+            if (state === 'missing' || state === 'unreadable') errors.set(batch[idx], state)
+            else if (state !== 'ok') unavailable = true
+          })
+        } catch {
+          unavailable = true
+          break
+        }
+      }
+      return { errors, unavailable }
+    }
+
+    function FileList({ t, files, onRemove, onReplace, disabled, checks }) {
       if (!files.length) return null
       return h('ul', { className: 'vq-files', 'aria-label': t.attachments },
         files.map(path => {
           const name = path.split(/[\\/]/).pop()
+          const problem = checks?.errors?.get(path)
           return h('li', { key: path },
             h(IconPaperclip, { size: 15 }),
-            h('span', { className: 'vq-file-name' }, h('strong', { dir: 'auto' }, name), h('small', { dir: 'ltr' }, path)),
+            h('span', { className: 'vq-file-name' }, h('strong', { dir: 'auto' }, name), h('small', { dir: 'ltr' }, path),
+              problem ? h('small', { className: 'vq-file-invalid' }, problem === 'missing' ? t.missingFile : t.unreadableFile) : null),
+            onReplace ? h(LinkButton, {
+              className: 'vq-file-change', disabled, 'aria-label': t.replaceFile(name), onClick: () => onReplace(path),
+            }, t.replaceOne) : null,
             onRemove ? h(LinkButton, {
               icon: IconClose, disabled, 'aria-label': t.removeFile(name), title: t.removeFile(name),
               onClick: () => onRemove(path),
@@ -4205,76 +7108,57 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    function TaskContent({ t, prompt }) {
-      const parsed = splitFiles(prompt)
-      const body = h('p', { className: 'vq-detail-prompt' }, parsed.prompt)
-      return parsed.files.length ? h('div', null, body, h(FileList, { t, files: parsed.files })) : body
-    }
-
-    function TaskFiles({ t, files, entry, onEntry, onFiles, disabled }) {
+    function TaskFiles({ t, files, checks, recheck, fileError, onFileError, onFiles, disabled }) {
       const input = useRef(null)
+      const replacing = useRef(null)
       const bridge = hostPathBridge()
-      const manual = !bridge || entry !== null
-      const add = paths => {
-        const seen = new Set(files.map(fileKey))
-        const next = [...files]
-        for (const path of paths) {
+      const pick = path => {
+        replacing.current = path
+        if (input.current) {
+          input.current.multiple = !path
+          input.current.click()
+        }
+      }
+      const choose = event => {
+        const picked = Array.from(event.target.files || [])
+        event.target.value = ''
+        const replace = replacing.current
+        replacing.current = null
+        if (disabled || !bridge || !picked.length) return
+        let paths
+        try { paths = picked.map(file => bridge.pathFor(file)) } catch { paths = [] }
+        if (!paths.length || !paths.every(validFilePath)) return onFileError(true)
+        onFileError(false)
+        const seen = new Set()
+        const next = []
+        const candidates = replace ? files.map(path => path === replace ? paths[0] : path) : [...files, ...paths]
+        for (const path of candidates) {
           const key = fileKey(path)
           if (!seen.has(key)) next.push(path)
           seen.add(key)
         }
         onFiles(next)
       }
-      const choose = event => {
-        const picked = Array.from(event.target.files || [])
-        event.target.value = ''
-        if (disabled || !picked.length) return
-        let paths
-        try { paths = picked.map(file => bridge.pathFor(file)) } catch { paths = [] }
-        if (!paths.length || !paths.every(validFilePath)) {
-          onEntry({ value: entry?.value || '', error: t.fileMissing })
-          return
-        }
-        add(paths)
-        if (!entry?.value) onEntry(null)
-      }
-      const addPath = () => {
-        if (disabled) return
-        const value = entry?.value || ''
-        const path = value.trim().replace(/^"([^"]+)"$/, '$1')
-        if (!validFilePath(path)) return onEntry({ value, error: t.pathInvalid })
-        add([path])
-        onEntry(null)
-      }
       return h('section', { className: 'vq-attachments', 'aria-label': t.attachments },
         h('div', { className: 'vq-file-tools' },
           h('span', { className: 'vq-file-label' }, h(IconPaperclip, { size: 15 }), t.attachments),
-          h('div', { className: 'vq-file-controls' },
-            bridge ? h('input', {
-              type: 'file', multiple: true, id: 'vq-task-files', hidden: true, ref: input,
-              'aria-label': t.addFiles, disabled, onChange: choose,
-            }) : null,
-            bridge ? h(LinkButton, { icon: IconPlus, disabled, onClick: () => input.current?.click() }, t.addFiles) : null,
-            bridge || entry?.error ? h(LinkButton, {
-              disabled, 'aria-expanded': manual, onClick: () => onEntry(manual ? null : { value: '' }),
-            }, manual ? t.cancelPath : t.enterPath) : null)),
-        manual ? h('div', { className: 'vq-file-entry' },
-          h('input', {
-            id: 'vq-file-path', className: 'vq-input', type: 'text', value: entry?.value || '',
-            placeholder: t.filePath, 'aria-label': t.filePath, autoComplete: 'off', autoFocus: Boolean(bridge),
-            spellCheck: false, disabled, 'aria-invalid': entry?.error ? 'true' : undefined,
-            onChange: event => onEntry({ value: event.target.value }),
-            onKeyDown: event => {
-              if (event.key === 'Enter' && !isComposing(event)) {
-                event.preventDefault()
-                addPath()
-              }
-            },
-          }),
-          h(Button, { disabled, onClick: addPath }, t.addPath)) : null,
-        entry?.error ? h('span', { className: 'vq-err', role: 'alert' }, entry.error) : null,
-        h(FileList, { t, files, disabled, onRemove: path => onFiles(files.filter(value => value !== path)) }),
-        h('p', { className: 'vq-file-note' }, !bridge && !files.length ? t.manualHint : t.pathHint))
+          bridge ? h('input', {
+            type: 'file', multiple: true, id: 'vq-task-files', hidden: true, ref: input,
+            'aria-label': t.addFiles, disabled, onChange: choose,
+          }) : null,
+          h('div', { className: 'vq-file-actions' },
+            files.length && recheck ? h(LinkButton, { icon: IconRefresh, disabled: disabled || checks?.checking,
+              onClick: () => recheck(files) }, t.checkFiles) : null,
+            h(LinkButton, { icon: IconPlus, disabled: disabled || !bridge, onClick: () => pick(null) }, t.addFiles))),
+        fileError ? h('div', { className: 'vq-err', role: 'alert' }, t.fileMissing,
+          h(LinkButton, {
+            icon: IconClose, 'aria-label': t.dismissFileError, title: t.dismissFileError, onClick: () => onFileError(false),
+          })) : null,
+        h(FileList, { t, files, disabled, checks, onReplace: bridge ? pick : null,
+          onRemove: path => onFiles(files.filter(value => value !== path)) }),
+        files.length && (checks?.checking || checks?.unavailable || !recheck) ? h('p', { className: 'vq-file-note', role: 'status' },
+          checks?.checking ? t.checkingFiles : t.filesUnverified) : null,
+        h('p', { className: 'vq-file-note' }, bridge ? t.pathHint : t.filesUnavailable))
     }
 
     // Match readJsonBody's limit, including escaping and multibyte file names.
@@ -4283,9 +7167,24 @@ window.__ModuleLoader__.load({
     }
 
     function TaskDialog(props) {
-      const { t, editing } = props
+      const { t, editing, followup } = props
+      const immediate = followup?.mode === 'now'
       const titleLimit = editing?.titleLimit ?? 80
+      const readOnly = Boolean(props.busy || props.checkCreation || props.discarding)
+      const workspacePending = !editing && !followup && (props.workspaceFormOpen || props.mustChooseWorkspace)
+      const fileProblem = Boolean(props.fileChecks?.errors?.size)
+      const blocked = Boolean(readOnly || props.locked || props.fileError || fileProblem || props.fileChecks?.checking || workspacePending)
+      const feedback = props.discarding ? { tone: 'error', text: t.discardQuestion }
+        : props.feedback ?? (fileProblem ? { tone: 'error', text: t.fixFiles }
+          : workspacePending ? { tone: 'info', text: props.workspaceFormOpen ? t.workspacePending : t.workspaceUnavailable } : null)
       const dialog = useRef(null)
+      // Replacing an attachment, removing a confirmation or disabling the
+      // submit button can detach the focused control. Keep Esc and Tab local.
+      useLayoutEffect(() => {
+        if (props.open && dialog.current && document.activeElement === document.body) {
+          dialog.current.querySelector('#vq-task-prompt')?.focus({ preventScroll: true })
+        }
+      }, [props.open, props.files, props.discarding, props.submitting, props.checkCreation])
       useEffect(() => {
         if (props.open && props.promptInvalid) dialog.current?.querySelector('#vq-task-prompt')?.focus()
       }, [props.open, props.promptInvalid])
@@ -4331,14 +7230,14 @@ window.__ModuleLoader__.load({
         const name = duplicate && entry.id ? title + ' · ' + entry.id.slice(-8) : title
         const detail = modern && entry.directories.length > 1 ? entry.directories.join(' · ') : path
         workspaceOptions.push({ value, name, detail, entry })
-        if (path === props.cwd && (!props.workspaceId || entry.id === props.workspaceId)) {
+        if (!props.mustChooseWorkspace && path === props.cwd && (!props.workspaceId || entry.id === props.workspaceId)) {
           selected = value
           selectedWorkspace = entry
         }
       }
       // If the registry changes while a draft is open, leave the old
       // selection visible without transferring it to another project.
-      if (props.cwd && !selected) {
+      if ((props.cwd || props.mustChooseWorkspace) && !selected) {
         selected = 'unavailable:' + (props.workspaceId || props.cwd)
         workspaceOptions.push({ value: selected, name: t.workspaceUnavailable, detail: props.cwd })
       }
@@ -4394,34 +7293,49 @@ window.__ModuleLoader__.load({
           role: 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'vq-dialog-title',
+          'aria-busy': props.submitting,
           'aria-describedby': 'vq-dialog-sub',
         },
           h('header', { className: 'vq-dialog-head' },
-            h(props.backdrop, { id: 'vq-dialog-tide' }),
-            h('h2', { id: 'vq-dialog-title' }, h(editing ? IconEdit : IconQueue, { size: 21 }), editing ? t.editText : t.dialogTitle),
-            h('p', { id: 'vq-dialog-sub' }, editing ? t.editHint : props.queueFull ? t.errors.queue_full
+            h(Landscape, { ...props.backdrop, dialog: true }),
+            h('h2', { id: 'vq-dialog-title' }, h(editing ? IconEdit : IconQueue, { size: 21 }),
+              followup ? t.followup : editing ? t.editText : props.duplicate ? t.copiedTask : t.dialogTitle),
+            h('p', { id: 'vq-dialog-sub' }, followup ? t.followupHint : editing ? t.editHint : props.duplicate ? t.copyHint : props.queueFull ? t.errors.queue_full
               : !props.nextSlotText ? t.nextSlotLineNone
                 : props.info?.hoursOrigin ? h(TaskPricing, { t, info: props.info, holiday: props.holiday }) : t.dialogSub),
             h('dl', { className: 'vq-plan' },
-              h('div', null, h('dt', null, t.plannedStart), h('dd', null, props.nextSlotText || '—')),
-              editing
+              h('div', null, h('dt', null, followup ? t.followupAt : t.plannedStart),
+                h('dd', null, immediate ? t.followupNow : props.nextSlotText || '—')),
+              followup ? h('div', null, h('dt', null, t.sessionLabel),
+                h('dd', { title: followup.sessionId }, shortSessionId(followup.sessionId))) : editing
                 ? h('div', null, h('dt', null, t.colStatus), h('dd', null, editing.status === 'paused' ? t.keepPaused : t.editOnly))
                 : h('div', null, h('dt', null, t.taskEstimate), h('dd', null, props.estimatePerTask || '—'))),
             h('button', {
               type: 'button',
               className: 'vq-dialog-close',
               'aria-label': t.close,
+              disabled: props.busy,
               onClick: props.onClose,
             }, h(IconClose, { size: 15 }))),
           h('div', { className: 'vq-dialog-body' },
+            followup ? h('div', { className: 'vq-follow-target' },
+              h('span', null, t.followupTarget), h('strong', { title: followup.source }, followup.source)) : null,
+            followup ? h('div', { className: 'vq-follow-mode', role: 'group', 'aria-label': t.followupMode },
+              ['valley', 'now'].map(mode => h(Button, {
+                key: mode, variant: 'ghost', icon: mode === 'now' ? IconPlay : IconClock,
+                'aria-pressed': mode === followup.mode, disabled: readOnly || props.locked,
+                onClick: () => props.onFollowupMode(mode),
+              }, mode === 'now' ? t.followupNow : t.followupValley))) : null,
+            immediate || (followup && !props.nextSlotText) ? h('p', { className: 'vq-follow-note' },
+              immediate ? t.followupPrice : props.queueFull ? t.errors.queue_full : t.nextSlotLineNone) : null,
             h('div', { className: 'vq-composer' },
-              h(Field, {
+              immediate ? null : h(Field, {
                 label: h('span', { className: 'vq-editor-label' }, t.nameLabel,
                   h('small', { 'aria-hidden': 'true' }, props.title.length + ' / ' + titleLimit)),
               },
                 h('input', {
                   className: 'vq-input',
-                  id: 'vq-task-name', readOnly: Boolean(editing && props.busy),
+                  id: 'vq-task-name', readOnly,
                   value: props.title,
                   placeholder: t.namePlaceholder,
                   maxLength: titleLimit,
@@ -4441,9 +7355,9 @@ window.__ModuleLoader__.load({
               },
                 h('textarea', {
                   className: 'vq-textarea',
-                  id: 'vq-task-prompt', readOnly: Boolean(editing && props.busy),
+                  id: 'vq-task-prompt', readOnly,
                   value: props.prompt,
-                  placeholder: t.promptPlaceholder,
+                  placeholder: followup ? t.followupPrompt : t.promptPlaceholder,
                   autoFocus: true,
                   'aria-required': 'true',
                   'aria-invalid': props.promptInvalid ? 'true' : undefined,
@@ -4457,17 +7371,17 @@ window.__ModuleLoader__.load({
                   },
                 })),
               h(TaskFiles, {
-                t, files: props.files, entry: props.fileEntry, onEntry: props.onFileEntry, onFiles: props.onFiles,
-                disabled: props.busy || props.locked,
+                t, files: props.files, fileError: props.fileError, onFileError: props.onFileError, onFiles: props.onFiles,
+                checks: props.fileChecks, recheck: props.recheck, disabled: readOnly || props.locked,
               })),
-            editing ? null : h('div', { className: 'vq-workspace' },
+            editing || followup ? null : h('div', { className: 'vq-workspace' },
               h('div', { className: 'vq-ws-title' },
                 h('span', null, t.cwdLabel),
                 props.workspaceFormOpen ? null : h(LinkButton, {
-                  icon: IconPlus, onClick: props.onOpenWorkspaceForm,
+                  icon: IconPlus, onClick: props.onOpenWorkspaceForm, disabled: readOnly,
                 }, t.workspaceNew)),
               h(Select, {
-                kind: 'workspace', label: t.cwdLabel, value: selected, options: workspaceOptions,
+                kind: 'workspace', label: t.cwdLabel, value: selected, options: workspaceOptions, disabled: readOnly || props.workspaceFormOpen,
                 hint: cwdHint, onChange: value => {
                   const entry = workspaceOptions.find(option => option.value === value)?.entry
                   if (entry || !value) props.onCwd(entry?.path || '', entry?.id || '')
@@ -4486,7 +7400,7 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'vq-ws-row' },
                         h('input', {
                           className: 'vq-input', id: 'vq-ws-path',
-                          value: props.newWorkspacePath,
+                          value: props.newWorkspacePath, readOnly,
                           placeholder: t.workspacePathPlaceholder,
                           spellCheck: false,
                           'aria-label': t.workspacePathLabel,
@@ -4502,7 +7416,7 @@ window.__ModuleLoader__.load({
                     h(Field, { label: t.workspaceNameLabel },
                       h('input', {
                         className: 'vq-input',
-                        value: props.newWorkspaceName,
+                        value: props.newWorkspaceName, readOnly,
                         placeholder: t.workspaceNamePlaceholder,
                         spellCheck: false,
                         'aria-label': t.workspaceNameLabel,
@@ -4514,10 +7428,10 @@ window.__ModuleLoader__.load({
                     h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: props.busy }, t.workspaceCancel),
                     h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: props.busy }, t.workspaceCreate)))
                 : null),
-            editing ? null : h('div', { className: 'vq-pin' },
+            editing || followup ? null : h('div', { className: 'vq-pin' },
               h('button', {
                 type: 'button', className: 'vq-pin-toggle',
-                disabled: props.pendingChoices,
+                disabled: readOnly || props.pendingChoices,
                 'aria-expanded': props.pinOpen ? 'true' : 'false',
                 onClick: props.onTogglePin,
               },
@@ -4529,7 +7443,7 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'vq-pin-fields' },
                   h(IdentityFields, {
                     t, defaults: props.defaults, model: props.model, permission: props.permission,
-                    effort: props.effort, hostModel: props.hostModel, hostEffort: props.hostEffort, busy: props.busy,
+                    effort: props.effort, hostModel: props.hostModel, hostEffort: props.hostEffort, busy: readOnly,
                     onEffort: props.onEffort, onSaveDefault: props.onSaveDefault,
                     hasSavedDefault: props.hasSavedDefault, localOnly: props.localOnly,
                     modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
@@ -4537,17 +7451,36 @@ window.__ModuleLoader__.load({
                   }),
                   h(FieldHint, null, configuredPin ? t.configuredPinHint : t.pinHint))
                 : null)),
-          props.feedback ? h('div', {
-            className: 'vq-form-feedback', 'data-tone': props.feedback.tone,
-            role: props.feedback.tone === 'error' ? 'alert' : 'status',
-          }, h(props.feedback.tone === 'error' ? IconInfo : IconTick, { size: 16 }), h('span', null, props.feedback.text)) : null,
+          feedback ? h('div', {
+            className: 'vq-form-feedback', 'data-tone': feedback.tone,
+            role: feedback.tone === 'error' ? 'alert' : 'status',
+          }, h(feedback.tone === 'ok' ? IconTick : IconInfo, { size: 16 }),
+            h('div', null, feedback.text, props.checkCreation ? h('div', { className: 'vq-form-decisions' },
+              h(LinkButton, { onClick: () => props.onResolve(false), disabled: props.busy }, t.verifyAbsent),
+              h(LinkButton, { onClick: () => props.onResolve(true), disabled: props.busy }, t.verifySent)) : null)) : null,
           h('div', { className: 'vq-dialog-foot' },
             h('span', { className: 'vq-left' }, props.roomText),
-            h('span', { className: 'vq-right' },
-              h(Button, { variant: 'ghost', onClick: props.onClose }, t.cancel),
-              h(Button, { variant: 'primary', onClick: props.onSubmit, disabled: props.locked, 'aria-disabled': props.busy || props.locked },
-                editing ? t.editSave : t.submit, h(editing ? IconTick : IconArrow, { size: 16 }))))),
+            props.discarding ? h('span', { className: 'vq-right', key: 'discard' },
+              h(Button, { variant: 'ghost', onClick: props.onDiscard }, t.discardDraft),
+              h(Button, { variant: 'primary', autoFocus: true, onClick: props.onKeep }, t.keepEditing)) :
+              h('span', { className: 'vq-right', key: 'submit' },
+                h(Button, { variant: 'ghost', disabled: props.busy, onClick: props.onClose }, t.cancel),
+                h(Button, { variant: 'primary', onClick: props.onSubmit, disabled: blocked, 'aria-disabled': blocked },
+                  props.submitting ? (immediate ? t.sending : editing ? t.savingTask : t.submitting)
+                    : immediate ? t.followupSend : editing ? t.editSave : t.submit,
+                  h(props.submitting ? IconRefresh : editing ? IconTick : IconArrow, {
+                    size: 16, className: props.submitting ? 'vq-spin' : undefined,
+                  }))))),
       )
+    }
+
+    function QueueSkeleton({ t }) {
+      return h('section', { className: 'vq-loading', role: 'status' },
+        h('span', null, t.loading),
+        h('div', { className: 'vq-loading-grid', 'aria-hidden': true },
+          [0, 1].map(index => h('div', { key: index }, h('i'), h('i')))),
+        h('div', { className: 'vq-loading-rows', 'aria-hidden': true },
+          [0, 1, 2].map(index => h('div', { key: index }, h('i'), h('i'), h('i')))))
     }
 
     function Toast(props) {
@@ -4603,6 +7536,15 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    function readArchive() {
+      try {
+        const keys = JSON.parse(window.localStorage.getItem(ARCHIVE_KEY) || '[]')
+        return Array.isArray(keys) && keys.every(key => typeof key === 'string') ? new Set(keys) : null
+      } catch {
+        return null
+      }
+    }
+
     function rememberPreference(key, value) {
       try {
         window.localStorage?.setItem(key, value)
@@ -4649,7 +7591,7 @@ window.__ModuleLoader__.load({
         if (!item) return false
         if (item.status === 'active' || item.executionActive) return true
         const activity = taskActivity(item, snapshot.pendingCosts, now)
-        if (['pending', 'running', 'loading'].includes(activity?.kind)) return true
+        if (['pending', 'running', 'waiting', 'loading'].includes(activity?.kind)) return true
         // Recently delivered sessions can lag the schedule projection.
         return activity?.reason === 'unknown' &&
           now - Date.parse(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt) < 300_000
@@ -4677,31 +7619,458 @@ window.__ModuleLoader__.load({
         size >= 20 && h('path', { d: VALLEY_MARK.star }))
     }
 
+    /* Capture the old row positions just before a new host snapshot commits.
+       Only the matching commit can play them. Ticks, filters and re-mounts
+       never imply an insertion or a session starting. */
+    const MOTION_ROWS = '.vq-track ol > li, .vq-table .vq-tbody > .vq-trow'
+    const REDUCE_MOTION = '(prefers-reduced-motion: reduce)'
+    const IconBell = icon(['M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2.4 2.4 0 0 0 4 0'])
+
+    function allowMotion(panel) {
+      return Boolean(panel?.animate && document.visibilityState !== 'hidden'
+        && (!panel.dataset?.motion || panel.dataset.motion === 'full')
+        && !window.matchMedia?.(REDUCE_MOTION).matches && panel.getClientRects().length)
+    }
+
+    function captureMotion(panel, previous, next) {
+      if (!previous || previous.pendingCosts || !allowMotion(panel)) return null
+      const old = new Map(previous.queue.items.map(item => [item.id, item]))
+      const added = new Set()
+      const moved = new Set()
+      for (const item of next.queue.items) {
+        if (!item.id || item.status === 'ended') continue
+        const prior = old.get(item.id)
+        if (!prior) added.add(item.id)
+        else if ((prior.scheduledAt || prior.scheduledAtLocal) !== (item.scheduledAt || item.scheduledAtLocal)) {
+          moved.add(item.id)
+        }
+      }
+      const rows = new Map()
+      panel.querySelectorAll(MOTION_ROWS).forEach((node, index) => {
+        rows.set(node, { index, top: node.offsetTop, kind: node.dataset.kind })
+      })
+      const amount = panel.querySelector('.vq-balance strong')
+      const a = previous.window
+      const b = next.window
+      const start = parseLocal(a.nowLocal)
+      const end = parseLocal(b.nowLocal)
+      const sameDay = start && end && a.timeZone === b.timeZone && dayNumber(start) === dayNumber(end)
+      return {
+        next, rows, added, moved,
+        opening: a.insideValley === false && b.insideValley === true,
+        balance: sameDay && amount?.querySelector('.vq-digit') ? amount.textContent : null,
+      }
+    }
+
+    // All frames end in the ordinary, interactive DOM state. Use independent
+    // translate/scale properties to preserve the existing landscape hover transforms.
+    function playMotion(node, name, frames, duration, delay = 0, options = {}) {
+      return node?.animate(frames, {
+        id: 'vq-' + name, duration, delay, fill: 'backwards', easing: 'cubic-bezier(.22,.72,.22,1)', ...options,
+      })
+    }
+
+    function openValley(scene) {
+      if (!scene) return
+      const landscape = landscapes.get(scene)
+      if (landscape) return landscape.enter()
+      // Preserve a short SVG transition when Canvas is unavailable.
+      const smooth = { easing: 'ease-in-out' }
+      playMotion(scene.querySelector('.vq-bloom'), 'glow', [
+        { opacity: 0, scale: '.4 1' }, { opacity: .55, offset: .36 }, { opacity: 0, scale: '1.35 1' },
+      ], 1100, 0, smooth)
+      if (scene.dataset.scene === 'island') {
+        playMotion(scene.querySelector('.vq-ripples'), 'waves', [
+          { translate: '-5% 0', opacity: .25 }, { opacity: .92, offset: .4 }, { translate: '0 0', opacity: .42 },
+        ], 1100)
+        playMotion(scene.querySelector('.vq-reflection'), 'reflection', [
+          { scale: '.4 1' }, { scale: '2.25 1', offset: .46 }, { scale: '1 1' },
+        ], 950, 40, smooth)
+      } else if (scene.dataset.scene === 'aurora') {
+        playMotion(scene.querySelector('.vq-lights'), 'aurora', [
+          { translate: '-4% 0', scale: '1 .65', opacity: .36 },
+          { translate: '-2% 0', scale: '1 1.22', opacity: 1, offset: .55 }, { translate: '0 0', scale: '1 1' },
+        ], 1100, 0, smooth)
+      } else {
+        playMotion(scene, 'sun', [{ translate: '0 -12px' }, { translate: '0 0' }], 1060, 0,
+          { ...smooth, pseudoElement: '::before' })
+        scene.querySelectorAll('.vq-land path').forEach((ridge, i) => {
+          playMotion(ridge, 'ridge', [{ translate: '0 ' + (i + 1) * 2 + 'px' }, { translate: '0 0' }], 980, 60 * i)
+        })
+      }
+    }
+
+    function rollBalance(amount, before) {
+      const after = amount?.textContent
+      if (!before || !after || before === after || before[0] !== after[0]) return
+      const rise = Number(after.slice(1)) > Number(before.slice(1))
+      const digits = amount.querySelectorAll('.vq-digit>span')
+      const old = before.replace(/\D/g, '').padStart(digits.length, ' ').slice(-digits.length)
+      digits.forEach((digit, i) => {
+        if (old[i] === digit.textContent) return
+        digit.dataset.was = old[i]
+        digit.toggleAttribute('data-rise', rise)
+        const roll = playMotion(digit, 'balance', [{ translate: rise ? '0 100%' : '0 -100%' }, { translate: '0 0' }], 260)
+        roll.onfinish = roll.oncancel = () => {
+          if (digit.getAnimations().some(animation => animation.id === 'vq-balance')) return
+          delete digit.dataset.was
+          delete digit.dataset.rise
+        }
+      })
+    }
+
+    function playQueueMotion(panel, change) {
+      if (!allowMotion(panel)) return
+      const rows = Array.from(panel.querySelectorAll(MOTION_ROWS), (node, index) => {
+        const old = change.rows.get(node)
+        const dy = old && old.index !== index ? old.top - node.offsetTop : 0
+        return { node, old, dy }
+      })
+      const crossing = rows.some(({ node, dy }) => dy && node.classList.contains('vq-now'))
+      for (const { node, old, dy } of rows) {
+        const { id, kind } = node.dataset
+        const added = !old && change.added.has(id)
+        const moved = old && change.moved.has(id)
+        const started = kind === 'running' && old && old.kind !== 'running' && old.kind !== 'loading'
+        if (added) {
+          playMotion(node, 'add', [{ opacity: 0, translate: '0 -5px' }, { opacity: 1, translate: '0 0' }], 200, 100)
+          playMotion(node.querySelector('.vq-node'), 'land',
+            [{ scale: .5 }, { scale: 1.15, offset: .72 }, { scale: 1 }], 220, 100)
+        } else if (dy && Math.abs(dy) <= 240) {
+          const frames = [{ translate: '0 ' + dy + 'px' }, { translate: '0 0' }]
+          if (node.classList.contains('vq-now') || (change.moved.size && !moved)) {
+            frames.splice(1, 0, { opacity: .2, offset: .5 })
+          }
+          playMotion(node, 'move', frames, crossing ? 260 : change.moved.size ? 280 : 220,
+            0, { easing: 'cubic-bezier(.34,.08,.18,1)' })
+        }
+        if (added || moved) {
+          const target = moved ? node.querySelector('time, .vq-k-time') : node
+          const shape = added && node.classList.contains('vq-line') ? { pseudoElement: '::before' } : {}
+          playMotion(target, 'highlight', [
+            { backgroundColor: 'color-mix(in srgb,var(--accent) 20%,transparent)', offset: .36 },
+          ], added ? 380 : 360, added ? 100 : 0, { ...shape, easing: 'ease-in-out' })
+        }
+        if (started) {
+          playMotion(node.querySelector('.vq-line-caption, .vq-k-status'), 'running',
+            [{ opacity: .1, translate: '0 3px' }, { opacity: 1, translate: '0 0' }], 180)
+          // Travel once around the actual rounded outline, including a resized or expanded row.
+          playMotion(node.querySelector('.vq-sweep'), 'sweep', [
+            { offsetDistance: '0%', opacity: 0 }, { opacity: 1, offset: .08 },
+            { opacity: 1, offset: .9 }, { offsetDistance: '100%', opacity: 0 },
+          ], 1200, 0, { pseudoElement: '::before', easing: 'linear' })
+        }
+        if (added || started) {
+          playMotion(node.querySelector('.vq-node>i'), 'ping', [
+            { scale: .8, opacity: 0 }, { scale: 1.3, opacity: .98, offset: .28 }, { scale: 3.1, opacity: 0 },
+          ], 400, added ? 80 : 60)
+        }
+      }
+      rollBalance(panel.querySelector('.vq-balance strong'), change.balance)
+      if (change.opening) openValley(panel.querySelector('.vq-grid>.vq-scene'))
+    }
+
+    function nextPanelDeadline(snapshot, anchor) {
+      const hostWindow = snapshot?.window ?? null
+      const inside = hostWindow?.insideValley === true && Boolean(hostWindow.currentValley)
+      const seconds = inside
+        ? hostNumber(hostWindow.currentValley.secondsRemaining)
+        : hostNumber(hostWindow?.nextValley?.secondsUntilStart)
+      let next = seconds !== null && seconds > 0 ? seconds * 1000 : Infinity
+      const now = Date.parse(hostWindow?.nowUtc)
+      for (const item of snapshot?.queue?.items ?? []) {
+        if (item?.status !== 'active' || item.lastDelivery || item.delivery) continue
+        const delay = Date.parse(item.scheduledAt) - now
+        if (delay > 0) next = Math.min(next, delay)
+      }
+      return Number.isFinite(next) ? anchor + next : 0
+    }
+
+    // A new schedule can arrive seconds before its ledger. Keep the last
+    // figures visible only for the same day, budget and deliveries.
+    function keepConfirmedCosts(next, previous) {
+      if (!next.pendingCosts || !previous || previous.queue.costsUnavailable ||
+          !previous.window.nowLocal || previous.window.nowLocal.slice(0, 10) !== next.window.nowLocal?.slice(0, 10) ||
+          previous.window.policy?.dailyBudgetUsd !== next.window.policy?.dailyBudgetUsd ||
+          previous.queue.policy?.dailyBudgetUsd !== next.queue.policy?.dailyBudgetUsd) return next
+      const before = new Map(previous.queue.items.map(item => [item.id, item]))
+      if (before.size !== next.queue.items.length) return next
+      const items = []
+      for (const item of next.queue.items) {
+        const old = before.get(item.id)
+        const sent = item.delivery ?? item.lastDelivery
+        const prior = old?.delivery ?? old?.lastDelivery
+        if (!old || old.status !== item.status || old.sessionId !== item.sessionId || Boolean(sent) !== Boolean(prior) ||
+            sent?.targetSessionId !== prior?.targetSessionId ||
+            (sent?.deliveredAt ?? sent?.deliveredAtLocal) !== (prior?.deliveredAt ?? prior?.deliveredAtLocal)) return next
+        items.push(old.receipt ? { ...item, receipt: old.receipt } : item)
+      }
+      const budget = previous.queue.summary?.budget ?? previous.window.budget
+      return {
+        ...next, pendingCosts: false, refreshingCosts: true,
+        window: { ...next.window, budget },
+        queue: { ...next.queue, items, estimate: previous.queue.estimate, summary: { ...next.queue.summary, budget } },
+      }
+    }
+
+    // The plugin owns one snapshot and the current GET. A remount can pick
+    // up a stream mid-response. No polling or persistent storage while away.
+    // A single observer per plugin instance also sees completed reads made
+    // between panel mounts. Never send task text, paths or session ids to the OS.
+    function createTaskAlerts(ctx, backgroundRead) {
+      let settings = { completed: true, failed: true, review: true, waiting: true, desktop: false }
+      try {
+        const saved = JSON.parse(window.localStorage?.getItem(ALERT_KEY) || '{}')
+        for (const key of Object.keys(settings)) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key]
+        if (window.Notification?.permission !== 'granted') settings.desktop = false
+      } catch {}
+      let previous = null
+      let timer = null
+      const listeners = new Set()
+      const desktop = () => settings.desktop && window.Notification?.permission === 'granted'
+      const background = () => !listeners.size || document.visibilityState === 'hidden'
+      function schedule() {
+        if (timer !== null) clearInterval(timer)
+        timer = null
+        if (!desktop() || ![settings.completed, settings.failed, settings.review, settings.waiting].some(Boolean)) return
+        timer = setInterval(() => {
+          if (desktop() && background()) backgroundRead()
+        }, 15000)
+      }
+      function sample(payload) {
+        if (payload.pendingCosts) return
+        const current = new Map()
+        const changes = new Map()
+        for (const item of payload.queue.items) {
+          if (payload.queue.costsUnavailable && item.status === 'ended' &&
+              (!item.receipt?.state || item.receipt.state === 'unknown')) {
+            if (previous?.has(item.id)) current.set(item.id, previous.get(item.id))
+            continue
+          }
+          const state = taskActivity(item, false, Date.parse(payload.window.nowUtc))
+          const kind = state?.kind || item.status
+          current.set(item.id, kind)
+          const old = previous?.get(item.id)
+          if (!old || old === kind || item.receipt?.sharedCost) continue
+          const category = kind === 'done' ? 'completed' : kind === 'notFound' ? 'review' : kind
+          if (!settings[category] || (category === 'completed' && ['completed', 'done', 'failed'].includes(old))) continue
+          if (category === 'review' && ['notFound', 'review'].includes(old)) continue
+          changes.set(kind, (changes.get(kind) || 0) + 1)
+        }
+        previous = current
+        if (!changes.size) return
+        const t = copyFor(ctx)
+        const text = Array.from(changes, ([kind, count]) => t.taskAlert(t.activity[kind], count)).join(' · ')
+        for (const notify of listeners) notify({ text, tone: changes.has('failed') ? 'error' : 'ok' })
+        if (desktop()) {
+          try { new window.Notification(t.title, { body: text }) } catch {}
+        }
+      }
+      return {
+        sample, start: schedule,
+        settings: () => settings,
+        listen(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+        configure(key, enabled) {
+          settings = { ...settings, [key]: enabled }
+          rememberPreference(ALERT_KEY, JSON.stringify(settings))
+          schedule()
+          return settings
+        },
+        reset() { previous = null },
+        stop() {
+          if (timer !== null) clearInterval(timer)
+          timer = null
+          previous = null
+          listeners.clear()
+        },
+      }
+    }
+
+    function createPanelMemory(ctx) {
+      const alerts = createTaskAlerts(ctx, () => {
+        if (!active && !writes) read().promise.catch(() => {})
+      })
+      // Keep unresolved writes across panel remounts, never in browser storage.
+      const pendingSubmissions = new Map()
+      let saved = null
+      let active = null
+      let writes = 0
+      let started = false
+      const clear = () => {
+        active = null
+        saved = null
+      }
+      const isDue = (frame, now) => now < frame.anchor || now >= frame.pollAt ||
+        (frame.dueAt > 0 && now >= frame.dueAt)
+      const read = ({ manual, resume } = {}) => {
+        const start = Date.now()
+        started = true
+        if (!manual && active && !(resume && active.frame && isDue(active.frame, start))) return active
+        // An idle preload can finish between the first render and its effect.
+        if (resume && saved && !isDue(saved, start)) return { promise: Promise.resolve(saved) }
+        const job = { frame: null, listeners: new Set() }
+        active = job
+        const sample = payload => {
+          if (!payload?.window || !Array.isArray(payload?.queue?.items) || payload.ok === false) {
+            throw new Error('Invalid panel response')
+          }
+          const now = Date.now()
+          const anchor = job.frame?.anchor ?? start + Math.round((now - start) / 2)
+          return {
+            payload, anchor, pollAt: Math.max(now + 500, start + pollDelay(payload)),
+            dueAt: job.frame?.dueAt ?? nextPanelDeadline(payload, anchor),
+          }
+        }
+        job.promise = fetchPanelJson('/state', {
+          timeoutMs: STATE_TIMEOUT_MS, cache: 'no-store',
+          ...(manual ? { headers: { 'x-valley-refresh': '1' } } : {}),
+          onPartial: payload => {
+            if (active !== job) return
+            job.frame = sample(keepConfirmedCosts(payload, saved?.payload))
+            for (const listener of job.listeners) listener(job.frame)
+          },
+        }).then(payload => {
+          const frame = sample(payload)
+          if (active === job && !writes && !payload.pendingCosts && !payload.pendingChoices) {
+            saved = frame
+            alerts.sample(payload)
+          }
+          return frame
+        }).catch(error => {
+          if (active === job && (error?.status === 401 || error?.status === 403)) {
+            alerts.reset()
+            pendingSubmissions.clear()
+            clear()
+          } else if (active === job && saved) {
+            // A dropped connection can be retried, but a refusal revokes
+            // access to the previous queue as well.
+            saved = { ...saved, pollAt: 0 }
+          }
+          throw error
+        }).finally(() => {
+          if (active === job) active = null
+          job.listeners.clear()
+        })
+        return job
+      }
+      return {
+        read,
+        pendingSubmissions, alerts,
+        start() {
+          alerts.start()
+          // Let the shell paint before preloading. A first visit that beats
+          // the idle callback starts the very same read immediately.
+          const warm = () => {
+            if (!started && !writes && document.visibilityState !== 'hidden') {
+              read().promise.catch(() => {})
+            }
+          }
+          const id = window.requestIdleCallback?.(warm, { timeout: 1500 })
+          return () => {
+            window.cancelIdleCallback?.(id)
+            alerts.stop()
+            pendingSubmissions.clear()
+            clear()
+          }
+        },
+        restore() {
+          const frame = active?.frame ?? saved
+          if (writes || !frame) return null
+          return { ...frame, recheck: isDue(frame, Date.now()), reading: Boolean(active) }
+        },
+        async request(path, init) {
+          if (init?.method !== 'POST' || path === '/pick-directory' || path === '/check-files') return fetchPanelJson(path, init)
+          writes++
+          clear()
+          try {
+            return await fetchPanelJson(path, init)
+          } finally {
+            writes--
+            clear()
+          }
+        },
+      }
+    }
+
     function ValleyQueuePage(props) {
       const ctx = props?.ctx
       const t = copyFor(ctx)
-      const [payload, setPayload] = useState(null)
+      const [memory] = useState(() => props?.memory ?? createPanelMemory(ctx))
+      const requestJson = memory.request
+      const [restored, setRestored] = useState(() => memory.restore())
+      const checking = Boolean(restored?.recheck)
+      const [payload, setPayload] = useState(() => restored?.payload ?? null)
       const [error, setError] = useState('')
       const [fetchError, setFetchError] = useState('')
       const [notice, setNotice] = useState(null)
       const [formError, setFormError] = useState('')
       const [checkCreation, setCheckCreation] = useState(false)
+      const [discarding, setDiscarding] = useState(false)
+      const submission = useRef({ key: 'new' })
+      const priorDraft = useRef(null)
+      const [mustChooseWorkspace, setMustChooseWorkspace] = useState(false)
       const submitting = useRef(false)
       const showToast = (text, tone = 'ok') => setNotice({ text, tone })
       const [busy, setBusy] = useState('')
       const [spinning, setSpinning] = useState(false)
       const [nowMs, setNowMs] = useState(() => Date.now())
-      const [syncedMs, setSyncedMs] = useState(() => Date.now())
-      const [newIds, setNewIds] = useState(() => new Set())
+      const [syncedMs, setSyncedMs] = useState(() => restored?.anchor ?? Date.now())
+      const panel = useRef(null)
+      const motion = useRef(null)
+      useLayoutEffect(() => {
+        const change = motion.current
+        if (!change || change.next !== payload) return
+        motion.current = null
+        playQueueMotion(panel.current, change)
+      }, [payload])
       // Bumped once the model catalog answers: a Host that sends route ids only
       // would otherwise keep the generated key on screen until the next poll.
       const [catalogPaint, setCatalogPaint] = useState(0)
 
       const [theme, setTheme] = useState(readTheme)
       const [palette, setPalette] = useState(readPalette)
+      const [motionLevel, setMotionLevel] = useState(() => {
+        try {
+          const value = window.localStorage?.getItem(MOTION_KEY)
+          if (value === 'simple' || value === 'off') return value
+        } catch {}
+        return 'full'
+      })
+      const [alerts, setAlerts] = useState(() => memory.alerts.settings())
+      const [denied, setDenied] = useState(false)
+      const chooseMotion = value => {
+        if (value !== 'full') {
+          motion.current = null
+          for (const animation of panel.current?.getAnimations?.({ subtree: true }) || []) {
+            if (animation.id?.startsWith('vq-')) animation.cancel()
+          }
+        }
+        setMotionLevel(value)
+        rememberPreference(MOTION_KEY, value)
+      }
+      const setAlert = async (key, value) => {
+        if (key === 'desktop' && value) {
+          try {
+            if (window.Notification?.permission !== 'granted' &&
+                await window.Notification?.requestPermission?.() !== 'granted') return setDenied(true)
+          } catch {
+            return setDenied(true)
+          }
+        }
+        setDenied(false)
+        setAlerts(memory.alerts.configure(key, value))
+      }
+      const [taskAlert, setTaskAlert] = useState(null)
+      useEffect(() => memory.alerts.listen(setTaskAlert), [memory])
+      useEffect(() => {
+        if (!taskAlert) return
+        const id = setTimeout(() => setTaskAlert(null), 6000)
+        return () => clearTimeout(id)
+      }, [taskAlert])
       const [currency, setCurrency] = useState(() => readCurrency(ctx))
       const [formOpen, setFormOpen] = useState(false)
       const [textDraft, setTextDraft] = useState(null)
+      const followup = textDraft?.mode ? textDraft : null
       const formTrigger = useRef(null)
       const formPricing = useRef(null)
       const identityVersion = useRef(undefined)
@@ -4714,7 +8083,9 @@ window.__ModuleLoader__.load({
       const [title, setTitle] = useState('')
       const [prompt, setPrompt] = useState('')
       const [files, setFiles] = useState([])
-      const [fileEntry, setFileEntry] = useState(null)
+      const [fileError, setFileError] = useState(false)
+      const [fileChecks, setFileChecks] = useState(null)
+      const fileVersion = useRef(0)
       const [model, setModel] = useState('')
       const [effort, setEffort] = useState(null)
       const [localModel, setLocalModel] = useState(readLocalModel)
@@ -4731,6 +8102,10 @@ window.__ModuleLoader__.load({
 
       const [view, setView] = useState(readView)
       const [tab, setTab] = useState('all')
+      const [query, setQuery] = useState('')
+      const [archive, setArchive] = useState(() => readArchive() || new Set())
+      const [historySelection, setHistorySelection] = useState(null)
+      const deletingHistory = useRef(false)
       const [activityFilter, setActivityFilter] = useState('')
       const [endedOpen, setEndedOpen] = useState(false)
       const [expandedId, setExpandedId] = useState('')
@@ -4759,42 +8134,27 @@ window.__ModuleLoader__.load({
       }
 
       const inFlight = useRef(null)
-      const payloadRef = useRef(null)
+      const partialListener = useRef(null)
+      const mounted = useRef(false)
+      const payloadRef = useRef(payload)
       // Reads are numbered: a manual refresh must describe the instant the user
       // clicked, so it never rides a poll that started before the click, and the
       // newest answer wins — an older one is dropped instead of overwriting it.
       const seqRef = useRef(0)
       // When the panel may read again, kept as an instant rather than an interval so
       // the cadence can follow the queue (see `pollDelay`).
-      const pollDueRef = useRef(0)
+      const pollDueRef = useRef(restored?.pollAt ?? 0)
       const spinTimer = useRef(null)
       // The instant the countdown on screen reaches zero, so the panel re-asks the
       // Host right then instead of waiting up to a poll for the window to turn over.
-      const dueRef = useRef({ at: 0, fired: false })
+      const dueRef = useRef({ at: restored?.dueAt ?? 0, fired: false })
 
       /* -- data ------------------------------------------------------- */
 
-      /* The next instant this panel has to look again: the moment the window it is
-         counting down reaches zero. A Host that sent neither countdown gets none,
-         and a countdown already at zero means "no such instant", not "due now" —
-         arming that would re-poll on every tick forever. */
-      const armDue = (snapshot, anchor) => {
-        const hostWindow = snapshot?.window ?? null
-        const inside = hostWindow?.insideValley === true && Boolean(hostWindow.currentValley)
-        const seconds = inside
-          ? hostNumber(hostWindow.currentValley.secondsRemaining)
-          : hostNumber(hostWindow?.nextValley?.secondsUntilStart)
-        let next = seconds !== null && seconds > 0 ? seconds * 1000 : Infinity
-        const now = Date.parse(hostWindow?.nowUtc)
-        for (const item of snapshot?.queue?.items ?? []) {
-          if (item?.status !== 'active' || item.lastDelivery || item.delivery) continue
-          const delay = Date.parse(item.scheduledAt) - now
-          if (delay > 0) next = Math.min(next, delay)
-        }
-        dueRef.current = { at: Number.isFinite(next) ? anchor + next : 0, fired: false }
-      }
-
       const refresh = useCallback(options => {
+        // A write may finish after this panel has been closed. Leave the
+        // next read to the newly mounted page in that case.
+        if (!mounted.current) return Promise.resolve(false)
         // A poll shares whatever read is already out. A manual refresh never does:
         // it has to describe the instant it was clicked, so a read that started
         // before the click cannot answer it — and one that lands afterwards may not
@@ -4802,14 +8162,11 @@ window.__ModuleLoader__.load({
         const manual = options === true || options?.manual === true
         if (inFlight.current && !manual) return inFlight.current.promise
         const seq = ++seqRef.current
-        const startedAt = Date.now()
         let published = false
-        const publish = next => {
+        const publish = ({ payload: next, anchor, pollAt, dueAt }) => {
           if (seq !== seqRef.current) return false
-          if (!next?.window || !Array.isArray(next?.queue?.items) || next.ok === false) {
-            throw new Error(t.requestFailed)
-          }
           const previous = payloadRef.current
+          motion.current = published || options?.quiet ? null : captureMotion(panel.current, previous, next)
           payloadRef.current = next
           setPayload(next)
           setExpandedId(id => id && next.queue.items.some(item => item.id === id) ? id : '')
@@ -4817,20 +8174,26 @@ window.__ModuleLoader__.load({
             const now = Date.parse(next.window.nowUtc)
             setActivityFilter(value => value && next.queue.items.some(item =>
               taskActivity(item, false, now)?.kind === value) ? value : '')
+            setQueueAction(action => {
+              if (action?.kind !== 'history' || action.operation === 'changed') return action
+              const rows = new Map(next.queue.items.map(item => [item.id, item]))
+              for (const [id, stamp] of action.selection) {
+                const row = rows.get(id)
+                if (!row || historyStamp(row, taskActivity(row, false, now)?.kind) !== stamp) {
+                  return { ...action, operation: 'changed' }
+                }
+              }
+              return action
+            })
           }
           // Optional data belongs to the first clock sample. A slow ledger
           // must not restart the countdown or re-open a previous confirmation.
           // The first streamed frame may have no receipts yet. Set the
           // next read from the final session state, even for an ended schedule.
-          pollDueRef.current = Math.max(Date.now() + 500, startedAt + pollDelay(next))
+          pollDueRef.current = pollAt
           if (published) return true
           published = true
-          const added = new Set()
-          if (previous) {
-            const before = new Set(previous.queue.items.map(item => item.id))
-            for (const item of next.queue.items) if (item.id && !before.has(item.id)) added.add(item.id)
-          }
-          const anchor = startedAt + Math.round((Date.now() - startedAt) / 2)
+          setRestored(null)
           // Don't revive an old confirmation after its target leaves the queue.
           setQueueAction(action => {
             if (action?.kind === 'clear' && !next.queue.items.some(item => item?.status !== 'ended')) return null
@@ -4843,27 +8206,37 @@ window.__ModuleLoader__.load({
             return action
           })
           setSyncedMs(anchor)
-          setNowMs(anchor)
-          setNewIds(added)
+          // Rejoining a stream must not rewind the clock to its first line.
+          setNowMs(current => Math.max(current, anchor))
           setFetchError('')
           setError('')
-          armDue(next, anchor)
+          dueRef.current = { at: dueAt, fired: false }
           return true
         }
         const read = (async () => {
           try {
-            const next = await requestJson('/state', {
-              timeoutMs: STATE_TIMEOUT_MS, cache: 'no-store',
-              ...(manual ? { headers: { 'x-valley-refresh': '1' } } : {}),
-              onPartial: payloadRef.current ? null : publish,
-            })
-            return publish(next)
+            partialListener.current?.()
+            const job = memory.read({ manual, resume: options?.resume })
+            // A visible panel can wait for one atomic poll update. If the
+            // user switches pages mid-poll the returning panel can still
+            // consume the validated schedule before the ledger is ready.
+            if (job.listeners && (!payloadRef.current || options?.resume)) {
+              job.listeners.add(publish)
+              partialListener.current = () => job.listeners.delete(publish)
+              if (job.frame) publish(job.frame)
+            }
+            return publish(await job.promise)
           } catch (failure) {
             if (seq !== seqRef.current) return false
-            if (payloadRef.current?.pendingCosts || payloadRef.current?.pendingChoices) {
+            if (failure?.status === 401 || failure?.status === 403) {
+              payloadRef.current = null
+              setPayload(null)
+              setRestored(null)
+            }
+            if (payloadRef.current?.pendingCosts || payloadRef.current?.pendingChoices || payloadRef.current?.refreshingCosts) {
               const stale = payloadRef.current
               payloadRef.current = {
-                ...stale, pendingCosts: false, pendingChoices: false,
+                ...stale, pendingCosts: false, pendingChoices: false, refreshingCosts: false,
                 queue: { ...stale.queue, costsUnavailable: stale.pendingCosts },
               }
               setPayload(payloadRef.current)
@@ -4878,7 +8251,10 @@ window.__ModuleLoader__.load({
             pollDueRef.current = Date.now() + POLL_MS
             return false
           } finally {
-            if (inFlight.current?.seq === seq) inFlight.current = null
+            if (inFlight.current?.seq === seq) {
+              inFlight.current = null
+              partialListener.current = null
+            }
           }
         })()
         inFlight.current = { seq, promise: read }
@@ -4886,8 +8262,12 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
-        refresh()
+        mounted.current = true
+        if (!restored || restored.recheck || restored.reading) refresh({ quiet: true, resume: true })
         return () => {
+          mounted.current = false
+          partialListener.current?.()
+          partialListener.current = null
           seqRef.current += 1
           inFlight.current = null
         }
@@ -4920,20 +8300,30 @@ window.__ModuleLoader__.load({
         // A return from the background may emit visibility, focus and
         // pageshow in quick succession. One fresh read covers all three.
         let lastWake = -Infinity
+        const preference = window.matchMedia?.(REDUCE_MOTION)
+        const stopMotion = () => {
+          motion.current = null
+          for (const animation of panel.current?.getAnimations?.({ subtree: true }) || []) {
+            if (animation.id.startsWith('vq-')) animation.cancel()
+          }
+        }
         const wake = event => {
-          if (document.visibilityState === 'hidden' || (event?.type === 'pageshow' && !event.persisted)) return
+          if (document.visibilityState === 'hidden') return stopMotion()
+          if (event?.type === 'pageshow' && !event.persisted) return
           const now = Date.now()
           if (now >= lastWake && now - lastWake < 400) return
           lastWake = now
-          refresh({ manual: true })
+          refresh({ quiet: true })
         }
         // Neither listener is assumed: the test harness runs this page against a
         // document stub that has no events at all.
         document.addEventListener?.('visibilitychange', wake)
+        preference?.addEventListener?.('change', stopMotion)
         window.addEventListener?.('focus', wake)
         window.addEventListener?.('pageshow', wake)
         return () => {
           document.removeEventListener?.('visibilitychange', wake)
+          preference?.removeEventListener?.('change', stopMotion)
           window.removeEventListener?.('focus', wake)
           window.removeEventListener?.('pageshow', wake)
         }
@@ -5003,19 +8393,77 @@ window.__ModuleLoader__.load({
           .catch(() => setSpinning(false))
       }
 
-      const openForm = (event, item) => {
-        if (submitting.current) return
-        setCheckCreation(false)
-        setFileEntry(null)
+      const checkFiles = async paths => {
+        const version = ++fileVersion.current
+        if (!paths.length || !payload?.canCheckFiles) {
+          setFileChecks(null)
+          return true
+        }
+        setFileChecks({ checking: true })
+        const result = await inspectFiles(requestJson, paths)
+        if (version !== fileVersion.current) return false
+        setFileChecks(result)
+        return !result.errors.size
+      }
+
+      const readDraft = () => ({
+        title, prompt, files, model, permission, effort, cwd, workspaceId, mustChooseWorkspace, pinOpen,
+      })
+      const loadDraft = (draft = {}) => {
+        setTitle(draft.title || '')
+        setPrompt(draft.prompt || '')
+        setFiles(draft.files || [])
+        setModel(draft.model || '')
+        setEffort(draft.effort ?? null)
+        setPermission(draft.permission || '')
+        setCwd(draft.cwd || '')
+        setWorkspaceId(draft.workspaceId || '')
+        setMustChooseWorkspace(Boolean(draft.mustChooseWorkspace))
+        setPinOpen(Boolean(draft.pinOpen))
+      }
+      const duplicateOf = item => {
+        const candidates = workspaces.filter(entry => item.workspaceId
+          ? entry.id === item.workspaceId && (!item.cwd || item.cwd === entry.path)
+          : item.cwd && entry.path === item.cwd)
+        const entry = candidates.length === 1 ? candidates[0] : null
+        return {
+          title: (item.editTitle ?? labelOf(item.title)).slice(0, 80), ...splitFiles(item.prompt),
+          model: item.model, permission: item.permission, effort: item.reasoningEffort,
+          cwd: item.cwd || entry?.path, workspaceId: item.workspaceId || entry?.id,
+          mustChooseWorkspace: item.workspaceMissing || (!entry && (item.cwd || item.workspaceId || item.sessionId)),
+          pinOpen: Boolean(item.model || item.permission || item.reasoningEffort),
+        }
+      }
+      // A copied task and a follow-up must not overwrite the user's unsent new task.
+      const openForm = (event, item, append = false, duplicate = false) => {
+        if (checking || submitting.current) return
+        const delivery = append && followupTarget(item)
+        if (append && (!delivery || busy || fetchError)) return
+        const key = duplicate ? 'copy:' + item.id : append ? 'followup:' + item.id : item ? 'edit:' + item.id : 'new'
+        const pending = memory.pendingSubmissions.get(key)
+        submission.current = pending?.submission ?? { key }
+        setCheckCreation(Boolean(pending))
+        setDiscarding(false)
+        setFileError(false)
         formPricing.current = info?.pricingKey
-        setTextDraft(item ? {
+        const draft = pending?.textDraft ?? (append ? {
+          id: item.id, sessionId: delivery.targetSessionId, deliveredAt: delivery.deliveredAt,
+          source: titleFor(item, labelOf), mode: 'valley', title: '', prompt: '', files: [],
+        } : item && !duplicate ? {
           id: item.id, title: item.editTitle ?? labelOf(item.title), ...splitFiles(item.prompt ?? ''),
           originalTitle: item.editTitle ?? labelOf(item.title), updatedAt: item.updatedAt ?? null,
           originalPrompt: item.prompt ?? '', titleLimit: item.titleLimit,
           status: item.status, scheduledAtLocal: item.scheduledAtLocal,
         } : null)
+        setTextDraft(draft)
+        if (duplicate) priorDraft.current = readDraft()
+        const initial = pending?.newDraft ?? (duplicate ? duplicateOf(item) : null)
+        if (initial) loadDraft(initial)
+        checkFiles(draft?.files ?? initial?.files ?? files)
         setRetaskId('')
-        formTrigger.current = event?.currentTarget
+        const menu = event?.currentTarget?.closest?.('.vq-row-menu')
+        formTrigger.current = menu?.querySelector('summary') ?? event?.currentTarget
+        if (menu) menu.open = false
         setQueueAction(null)
         setFormError('')
         setNotice(null)
@@ -5045,6 +8493,7 @@ window.__ModuleLoader__.load({
         setBusy('edit')
         setFormError('')
         try {
+          if (textDraft.files.length && !await checkFiles(textDraft.files)) return
           const response = await requestJson('/retask', { method: 'POST', body })
           const result = response?.result
           if (!response?.ok || result?.code || result?.id !== id || typeof result.changed !== 'boolean') {
@@ -5114,14 +8563,91 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const verifyCreation = async () => {
+      // Reuse the ID after a transport failure only for the same payload.
+      // Confirmed refusals cannot be mistaken for successful submissions.
+      const submissionBody = body => {
+        const attempt = submission.current
+        const signature = JSON.stringify(body)
+        if (attempt.signature !== signature) {
+          attempt.signature = signature
+          attempt.requestId = globalThis.crypto?.randomUUID?.() ?? 'vq-' + Date.now() + '-' + Math.random().toString(36).slice(2)
+        }
+        return JSON.stringify({ ...body, requestId: attempt.requestId })
+      }
+      const verifyCreation = async (serverUncertain = false) => {
+        const attempt = submission.current
+        if (serverUncertain) delete attempt.signature
+        memory.pendingSubmissions.set(attempt.key, {
+          submission: attempt, textDraft, newDraft: textDraft ? null : readDraft(),
+        })
         setCheckCreation(true)
-        setNotice({ tone: 'error', text: t.errors.create_unconfirmed })
+        setNotice({ tone: 'error', text: followup ? t.errors.followup_uncertain : t.errors.create_unconfirmed })
         await refresh({ manual: true })
+      }
+
+      const submitFollowup = async () => {
+        if (!followup || busy || submitting.current || checkCreation || followupChanged) return
+        if (!followup.prompt.trim()) return setPromptInvalid(true)
+        const { id, sessionId, deliveredAt, mode } = followup
+        if (mode === 'valley' && formPricing.current && info?.pricingKey !== formPricing.current) {
+          formPricing.current = info?.pricingKey
+          return setFormError(t.errors.pricing_changed)
+        }
+        const json = submissionBody({
+          id, sessionId, deliveredAt, mode,
+          prompt: withFiles(followup.prompt.trim(), followup.files, t.fileHeading),
+          ...(mode === 'valley' ? { title: followup.title.trim(), expectedPricing: info?.pricingKey } : {}),
+        })
+        if (taskTooLarge(json)) return setFormError(t.tooLarge)
+        submitting.current = true
+        setBusy('followup')
+        setFormError('')
+        setPromptInvalid(false)
+        try {
+          if (followup.files.length && !await checkFiles(followup.files)) return
+          const response = await requestJson('/followup', { method: 'POST', timeoutMs: 60_000, body: json })
+          const result = response?.result
+          if (result?.code === 'followup_uncertain') {
+            await verifyCreation(true)
+            return
+          }
+          if (result?.code) {
+            setFormError(describeFailure(t, result.code))
+            if (result.code === 'pricing_changed') {
+              await refresh({ manual: true })
+              formPricing.current = payloadRef.current?.window?.pricingKey
+            }
+            return
+          }
+          if (!response?.ok || result?.mode !== mode ||
+              (mode === 'now' ? !result.accepted : !result.id || !result.scheduledAtLocal)) {
+            throw new Error('Unconfirmed follow-up')
+          }
+          setNotice({ tone: 'ok', text: mode === 'now' ? t.followupSent
+            : t.followupScheduled(slotText(t, result.scheduledAtLocal, info?.nowLocal)) })
+          setTextDraft(null)
+          setFormOpen(false)
+          if (mode === 'valley') {
+            setQuery('')
+            setHistorySelection(null)
+            setTab('all')
+            setActivityFilter('')
+            setExpandedId('')
+          }
+          await refresh({ manual: true })
+        } catch {
+          // A lost response cannot tell us whether a message was accepted.
+          // Keep the draft visible, and do not offer a blind second send.
+          await verifyCreation()
+        } finally {
+          submitting.current = false
+          setBusy('')
+        }
       }
 
       const submit = async () => {
         if (busy || checkCreation || submitting.current) return
+        if (workspaceFormOpen || mustChooseWorkspace) return
         setFormError('')
         const instructions = prompt.trim()
         if (!instructions) {
@@ -5149,12 +8675,13 @@ window.__ModuleLoader__.load({
           // to travel with the request or the task runs in the Host default.
           if (cwd.trim() !== '') body.cwd = cwd.trim()
           if (cwd && workspaceId) body.workspaceId = workspaceId
-          const json = JSON.stringify(body)
+          const json = submissionBody(body)
           if (taskTooLarge(json)) return setFormError(t.tooLarge)
+          if (files.length && !await checkFiles(files)) return
           const result = await requestJson('/enqueue', { method: 'POST', timeoutMs: 60_000, body: json })
           if (result?.result?.code === 'create_unconfirmed' || result?.result?.uncertain ||
               result?.result?.rollbackFailed?.length) {
-            await verifyCreation()
+            await verifyCreation(true)
             return
           }
           if (result?.result?.code) {
@@ -5177,21 +8704,16 @@ window.__ModuleLoader__.load({
           } else {
             setNotice({ tone: 'ok', text: when ? t.added(when) : t.addedSimple })
           }
-          setTitle('')
-          setPrompt('')
-          setFiles([])
-          setModel('')
-          setEffort(null)
-          setPermission('')
-          setCwd('')
-          setWorkspaceId('')
+          loadDraft(priorDraft.current || {})
+          priorDraft.current = null
           setCwdInvalid(false)
           setWorkspaceFormOpen(false)
           setNewWorkspacePath('')
           setNewWorkspaceName('')
-          setPinOpen(false)
           setFormOpen(false)
           setActivityFilter('')
+          setQuery('')
+          setHistorySelection(null)
           setTab('all')
           await refresh({ manual: true })
         } catch (failure) {
@@ -5258,6 +8780,7 @@ window.__ModuleLoader__.load({
           const name = typeof created?.title === 'string' && created.title !== '' ? created.title : path
           setCwd(path)
           setWorkspaceId(created?.id || '')
+          setMustChooseWorkspace(false)
           setCwdInvalid(false)
           setWorkspaceFormOpen(false)
           setNewWorkspacePath('')
@@ -5275,6 +8798,80 @@ window.__ModuleLoader__.load({
           setFormError(text)
         } finally {
           setBusy('')
+        }
+      }
+
+      const selectHistory = selection => {
+        setHistorySelection(selection)
+        setQueueAction(null)
+        setExpandedId('')
+        setRetaskId('')
+      }
+
+      const storeArchive = (records, hiding) => {
+        // Merge with other windows. A failed local write must leave records visible.
+        const next = readArchive()
+        if (!next) return false
+        for (const item of records) {
+          if (hiding) next.add(archiveKey(item))
+          else next.delete(archiveKey(item))
+        }
+        try {
+          const encoded = JSON.stringify([...next])
+          window.localStorage.setItem(ARCHIVE_KEY, encoded)
+          if (window.localStorage.getItem(ARCHIVE_KEY) !== encoded) return false
+          setArchive(next)
+          return true
+        } catch {
+          return false
+        }
+      }
+
+      const confirmHistory = async (operation, selected) => {
+        if (busy || checking || fetchError || deletingHistory.current || queueAction?.operation !== operation) return
+        const latest = payloadRef.current
+        if (!selected.length || latest?.pendingCosts || latest?.refreshingCosts) return
+        const rows = new Map(latest.queue.items.map(item => [item.id, item]))
+        for (const { id } of selected) {
+          const item = rows.get(id)
+          const state = item && taskActivity(item, false, Date.parse(latest.window.nowUtc))
+          if (item?.status !== 'ended' || !closedActivity(state?.kind) ||
+              historySelection?.get(id) !== historyStamp(item, state.kind)) {
+            selectHistory(null)
+            return showToast(t.historyChanged, 'error')
+          }
+        }
+        if (operation === 'archive' || operation === 'restore') {
+          const hiding = operation === 'archive'
+          if (!storeArchive(selected, hiding)) return showToast(t.archiveFailed, 'error')
+          showToast((hiding ? t.archiveSaved : t.archiveRestored)(selected.length))
+          if (!hiding) setTab('ended')
+          selectHistory(null)
+          return
+        }
+        if (operation !== 'delete' || !selected.every(bulkRemovable)) return
+        deletingHistory.current = true
+        setBusy('history')
+        try {
+          const history = selected.map(item => {
+            const { targetSessionId, deliveredAt } = item.delivery ?? item.lastDelivery
+            return { id: item.id, updatedAt: item.updatedAt, targetSessionId, deliveredAt }
+          })
+          const response = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify({ history }) })
+          const deleted = response?.result?.deleted
+          if (!Array.isArray(deleted)) throw new Error()
+          const removed = selected.filter(item => deleted.includes(item.id))
+          if (tab === 'archive' && removed.length) storeArchive(removed, false)
+          if (removed.length === selected.length) showToast(t.historyDeleted(removed.length))
+          else showToast(t.historyPartial(removed.length, selected.length - removed.length), 'error')
+        } catch {
+          showToast(t.historyUnconfirmed, 'error')
+        } finally {
+          // A dropped reply can follow a successful delete. Do not offer a blind retry.
+          selectHistory(null)
+          await refresh({ manual: true })
+          setBusy('')
+          deletingHistory.current = false
         }
       }
 
@@ -5473,9 +9070,7 @@ window.__ModuleLoader__.load({
         return prefix && raw.startsWith(prefix) ? raw.slice(prefix.length).trim() : raw
       }
       const liveItems = items.filter(item => item?.status !== 'ended')
-      const endedItems = items.filter(item => item?.status === 'ended')
       const activeCount = liveItems.filter(item => item?.status === 'active').length
-      const counts = { all: liveItems.length + endedItems.length, live: liveItems.length, ended: endedItems.length }
 
       const budget = node?.summary?.budget ?? info?.budget ?? null
       const policy = info?.policy ?? node?.policy ?? null
@@ -5492,7 +9087,7 @@ window.__ModuleLoader__.load({
       // nothing has finished yet; a null estimate must not become a number here.
       const measuredCost = Number(node?.estimate?.costUsd)
       const perTask = Number.isFinite(measuredCost) && measuredCost > 0 ? measuredCost : null
-      const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(money(budget.remainingUsd, currency), curSymbol) : ''
+      const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(budgetMoney(budget.remainingUsd, currency)) : ''
       const roomText = [room === null ? '' : roomLabel + ' ' + room + t.unitTask, remainingMoney].filter(Boolean).join(' · ')
       const nextSlot = queueRoom > 0 ? node?.nextSlot ?? null : null
       const nextSlotWhen = nextSlot?.atLocal ?? nextSlot?.scheduledAtLocal ?? ''
@@ -5531,11 +9126,20 @@ window.__ModuleLoader__.load({
       const canPickDirectory = payload?.canPickDirectory === true
 
       const editingItem = textDraft && items.find(item => item.id === textDraft.id)
-      const editChanged = Boolean(textDraft && (!editingItem || editingItem.status !== textDraft.status ||
+      const originalDelivery = followupTarget(editingItem)
+      const followupChanged = Boolean(followup && (fetchError || originalDelivery?.targetSessionId !== followup.sessionId ||
+        originalDelivery?.deliveredAt !== followup.deliveredAt))
+      const editChanged = Boolean(textDraft && !followup && (!editingItem || editingItem.status !== textDraft.status ||
         editingItem.lastDelivery || editingItem.delivery || editingItem.executionActive ||
         (editingItem.updatedAt ?? null) !== textDraft.updatedAt))
-      const closeDialog = () => {
+      const dismissDialog = () => {
         if (busy === 'edit' || submitting.current) return
+        fileVersion.current++
+        if (priorDraft.current) {
+          loadDraft(priorDraft.current)
+          priorDraft.current = null
+        }
+        setDiscarding(false)
         setTextDraft(null)
         setFormError('')
         setFormOpen(false)
@@ -5547,11 +9151,32 @@ window.__ModuleLoader__.load({
         setNewWorkspaceName('')
         setCwdInvalid(false)
       }
+      const closeDialog = () => {
+        if (busy || submitting.current) return
+        if (discarding) return setDiscarding(false)
+        const changed = textDraft && (followup
+          ? followup.prompt || followup.title || followup.files.length
+          : textDraft.title !== textDraft.originalTitle ||
+            withFiles(textDraft.prompt, textDraft.files, textDraft.fileHeading || t.fileHeading) !== textDraft.originalPrompt)
+        if (!checkCreation && (changed || priorDraft.current)) return setDiscarding(true)
+        dismissDialog()
+      }
+      const resolveSubmission = sent => {
+        if (busy || submitting.current || !checkCreation) return
+        memory.pendingSubmissions.delete(submission.current.key)
+        setCheckCreation(false)
+        setNotice(null)
+        if (sent) {
+          if (!textDraft && !priorDraft.current) loadDraft()
+          dismissDialog()
+        }
+      }
 
       /* -- render ----------------------------------------------------- */
 
       const selectedTitle = useRef(null)
       const switchView = (next, id = '', tabKey = 'all', filter = '') => {
+        setHistorySelection(null)
         setQueueAction(null)
         setRetaskId('')
         setExpandedId(id)
@@ -5562,12 +9187,13 @@ window.__ModuleLoader__.load({
           rememberPreference(VIEW_KEY, next)
         }
       }
-      const backdrop = { island: Island, aurora: Aurora, sunset: Dusk }[palette]
+      const backdrop = { kind: palette, theme, obscured: formOpen, motionLevel }
       const header = h('header', { className: 'vq-topbar' },
         h('h1', { className: 'vq-h1', title: t.subtitle }, h(PanelMark), t.title),
         h('div', { className: 'vq-actions' },
           h(ReportLink, { t }),
-          h(Appearance, { t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency }),
+          h(Appearance, { t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency,
+            motionLevel, chooseMotion, alerts, setAlert, denied }),
           h(Button, {
             variant: 'ghost',
             className: 'vq-btn--icon',
@@ -5579,7 +9205,7 @@ window.__ModuleLoader__.load({
           }),
           h(Button, {
             variant: 'primary',
-            icon: formOpen ? IconClose : IconPlus, disabled: !payload && !formOpen,
+            icon: formOpen ? IconClose : IconPlus, disabled: (!payload || checking) && !formOpen,
             'aria-expanded': formOpen ? 'true' : 'false',
             onClick: formOpen ? closeDialog : openForm,
           }, formOpen ? t.close : t.add)))
@@ -5594,14 +9220,14 @@ window.__ModuleLoader__.load({
         h(Button, { icon: IconRefresh, spin: spinning, onClick: manualRefresh }, t.retry)) : null
       const message = error
         ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, error)
-        : loading || (busy && !formOpen)
-          ? h('p', { className: 'vq-msg', role: 'status' }, loading ? t.loading : t.working)
+        : loading ? h(QueueSkeleton, { t }) : (busy && !formOpen)
+          ? h('p', { className: 'vq-msg', role: 'status' }, t.working)
           : null
 
       return h('div', {
-        className: 'vq-page',
+        className: 'vq-page', ref: panel,
         'data-theme': theme,
-        'data-palette': palette,
+        'data-palette': palette, 'data-motion': motionLevel,
         'aria-busy': busy || loading ? 'true' : 'false',
       },
         h('div', { className: 'vq-app' },
@@ -5611,30 +9237,34 @@ window.__ModuleLoader__.load({
           payload ? h(QueueSummary, {
             backdrop,
             t, info, room, roomLabel, nowMs: displayNow, syncedMs, nextSlotWhen, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
-            pendingCosts: payload.pendingCosts,
-            onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
+            items, activeCount, pausedCount: liveItems.length - activeCount, perTask,
+            pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable, estimate: node?.estimate,
+            onRefresh: refresh, onToast: showToast, curSymbol, currency, requestJson, readOnly: checking,
           }) : null,
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
             items, folderGroups, view, selectedTitle,
             onView: next => switchView(next),
-            onList: (key, filter) => switchView('list', '', key, filter),
+            onList: (key, filter) => { setQuery(''); switchView('list', '', key, filter) },
             onInspect: id => {
               if (!id) selectedTitle.current?.focus()
               switchView('timeline', id)
             },
-            live: liveItems, ended: endedItems, pendingChoices: payload.pendingChoices,
+            live: liveItems, pendingChoices: payload.pendingChoices,
             hostNow: Date.parse(info?.nowUtc), pendingCosts: payload.pendingCosts, activityFilter,
-            onFilter: value => { setQueueAction(null); setTab('all'); setActivityFilter(value) },
-            counts,
+            onFilter: value => { selectHistory(null); setTab('all'); setActivityFilter(value) },
+            query, archive, selection: historySelection,
+            onQuery: value => { selectHistory(null); setQuery(value) },
+            onSelectHistory: selectHistory, onConfirmHistory: confirmHistory,
+            historyAction: queueAction?.kind === 'history' ? queueAction.operation : '',
+            onAskHistory: (event, operation) => openAction(event, 'history', '', { operation, selection: historySelection }),
             tab,
             endedOpen,
             nowLocal,
-            stale: Boolean(fetchError),
-            busy: Boolean(busy),
+            stale: checking || payload.refreshingCosts || Boolean(fetchError),
+            busy: checking || Boolean(busy),
             labelOf,
-            newIds,
             expandedId,
             confirmingId: queueAction?.kind === 'remove' ? queueAction.id : '',
             timingAction: queueAction?.expectedUpdatedAt ? queueAction : null,
@@ -5653,7 +9283,7 @@ window.__ModuleLoader__.load({
             currency,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
-            onTab: key => { setQueueAction(null); setActivityFilter(''); setTab(key) },
+            onTab: key => { selectHistory(null); setActivityFilter(''); setTab(key) },
             onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
             onToggleDetail: id => { setQueueAction(null); setExpandedId(expandedId === id ? '' : id) },
             onFlip: flip,
@@ -5662,6 +9292,8 @@ window.__ModuleLoader__.load({
             onCancel: cancel,
             onOpenSession: openSession,
             onEditText: (item, event) => openForm(event, item),
+            onFollowup: (event, item) => openForm(event, item, true),
+            onDuplicate: (event, item) => openForm(event, item, false, true),
             onRetask: id => {
               setQueueAction(null)
               const item = items.find(entry => entry?.id === id)
@@ -5685,29 +9317,40 @@ window.__ModuleLoader__.load({
             onRepair: repair,
             onAskClear: event => openAction(event, 'clear'),
             onConfirmClear: clearPending,
-            onAdd: openForm,
+            onAdd: checking ? undefined : openForm,
           }),
-          payload && h(UsageDetails, {
-            stale: Boolean(fetchError), lastSync, pollSeconds: pollDelay(payload) / 1000,
-            t, info, items, activeCount, pausedCount: liveItems.length - activeCount,
-            perTask, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
-            pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable,
-            estimate: node?.estimate, nowMs: displayNow, syncedMs, curSymbol, currency,
-          }),
+          payload && h('footer', { className: 'vq-foot-side' },
+            h('span', { className: 'vq-sync-status', 'data-failed': Boolean(fetchError),
+              title: fetchError ? undefined : t.refreshRate(pollDelay(payload) / 1000) },
+              h('span', { className: 'vq-dot' }), fetchError ? t.syncFailed : checking || payload?.refreshingCosts ? t.footChecking : t.footConnected),
+            h('span', { className: 'vq-sync' }, t.footSync(lastSync || '--:--:--'))),
         ),
         h(TaskDialog, {
           backdrop,
           open: formOpen,
-          editing: textDraft,
+          duplicate: Boolean(priorDraft.current),
+          mustChooseWorkspace,
+          discarding, onKeep: () => setDiscarding(false), onDiscard: dismissDialog,
+          checkCreation, onResolve: resolveSubmission,
+          submitting: busy === 'edit' || busy === 'followup' || busy === 'enqueue',
+          editing: followup ? null : textDraft,
+          followup,
+          onFollowupMode: mode => {
+            if (busy || checkCreation) return
+            setTextDraft(draft => ({ ...draft, mode }))
+            setFormError('')
+          },
           info, holiday: nextSlot?.holiday,
-          locked: editChanged || checkCreation,
+          locked: editChanged || followupChanged || checkCreation,
           t,
           title: textDraft?.title ?? title,
           prompt: textDraft?.prompt ?? prompt,
-          files: textDraft?.files ?? files, fileEntry, onFileEntry: setFileEntry,
+          files: textDraft?.files ?? files, fileError, onFileError: setFileError,
+          fileChecks, recheck: payload?.canCheckFiles ? checkFiles : null,
           onFiles: next => {
             if (textDraft) setTextDraft(prev => ({ ...prev, files: next }))
             else setFiles(next)
+            checkFiles(next)
             if (formError) setFormError('')
           },
           model,
@@ -5726,13 +9369,14 @@ window.__ModuleLoader__.load({
           pinOpen,
           pendingChoices: payload?.pendingChoices,
           promptInvalid,
-          roomText: textDraft ? shortTaskId(textDraft.id) : roomText,
-          feedback: checkCreation ? { tone: 'error', text: t.errors.create_unconfirmed }
-            : editChanged ? { tone: 'error', text: t.editChanged } : formError || (!textDraft && budgetUnavailable)
+          roomText: followup ? remainingMoney : textDraft ? shortTaskId(textDraft.id) : roomText,
+          feedback: checkCreation ? { tone: 'error', text: followup ? t.errors.followup_uncertain : t.errors.create_unconfirmed }
+            : followupChanged ? { tone: 'error', text: fetchError ? t.syncFailed : t.errors.followup_changed }
+            : editChanged ? { tone: 'error', text: t.editChanged } : formError || ((!textDraft || followup) && budgetUnavailable)
             ? { tone: 'error', text: formError || t.errors.budget_unavailable }
             : notice,
           onEdit: () => { if (formError) setFormError('') },
-          nextSlotText: textDraft ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
+          nextSlotText: textDraft && !followup ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
           queueFull: queueRoom === 0,
           estimatePerTask: perTask === null ? '' : t.estimateCost(money(perTask, currency), curSymbol),
           modelOptions,
@@ -5758,6 +9402,7 @@ window.__ModuleLoader__.load({
           onCwd: (path, id) => {
             setCwd(path)
             setWorkspaceId(id)
+            setMustChooseWorkspace(false)
             setFormError('')
           },
           onOpenWorkspaceForm: openWorkspaceForm,
@@ -5768,15 +9413,12 @@ window.__ModuleLoader__.load({
           onCreateWorkspace: createWorkspace,
           onTogglePin: () => setPinOpen(!pinOpen),
           onSubmit: () => {
-            if (fileEntry?.value?.trim() || fileEntry?.error) {
-              setFileEntry({ ...fileEntry, error: fileEntry.error || t.pathPending })
-              return
-            }
-            return textDraft ? saveText() : submit()
+            if (fileError || fileChecks?.errors?.size || fileChecks?.checking || discarding || checkCreation || busy) return
+            return followup ? submitFollowup() : textDraft ? saveText() : submit()
           },
           onClose: closeDialog,
         }),
-        h(Toast, { notice: formOpen ? null : notice }),
+        h(Toast, { notice: formOpen ? null : notice || taskAlert }),
       )
     }
 
@@ -5786,6 +9428,8 @@ window.__ModuleLoader__.load({
          leave the row unrendered ("cannot get property locale without inject"). */
       inject: ['slots', 'locale'],
       apply(ctx) {
+        const memory = createPanelMemory(ctx)
+        ctx.effect(memory.start)
         ctx.effect(installStyles)
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
@@ -5796,7 +9440,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
-          inject: () => ({ ctx }),
+          inject: () => ({ ctx, memory }),
         }, ValleyQueuePage))
       },
     }

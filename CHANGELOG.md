@@ -10,22 +10,74 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Search both views by title, content or workspace. Duplicate tasks into a
+  new session. Archive or restore history locally and remove verified ended
+  records in batches while retaining the conversations.
+- Persist panel budgets where the host supports it. Warn at 80% and 100%
+  and distinguish total host spending from retained queue spending.
+- Add per-category alerts, optional desktop notifications, explicit turn
+  outcomes and waiting-for-input states. Offer three motion levels, themed
+  empty states and a loading skeleton.
+- Check attachment paths before submission. Replace missing files, confirm
+  workspace changes and preserve drafts when delivery is uncertain.
+- Add follow-ups to a delivered task's original conversation. Schedule the
+  next off-peak slot or send a queued message now without interrupting a
+  busy session. Preserve the session's settings and count its bill once.
+- Extend the Island, Aurora and Sunset landscapes across the schedule and
+  spending cards in both modes. Align Island's zero-spend line with the sea
+  and add a small sailboat. Match the budget slider and off-peak hours to
+  the active palette, keeping the original daily bar gradients.
+- Give dashboard cards a fine border that brightens near the pointer on the
+  schedule card. Mark expanded task titles with a short accent and sweep the
+  row edge once when a session starts. Both effects respect reduced motion.
+- Animate new tasks, changed start times and the timeline's current-time marker.
+  Pulse the running indicator when a session starts and highlight the details
+  when opening a delivery review.
+- Roll changed budget digits and play a six-second landscape animation once
+  when off-peak pricing starts with the schedule card visible.
 - Adjust a daily budget with a 0–100 slider and a live amount display.
-  Keep manual entry for larger amounts and decimal values.
-- Animate the sun, glow and hills on hover in both Sunset modes. Respect
-  the system preference for reduced motion.
-- Attach host file paths to individual tasks when creating or editing them.
+  Type larger amounts or decimals and press Enter in the amount field to save.
+- Add locally drawn Island tides, Aurora over snowy peaks and forest, and
+  Sunset with mist and layered ridges to the dashboard and task dialog.
+  Both light and dark modes support pointer interaction, pause hidden scenes,
+  and respect the system preference for reduced motion.
+- Choose **Add files** to attach files when creating or editing a task.
   New sessions receive file references and instructions to read them at run time.
 
 ### Fixed
 
+- Keep the budget meter and its warning in sync just below 80% and 100%.
+  Show a positive balance smaller than one cent without rounding it to zero.
+- Detect retries by request ID, lock submissions while in flight and keep
+  ordinary legacy titles beginning with an arrow editable after an upgrade.
+- Keep the panorama visible while switching palettes or light and dark modes.
+  Reuse landscape textures and prepare the snow, aurora and ridges in small
+  batches so a new selection can interrupt an earlier one.
+- Check delivered sessions by ID when the host list is incomplete. Show
+  “Session not found” only when the host confirms it. Keep recorded charges
+  visible and hide the broken session link.
 - Align the theme and currency controls in the palette menu.
-
 - Let the host reload a changed profile while saving the queue's default
   model. Keep the same model and reasoning defaults throughout each batch.
 
 ### Changed
 
+- Redesign the Harness plugin overview in Chinese and English with a shorter
+  summary, an illustrated off-peak schedule and three steps for a first task.
+- Preload the queue once during idle time and share in-flight reads across
+  visits. Restore the list and countdown even after a long absence. Enable
+  task edits as soon as the schedule arrives and finish loading billing and
+  model choices in the background.
+- Prefer the local ledger for automatic budget reads and defer landscape
+  rendering until the first frame is visible.
+- Show a delivered session's status, cost and available session link once in
+  the expanded list row. Combine matching timestamps and give model names
+  and paths room to wrap independently of short settings.
+- Align the price and spending charts with the dashboard. Keep manual budget
+  entry beside the slider and allow retrying unavailable spending data
+  without losing a budget draft.
+- Keep the schedule, budget and seven-day spending above both queue views.
+  Select the spending summary to open pricing details and daily totals.
 - Use the available panel width while keeping compact type sizes and row heights.
   Place Tasks before Timeline.
 - Show only public holidays from today through the same date next month
@@ -33,8 +85,9 @@ All notable changes to this project are documented here. The format follows
 - Open the timeline on first use and show details only for a selected task.
 - Remove the panel’s slot preview, trial count and placeholder times. Keep
   the estimated start and cost in Add task and the existing chat tools.
-- Keep running and unresolved sessions visible in All. Expand completed
-  sessions and queue management separately.
+- Group **Session not found** with ended sessions in **All** and keep both
+  off the active timeline. Preserve separate status filters and recorded
+  charges. Keep running sessions and records needing review visible.
 - Keep the three palettes and independent light and dark modes. Both Sunset
   modes now share the same sun and ridges in the main panel and task dialog.
 

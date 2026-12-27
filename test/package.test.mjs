@@ -103,16 +103,31 @@ test('each locale carries the panel metadata the host reads', async () => {
   }
 })
 
-test('each detail page is exactly one screenshot line', async () => {
-  for (const name of ['docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
-    const lines = (await read(name)).trim().split(/\r?\n/)
-    assert.equal(lines.length, 1, `${name} must hold a single image line and nothing else`)
+test('each Harness overview opens with one local schedule and keeps the steps readable without images', async () => {
+  const actions = {
+    zh: ['加入任务', '排入队列', '打开会话'],
+    en: ['Add task', 'Queue task', 'Open session']
+  }
+  for (const [lang, labels] of Object.entries(actions)) {
+    const { meta } = JSON.parse(await read(`locale/${lang}.json`))
+    const markdown = await read(meta.detail)
+    const [header, ...body] = markdown.trim().split(/\r?\n/)
+    const image = header.match(/^!\[([^\]]+)\]\(([^)\s]+)\)$/)
+    assert.ok(image, `${meta.detail} needs an opening illustration with alt text`)
+    assert.match(image[1], /00:30.*00:35.*00:40/)
+    assert.equal(image[2], `overview-${lang}.webp`)
+    const file = path.join(path.dirname(meta.detail), image[2])
+    assert.ok(shipped(file), `${file} would be left out of the tarball`)
+    const bytes = await readFile(path.join(root, file))
+    assert.equal(bytes.toString('ascii', 0, 4), 'RIFF')
+    assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
+    assert.equal(bytes.readUInt32LE(4) + 8, bytes.length)
 
-    const image = lines[0].match(/^!\[([^\]]+)\]\(([^)\s]+)\)$/)
-    assert.ok(image, `${name} is not a markdown image`)
-    assert.ok(image[1].trim().length > 0, `${name}: the image needs alt text`)
-    assert.ok(await exists(path.join('docs', image[2])), `${name} references a missing image: ${image[2]}`)
-    assert.ok(shipped(path.join('docs', image[2])), `${image[2]} would be left out of the tarball`)
+    assert.doesNotMatch(body.join('\n'), /!\[|<img\b/i)
+    const steps = body.filter(line => /^\d+\. /.test(line))
+    assert.equal(steps.length, labels.length)
+    labels.forEach((label, i) => assert.ok(steps[i].includes(`**${label}**`), `${meta.detail} omits ${label}`))
+    assert.ok(body.some(line => line.startsWith('> ') && line.includes('Harness')))
   }
 })
 

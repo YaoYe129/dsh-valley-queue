@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   applyTaskPin, averageTaskCost, deliveredSessionIds, flattenCatalog, modelLabel, parseModelRef,
-  prepareTaskSession, readModelCatalog, readPermissionCatalog, readSessionTraces, receiptFor, resolveTaskWorkspace,
+  prepareTaskSession, readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace,
 } from './valley-session.js'
 
 /**
@@ -293,6 +293,123 @@ test('a Host that cannot list Sessions or bill still returns a snapshot', async 
   assert.equal(traces.billing.size, 0)
 })
 
+test('a failed bulk list falls back to passive state and releases each idle session observation', async () => {
+  const released = []
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => { throw new Error('list unavailable') },
+      state: async ({ sessionId }) => ({
+        active: true, running: false, queue: [], cursor: sessionId === 'empty' ? -1 : 3,
+        pendingInput: sessionId === 'approval' ? ['approval'] : [],
+      }),
+    },
+    sessionQuery: {
+      observeSession: async id => ({
+        projections: { values: { sessionListMetadata: { blank: id === 'blank' ? true : id === 'done' ? false : null } } },
+        [Symbol.dispose]() { released.push(id) },
+      }),
+    },
+  })
+  const ids = ['done', 'blank', 'unconfirmed', 'empty', 'approval']
+  const sessions = await readSessionIndex(ctx, ids)
+  assert.deepEqual(ids.map(id => receiptFor({ sessions }, id).state), ['done', 'pending', 'unknown', 'pending', 'waiting'])
+  assert.deepEqual(released.sort(), ['blank', 'done', 'unconfirmed'])
+  const billing = new Map([['done', { costUsd: 2 }], ['approval', { costUsd: 0.1 }]])
+  assert.deepEqual(averageTaskCost({ sessions, billing }, ids), { costUsd: 2, samples: 1 })
+})
+
+test('only an explicit turn end confirms a result, and pending approvals outrank running', async () => {
+  const ids = ['finished', 'failed', 'incomplete', 'zero', 'approval']
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => ids.map(id => ({ id, running: id === 'approval', blank: false })),
+      state: async ({ sessionId }) => {
+        assert.equal(sessionId, 'approval')
+        return { running: true, pendingInput: ['approval'] }
+      },
+    },
+    sessions: { get: id => ({
+      seq: 42,
+      snapshotEvents(start, end) {
+        assert.deepEqual([start, end], [34, 42])
+        if (id === 'zero') return []
+        const rows = [{ type: 'turn/end', time: 20, data: { reason: { kind: id === 'failed' ? 'error' : 'completed' } } }]
+        if (id === 'incomplete') rows.push({ type: 'turn/start', time: 21 })
+        return rows
+      },
+    }) },
+  })
+  const sessions = await readSessionIndex(ctx, ids)
+  assert.deepEqual(ids.map(id => receiptFor({ sessions }, id).state), ['completed', 'failed', 'done', 'done', 'waiting'])
+  assert.equal(receiptFor({ sessions }, 'finished', new Date(30).toISOString()).state, 'pending')
+})
+
+test('a follow-up waiting in a previously idle session cannot be treated as an ended record', async () => {
+  const ids = ['idle', 'queued', 'listed', 'timeout']
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => ids.map(id => ({ id, running: false, blank: false, queue: id === 'listed' ? [{}] : undefined })),
+      state: async ({ sessionId }) => {
+        if (sessionId === 'timeout') throw new Error('session busy')
+        return { running: false, queue: [{ id: 'queued-turn' }] }
+      },
+    },
+  })
+  const sessions = await readSessionIndex(ctx, ids, new Set(['queued', 'timeout']))
+  assert.deepEqual(ids.map(id => receiptFor({ sessions }, id).state), ['done', 'pending', 'pending', 'unknown'])
+})
+
+test('a stalled list leaves time for bounded lookups and one bad observation cannot break the batch', async t => {
+  const list = new AbortController()
+  const overall = new AbortController()
+  let listSignal
+  t.mock.method(AbortSignal, 'timeout', ms => ms === 3800 ? overall.signal : list.signal)
+  let inFlight = 0
+  let peak = 0
+  const ctx = ctxWith({
+    sessionController: {
+      list: (_request, signal) => {
+        listSignal = signal
+        return new Promise(() => {})
+      },
+      async state({ sessionId }) {
+        peak = Math.max(peak, ++inFlight)
+        await new Promise(resolve => setImmediate(resolve))
+        inFlight--
+        return { running: sessionId !== 'broken' }
+      },
+    },
+    sessionQuery: { observeSession: () => ({ [Symbol.dispose]() { throw new Error('release failed') } }) },
+  })
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'broken']
+  const reading = readSessionIndex(ctx, ids)
+  assert.equal(listSignal, list.signal)
+  list.abort()
+  const sessions = await reading
+  assert.equal(peak, 4)
+  assert.deepEqual([...sessions.keys()].sort(), ids.slice(0, -1))
+})
+
+test('a stuck passive lookup cannot discard or later mutate a completed snapshot', async t => {
+  const deadline = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+  let release
+  const ctx = ctxWith({
+    sessionController: {
+      list: async () => ({ items: [{ id: 'ready', running: true }] }),
+      state: () => new Promise(resolve => { release = resolve }),
+    },
+  })
+  const reading = readSessionIndex(ctx, ['ready', 'slow'])
+  await new Promise(resolve => setImmediate(resolve))
+  deadline.abort()
+  const sessions = await reading
+  assert.equal(receiptFor({ sessions }, 'ready').state, 'running')
+  release({ running: true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sessions.has('slow'), false)
+})
+
 test('describes what became of a delivered Session', () => {
   const traces = {
     sessions: new Map([
@@ -352,6 +469,17 @@ test('partial charges from known running or pending sessions do not enter the av
   }
   assert.deepEqual(averageTaskCost(traces, ['busy', 'done', 'pending']), { costUsd: 2, samples: 1 })
   assert.equal(averageTaskCost(traces, ['busy', 'pending']), null)
+})
+
+test('a repeated delivery counts once at its latest position in the session sample', () => {
+  const task = (targetSessionId, time) => ({ lastDelivery: { targetSessionId, deliveredAt: '2026-11-19T' + time + ':00Z' } })
+  assert.deepEqual(deliveredSessionIds([
+    task('a', '11:00'), task('a', '08:00'), task('b', '09:00'), task('c', '10:00'),
+  ]), ['b', 'c', 'a'])
+  const traces = { billing: new Map([['a', { costUsd: 4 }], ['b', { costUsd: 1 }], ['c', { costUsd: 2 }]]) }
+  const ids = ['a', 'b', 'c', 'a', 'a']
+  assert.deepEqual(averageTaskCost(traces, ids), { costUsd: 7 / 3, samples: 3 })
+  assert.deepEqual(averageTaskCost(traces, ids, 2), { costUsd: 3, samples: 2 })
 })
 
 test('collects the Sessions that already received a task', () => {

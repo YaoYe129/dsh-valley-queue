@@ -2,9 +2,9 @@
 
 [中文](README.md) · [Configuration](#configuration) · [Chat tools](#chat-tools) · [Report a bug](#report-a-bug) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Choose a workspace and execution identity, then open the target session to check the result.
+Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.0.0** opens with the timeline. Select a task to see its details. Expand the pricing and spending section to see public holidays in the coming month.
+> **1.0.0** opens with the timeline on your first visit. Select a task to see its details. The schedule, budget and spending stay above the queue.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -15,6 +15,8 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
 **Install the local 1.0.0 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.0.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+
+If you tested an earlier local build marked 1.0.0, put the new archive in a fresh directory and install it from its new absolute path. DSH can reuse cached code from the old path. After reloading, you can press **Enter** in the budget amount field to save.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
@@ -65,11 +67,19 @@ You can also ask in chat.
 
 Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
-**Tasks** offers queue and session filters. Only confirmed ended sessions collapse under **All**. Open **Manage queue** to repair the queue or clear pending tasks. Pricing and spending appear below both views.
+**Tasks** offers queue and session filters. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
+
+Expand an ended session to see its status, cost and available session link in the heading. Long workspace paths and model names have room to wrap. Scheduled and delivered times share one entry when they match. Select **Diagnostics** at the bottom to review the shareable summary.
+
+The schedule and spending appear side by side above both views and stack on narrow screens. Select **Today’s schedule** to see the time zone, a countdown in seconds and the estimated start time for a new task. Select **Host spend today** or **Last 7 days · Queue** to see price tiers, public holidays, daily totals, average cost and the queue count. Without a daily budget, **Queue spend today** counts only retained queue records.
+
+If seven-day spending is unavailable, select **Reload** in the chart. This keeps your budget draft intact. The chart marks days with incomplete records with a dashed line and adds up only known charges.
 
 **Holidays** lists the dates in the price table from today through the same date next month in the pricing time zone. When the next month is shorter, the list ends on its last day. Scheduling uses the full price table.
 
-Use the header swatch to choose Island, Aurora or Sunset, switch modes or change currency. Island dark is the default. Sunset uses the same sun and three ridges in both modes and in the task dialog. View, palette, mode and currency are saved separately on this device. The gallery below shows the published 0.15.1 design, including its previous light Sunset background.
+Use the header swatch to choose Island, Aurora or Sunset, switch modes or change currency. Island dark is the default. The dashboard and task dialog share the same landscape. View, palette, mode and currency are saved separately on this device.
+
+The schedule and spending cards share a panorama when displayed side by side. On Island, the horizon marks zero spend and a small sailboat moves with the waves. Move the pointer across either card to sway the palms on Island, unfold the lights above the snowy peaks and pines in Aurora, or shift the layered ridges in Sunset. All three landscapes render locally in light and dark modes, with no remote images.
 
 <details>
 <summary>All six combinations</summary>
@@ -84,15 +94,36 @@ Use the header swatch to choose Island, Aurora or Sunset, switch modes or change
 
 The first response includes the queue, workspaces and off-peak hours. Spending, receipts and model choices follow without interrupting your draft. Check the last sync time in the footer or refresh from the toolbar.
 
+### Search, duplicate and manage tasks
+
+Search the timeline or task list by title, content, workspace or path. In **Tasks → History**, choose **Select** to archive ended records on this device. **Archived** lets you restore them. Archive keeps spending intact. Deleting records affects queue totals and preserves the conversations. Changed or unverified records require another check.
+
+**Duplicate task** opens an editable new task with the original text, files and available settings. Verify the workspace before submitting. Use a follow-up to keep the conversation context. Finish creating a workspace or cancel that step before submitting. Closing an edited, duplicated or follow-up draft asks before discarding changes.
+
+If a reply is lost, check the queue and the original conversation or host schedule before retrying. Reopen the form and confirm whether the submission went through. Pending drafts and recent request IDs are held in memory. Reloading the plugin clears that protection.
+
 ### Adjust the daily budget
 
-Select the budget in the banner. The slider adjusts the amount from 0 to 100 in the currency shown when the editor opened. The amount updates as you drag. Type a decimal or a larger amount in the number field. Zero disables the limit. Leave the field empty to restore the default. Choose **Save** to apply changes.
+Select the budget amount on the spending card. The slider adjusts the amount from 0 to 100 in the currency shown when the editor opened. The amount updates as you drag. Type a decimal or a larger amount in the number field. Zero disables the limit. Leave the field empty to restore the default. Choose **Save** or press **Enter** in the amount field to apply changes. Press **Esc** to cancel.
+
+The panel stores the override in the plugin configuration or host profile directory when possible. Otherwise it flags the change as temporary. Amber indicates 80% used. At 100% the balance shows that the limit has been reached. Admission checks do not terminate running tasks.
+
+### Continue an existing conversation
+
+Select a delivered task in the timeline or open **Tasks → History**. Choose **Add follow-up** in the details or the **•••** menu. Check the original task and session ID, then enter your instructions and attach any files. The original session keeps its context, workspace, model and permissions.
+
+- **Off-peak** is the default. Select **Queue task** to schedule one message to the original session. The reservation has a ↪ marker. You can edit its text, pause it or cancel it without removing the conversation.
+- **Send now** can incur peak rates. Select **Send message** to deliver directly to the original session without creating a reservation. A busy session queues the message for a later turn.
+
+Both modes respect the configured daily spending and task limits. Acceptance confirms delivery only. If the session has been deleted, archived or cannot be verified, the plugin will not create a replacement. If the result is uncertain, check both the conversation and queue before sending again.
+
+The latest retained delivery carries the session's cumulative bill. Earlier entries display **Shared bill** and still link to the conversation. Direct messages count toward the same session bill.
 
 ### Attach files to one task
 
-In **Add task** or **Edit task**, write the instructions and choose **Add files** to select one or more files. You can also choose **Enter path**, paste an absolute path and select **Add**. Hosts without a file picker show the path field directly. Use paths on the machine that runs the task.
+In **Add task** or **Edit task**, choose **Add files** to select one or more files accessible to the machine that runs the task. If the host cannot provide local file paths, **Add files** is disabled. You can still view and remove existing attachments. Compatible hosts check paths when you choose, edit and submit files. Replace or remove missing and unreadable files. You still need access at execution time.
 
-The task stores file paths only. The new session receives instructions to read the current files when it starts. Access depends on the session’s permissions and file format support. Moving or deleting a file may prevent access. Task details show the full paths. Edit a pending task to remove or replace a path. Removing an attachment leaves the original file intact.
+The task stores file paths only. The new session receives instructions to read the current files when it starts. Access depends on the session’s permissions and file format support. Moving or deleting a file may prevent access. Task details show the full paths. Edit a pending task to remove or replace an attachment. Removing an attachment leaves the original file intact.
 
 ### Model, thinking mode and workspace
 
@@ -101,13 +132,33 @@ In **Add task**, select a model and choose a **Thinking mode** from the levels a
 - **Set queue default** saves the model and thinking mode for new tasks submitted through the panel or chat. Existing reservations, permissions and global Harness settings stay unchanged. **Use host defaults** clears both queue settings.
 - If the host cannot save plugin settings, **Save in browser** applies only to the panel in this browser.
 - To change a waiting or paused task, expand its details and choose **Model / permission**.
-- Each task gets a separate session in the workspace you select. Choose the workspace again if it was removed or its folder changed. Existing sessions stay in place.
+- Each new task gets a separate session in the workspace you select. Choose the workspace again if it was removed or its folder changed. Existing sessions stay in place.
 
 On Harness 0.4 the picker shows the main folder and directory count. If several workspaces share a main folder, choose the project by name. The scheduler keeps its ID. New sessions start in the main folder chosen by the host, and overlap checks include known secondary folders. Review the affected appointments if you remove a workspace.
 
+### Motion and task alerts
+
+Open the palette menu to select **Full**, **Reduced** or **Off**. Reduced mode keeps brief control feedback and stops landscape animation. The system preference for reduced motion takes priority.
+
+Toggle alerts for completed or ended sessions, execution issues, review and requests for input independently. Desktop notifications are off by default. Enabling them requires host support and permission. While the plugin is running it then checks about every 15 seconds outside the panel. Only counts and status appear in desktop notifications.
+
+Check the conversation when the agent needs input. **Completed** means the host confirmed a completed turn. **Execution issue** indicates an error or interruption. **Session ended** means the host only confirmed that the session stopped.
+
 ### Automatic updates and checks
 
+The timeline makes room for new tasks and highlights the new time when a task moves. The **now** line can cross a scheduled start while the task is still waiting. When the host confirms a task has started, the timeline node pulses green and a highlight travels once around the task row. Choose **Review** to follow the amber highlight from the selected row to the delivery details.
+
+Moving the pointer near the schedule card’s edge lights up a short section of the border. Expanded tasks in the list have a short marker beside the title. With reduced motion enabled, the edge effects stay off and the marker and status text remain visible.
+
+Only changed digits roll when the remaining budget updates on the same day in the same currency. When off-peak pricing starts with the schedule card visible, a six-second animation plays once. Light spreads across the waves on Island, the aurora rises above the peaks, or the sun slips behind the ridges on Sunset. Refreshing unchanged data does not replay the animation. The landscape stays still when your system requests reduced motion.
+
 While the panel is visible, it checks the host about every 4 seconds for queued, pending or running work and every 15 seconds when idle. It also checks when a start is due or you return to the window. Billing can lag behind session updates. A failed refresh leaves the last successful sync time in the footer.
+
+The plugin preloads the queue once when the interface is idle. By default, closing the panel stops polling and lets the current read finish. Reopening shows the last queue and continues the countdown. If a refresh or a scheduled start is due, you can edit tasks as soon as the host confirms the schedule. Billing and model choices can arrive later. Automatic checks prefer the local ledger. A manual refresh requests the full meter reading.
+
+The cache stays in memory for this plugin activation, even if the panel has been closed for more than five minutes. Changing tasks or the budget, disabling the plugin or reloading it clears the cache. If you open the panel before the preload finishes, the first visit still waits for the host to return the queue.
+
+If a delivered session is missing from the list or its status is incomplete, the plugin checks its ID without waking it. It allows a minute for a new delivery to sync. When the host confirms **Session not found**, the panel keeps the delivery time and known charges, hides **Open session** and checks again on refresh. A charge alone cannot confirm completion.
 
 **Check** flags a missing receipt, a start overdue by a minute, a paused start awaiting verification, a reservation still active after manual delivery, or an unknown session status. A newly delivered message may briefly show **Pending**. Open the session and verify delivery before retrying.
 
@@ -124,9 +175,11 @@ An early start can fall in a peak period. With manual or fallback hours the actu
 <details>
 <summary>How the panel communicates with the host</summary>
 
+The panel uses `POST followup` for continuations. The host checks the destination against the original delivery receipt.
+
 The panel uses same-origin loopback routes under `/api/valley-queue/`. A regular `GET state` returns complete JSON. With `application/x-ndjson` support, the first line includes the queue, window, workspaces and task defaults. The `choices` and `costs` updates follow in either order, each with a four-second display deadline. Submission checks the current budget and capacity again.
 
-`POST enqueue`, `preview`, `repair`, `budget`, `retask`, `pause`, `resume` and `cancel` share their implementation with the corresponding tools. The panel sends confirmed one-task changes to `POST reschedule`. The same repair executor serializes these changes. Chat tools cannot supply the confirmation. `POST model-default` checks for concurrent edits before writing this plugin’s model and thinking mode. The `workspace` and `pick-directory` routes rely on host services.
+`POST enqueue` checks request IDs for retries. The `check-files` endpoint checks local paths, `budget` stores panel settings and `cancel` checks versions and deliveries for batch removal. The panel sends confirmed one-task changes to `POST reschedule`. The same repair executor serializes these changes. Chat tools cannot supply the confirmation. `POST model-default` checks for concurrent edits before writing this plugin’s model and thinking mode. The `workspace` and `pick-directory` routes rely on host services.
 
 </details>
 
@@ -148,9 +201,9 @@ Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for 
 - **Missed starts.** With startup repair enabled, an appointment missed during a clean shutdown can be rescheduled within the same continuous off-peak window if its complete history confirms no delivery and there is still room. A missed window leaves the appointment paused. Check Host history and sessions before rescheduling a task whose delivery is unclear.
 - **Limits.** The plugin checks near the deadline and tries to pause invalid starts after sleep. Power loss, forced termination, storage or scheduler failures, or a Host dispatch that has already begun can still lead to peak-time execution. Before going offline, manually pause any work that must stay stopped and confirm its state in the Host scheduler.
 - **Review the rules before submitting.** The form shows the source, rule time zone, holiday overrides and any reason for using fallback hours. If the rules change while you type, review the new times and resubmit your retained draft. Expand the latest pricing change above the queue to see affected appointments, including those that kept their original times.
-- **Tasks have separate sessions.** Directory and agent preset precedence is task, batch, plugin configuration, then originating session. The sidebar falls back to host defaults. A model or permission pin creates the session up front. Other tasks create it at delivery. Verify the target if a host restart removed a prepared session.
+- **New tasks have separate sessions.** Directory and agent preset precedence is task, batch, plugin configuration, then originating session. The sidebar falls back to host defaults. A model or permission pin creates the session up front. Other new tasks create it at delivery. Verify the target if a host restart removed a prepared session.
 - **The budget applies at admission.** It is disabled by default. When enabled, the plugin checks today's total host spending and estimates the new batch using up to five recent completed runs with positive bills. Without a sample, only current spending is checked. An unreadable daily total blocks new submissions. Already queued and running work continues. Final charges depend on actual usage.
-- **The seven-day chart uses delivery dates.** It includes retained queue records, so its scope differs from the host-wide daily total. Receipts can be cached for 20 seconds. Incomplete data shows only known spending. Budgets are in USD. The CNY display uses a fixed rate of 7.2 per USD.
+- **The seven-day chart uses delivery dates.** It includes retained queue records, so its scope differs from the host-wide daily total. Receipts can be cached for 20 seconds. If any bills are missing, the summary shows only known amounts and hides the trend line. Budgets are in USD. The CNY display uses a fixed rate of 7.2 per USD.
 - **Check the scope before deleting.** Clearing pending tasks skips delivered records. Removing an ended record keeps its session but may change the chart and average cost. Cancellation or rollback can archive a session only when the current instance can verify it created that session and the session is blank, idle and unreferenced.
 
 ## Configuration
@@ -183,6 +236,7 @@ windows:
 | `maxQueued` | `40` | Pending limit. Paused and ended tasks do not count. |
 | `maxTasksPerDay` | `0` | Daily creation limit. Zero disables it. Resuming a task does not add to it. |
 | `dailyBudgetUsd` | `0` | Daily budget in USD. Zero disables it. A positive limit requires today's spending data. |
+| `panelBudgetUsd` | Unset | Saved override on hosts that support configuration editing. Clear in the panel to restore the default. |
 | `defaultModel` | `''` | A `provider/model` pin. Leave blank for the host default. |
 | `defaultReasoningEffort` | `''` | Reasoning effort ID for the default model from `valley_options` → `efforts`. Leave blank for the model default. |
 | `defaultPermission` | `''` | Host permission preset. Leave blank for the host default. |
@@ -210,7 +264,7 @@ windows:
 | `valley_retask` | Send `id` with `title` or `prompt` to edit content. Change `model`, `reasoningEffort` or `permission` separately. Changing models clears the previous level. An empty effort selects the model default. Pass the queue’s `updatedAt` as `expectedUpdatedAt` to detect intervening changes. Omitted fields stay unchanged. Clearing a title uses the first instruction line. |
 | `valley_cancel` | Delete selected schedule records by `ids`. Use `all: true` to clear only undelivered waiting and paused tasks. |
 | `valley_repair` | Recheck future reservations, optionally limited to `ids`. Resolve `verify_delivery` in the panel. |
-| `valley_budget` | Read without arguments. Set a temporary `dailyBudgetUsd`, use `0` to disable or `null` to restore configuration. |
+| `valley_budget` | Read without arguments. Set a temporary `dailyBudgetUsd`, use `0` to disable or `null` to restore the saved or configured value. |
 
 ### Recovering from errors
 

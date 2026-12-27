@@ -6,6 +6,8 @@ Fixes land on `main`. Use the latest release available for your DSH version.
 
 | Version | Supported |
 | --- | --- |
+| 1.0.x | Yes |
+| 0.15.x | Yes |
 | 0.14.x | Yes |
 | 0.13.x | Yes |
 | 0.12.x | Yes |
@@ -36,9 +38,14 @@ maintainer a reasonable window to ship a fix before publishing details.
 - A queue identifies tasks by their title prefix. Use distinct, non-overlapping
   prefixes on a shared scheduler and restrict historical prefixes to the same queue.
   A prefix is a naming convention. It does not provide access control.
-- Queue entries are ordinary DSH persistent scheduled tasks. A task delivers a prompt to a
-  new session; the session then runs with the model, permission preset and workspace that
-  the task carries.
+- New tasks and duplicates use new sessions. Follow-ups address the original
+  conversation and inherit its workspace, permissions and context.
+- The attachment check sends paths to the local host to check file availability.
+  Paths are stored in the task prompt. The session reads the files at run time
+  under its own permissions. Check the destination before adding sensitive files.
+- Archived record identifiers and alert preferences are stored in the browser.
+  Desktop alerts are optional and contain only status labels and counts.
+  Budget settings use the plugin configuration or the host profile directory.
 - The sidebar panel talks to the Host over same-origin, loopback-only endpoints under
   `/api/valley-queue/*`. Requests from a remote address or marked cross-site are rejected
   with `403`.

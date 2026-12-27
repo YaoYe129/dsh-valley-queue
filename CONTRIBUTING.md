@@ -16,7 +16,7 @@ directly from a checkout. No dependencies or frontend build are required.
 | `test-support/` | Two stand-ins used only by the tests: a `defineTool` stub and a module resolver that maps the host package to it. |
 | `cordis.patch.yml` | The bundle patch that registers the plugin and carries the shipped defaults. |
 | `locale/*.json` | Plugin-page metadata (title, description, detail page) in English and Chinese. |
-| `docs/` | The plugin detail page (one screenshot line per locale), the 640×300 preview SVG and panel screenshots. |
+| `docs/` | Localized Harness overviews, the 640×300 market preview SVG and panel screenshots. |
 
 ## Running it locally
 
@@ -42,15 +42,16 @@ they are real package files).
 
 - a path in `package.json#files` disappears, or a runtime file would not be shipped;
 - a locale stops providing `meta.title`, `meta.description` or `meta.detail`;
-- a detail page stops being exactly one image line, or points at a missing image;
+- an overview loses its local schedule illustration, alt text or first-task instructions;
 - `docs/preview.svg` stops being 640×300, or grows text, scripts, embedded rasters or
   remote references;
 - a configuration key in `cordis.patch.yml` is missing from the README table;
 - the newest `CHANGELOG.md` entry no longer matches `package.json#version`;
 - a README image is missing or would be left out of the tarball.
 
-The host consumes the metadata and detail images directly. Check both languages
-and all three palettes in light and dark mode after changing the panel.
+The host renders the overview as Markdown. Keep the steps and the reminder in
+native text so they reflow in a narrow pane. Check both languages in light and
+dark mode. After changing the panel, check all three palettes as well.
 
 ## Style
 

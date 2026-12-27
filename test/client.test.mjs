@@ -50,6 +50,13 @@ function fakeReact(state) {
       if (!(index in state.callbacks)) state.callbacks[index] = callback
       return state.callbacks[index]
     },
+    useLayoutEffect(effect, deps) {
+      const index = state.cursor++
+      const before = state.slots[index]
+      if (before && deps?.every((value, i) => Object.is(value, before[i]))) return
+      state.slots[index] = deps
+      state.effects.push(effect)
+    },
     useEffect(effect) {
       const index = state.cursor++
       if (state.mounted.has(index)) return
@@ -242,7 +249,9 @@ async function mount(options = {}) {
   const calls = []
   const opened = []
   const storage = options.storage ?? new Map()
-  const state = { cursor: 0, refCursor: 0, slots: {}, refs: {}, callbacks: {}, mounted: new Set(), effects: [], rerender: false }
+  const freshState = () => ({ cursor: 0, refCursor: 0, slots: {}, refs: {}, callbacks: {}, mounted: new Set(), effects: [], rerender: false })
+  const state = freshState()
+  const cleanups = []
 
   const respond = options.respond ?? (() => PAYLOAD)
   const fetchImpl = async (url, init) => {
@@ -292,9 +301,13 @@ async function mount(options = {}) {
   }
 
   const registered = []
+  const disposers = []
+  const idle = []
+  window.requestIdleCallback = fn => idle.push(fn)
+  window.cancelIdleCallback = id => { idle[id - 1] = null }
   const ctx = {
     locale: { getLocale: () => options.locale ?? 'zh-CN' },
-    effect: effect => { effect(); return () => {} },
+    effect: effect => { disposers.push(effect()); return () => {} },
     get: name => {
       if (name === 'uiWorkspace') return { openSession: id => opened.push(id) }
       /* The model catalog is read through the same service lookup the panel uses,
@@ -318,9 +331,13 @@ async function mount(options = {}) {
       state.cursor = 0
       state.refCursor = 0
       state.rerender = false
-      tree = page({ ctx })
+      tree = page(registered[1].definition.inject())
+      if (options.panel) tree.props.ref.current = options.panel(tree)
       const effects = state.effects.splice(0)
-      for (const effect of effects) effect()
+      for (const effect of effects) {
+        const cleanup = effect()
+        if (typeof cleanup === 'function') cleanups.push(cleanup)
+      }
       await new Promise(resolve => realSetTimeout(resolve, 2))
       if (!state.rerender) break
     }
@@ -328,6 +345,16 @@ async function mount(options = {}) {
   }
 
   const settle = () => new Promise(resolve => realSetTimeout(resolve, 12))
+  const runIdle = () => { for (const fn of idle.splice(0)) fn?.() }
+  if (options.beforeMount) {
+    runIdle()
+    await settle()
+    options.beforeMount(calls)
+  }
+  const close = () => {
+    for (const cleanup of cleanups.splice(0)) cleanup()
+    Object.assign(state, freshState())
+  }
   const host = {
     sidebarIcon: registered[0].component,
     state,
@@ -336,6 +363,13 @@ async function mount(options = {}) {
     storage,
     render,
     settle,
+    runIdle,
+    close,
+    dispose: () => { for (const dispose of disposers.splice(0)) dispose?.() },
+    async reopen() {
+      close()
+      host.tree = await render()
+    },
     text: () => textOf(host.tree),
     async act(fn) {
       fn()
@@ -382,6 +416,234 @@ function panelStream(extra = {}) {
   }
 }
 
+test('reopening a fresh queue keeps its clock and the original poll deadline without another read', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const page = await mountList()
+  const preferences = [...page.storage]
+  now += 3000
+  await page.reopen()
+  assert.equal(page.calls.length, 1)
+  assert.match(page.text(), /写周报/)
+  assert.match(page.text(), /00:19:57/)
+  assert.doesNotMatch(page.text(), /正在读取队列|正在同步/)
+  const timer = intervals.findLast(entry => entry.ms === 1000)
+  now += 1100
+  await page.act(timer.fn)
+  assert.equal(page.calls.length, 2)
+  assert.deepEqual([...page.storage], preferences)
+  assert.doesNotMatch(JSON.stringify([...page.storage]), /整理本周进展|session-abc/)
+})
+
+test('an older snapshot stays readable and read-only while the return visit checks the host', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  let release
+  let count = 0
+  const page = await mountList({ respond: () => ++count === 1 ? PAYLOAD : new Promise(resolve => { release = resolve }) })
+  now += 34_000
+  await page.reopen()
+  assert.equal(page.calls.length, 2)
+  assert.match(page.text(), /写周报/)
+  assert.match(page.text(), /正在同步.*上次同步 08:10:00/)
+  assert.match(page.text(), /00:19:26/)
+  assert.doesNotMatch(page.text(), /正在读取队列|已连接/)
+  assert.equal(byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled, true)
+  assert.equal(component(page, 'vq-balance').props.disabled, true)
+  const next = structuredClone(PAYLOAD)
+  next.queue.items[0].title = '新排期'
+  next.window.nowLocal = '2026-11-19 08:10:35'
+  await page.act(() => release(next))
+  assert.match(page.text(), /新排期.*已连接.*上次同步 08:10:35/)
+  assert.doesNotMatch(page.text(), /写周报|正在同步/)
+  assert.ok(!byAria(rowOf(page.tree, '新排期'), '暂停').props.disabled)
+  assert.ok(!component(page, 'vq-balance').props.disabled)
+})
+
+test('a due window triggers a recheck before the original polling deadline', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const ending = structuredClone(PAYLOAD)
+  ending.window.currentValley.secondsRemaining = 2
+  const page = await mountList({ respond: () => ending })
+  now += 2100
+  await page.reopen()
+  assert.equal(page.calls.length, 2)
+})
+
+test('a failed return check keeps the queue read-only until retry, and denied access hides it', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  let result = PAYLOAD
+  const page = await mountList({ respond: () => {
+    if (!result) throw new Error('offline')
+    return result
+  } })
+  now += 16_000
+  result = null
+  await page.reopen()
+  assert.match(page.text(), /正在显示上次同步的数据/)
+  assert.doesNotMatch(page.text(), /已连接|正在同步/)
+  assert.equal(byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled, true)
+  await page.reopen()
+  assert.equal(byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled, true)
+  result = PAYLOAD
+  await page.act(() => clickable(page.tree, '重试'))
+  assert.ok(!byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled)
+  now += 16_000
+  result = new Response('{}', { status: 403 })
+  await page.reopen()
+  assert.doesNotMatch(page.text(), /写周报|已连接/)
+  assert.match(page.text(), /暂时无法读取队列/)
+  result = null
+  await page.reopen()
+  assert.doesNotMatch(page.text(), /写周报/)
+})
+
+test('a pending write invalidates the snapshot, including reads made before it settles', async () => {
+  let finishWrite
+  let reads = 0
+  let finishRead
+  const page = await mountList({ respond: call => {
+    if (call.url.endsWith('/pause')) return new Promise(resolve => { finishWrite = resolve })
+    if (++reads === 1) return PAYLOAD
+    return new Promise(resolve => { finishRead = resolve })
+  } })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '暂停'))
+  await page.reopen()
+  assert.match(page.text(), /正在读取队列/)
+  await page.act(() => finishRead(PAYLOAD))
+  await page.reopen()
+  assert.match(page.text(), /正在读取队列/)
+  await page.act(() => finishWrite({ ok: true }))
+  assert.equal(reads, 3, 'the closed panel does not poll after its write completes')
+  await page.act(() => finishRead(PAYLOAD))
+  await page.reopen()
+  assert.match(page.text(), /正在读取队列/)
+  await page.act(() => finishRead(PAYLOAD))
+  await page.reopen()
+  assert.equal(reads, 4)
+  assert.match(page.text(), /写周报/)
+})
+
+test('the host can preload a queue once during idle time before a first visit', async () => {
+  const before = intervals.length
+  const page = await mountList({ beforeMount: calls => {
+    assert.equal(calls.length, 1)
+    assert.equal(intervals.length, before, 'preloading does not start a poll')
+  } })
+  assert.equal(page.calls.length, 1)
+  assert.match(page.text(), /写周报/)
+  await page.reopen()
+  assert.equal(page.calls.length, 1)
+})
+
+test('a failed idle preload retries on first visit and a disposed plugin drops late responses', async () => {
+  let reads = 0
+  let complete
+  const page = await mount({ beforeMount: calls => assert.equal(calls.length, 1), respond: () => {
+    if (++reads === 1) throw new Error('startup')
+    if (reads === 2) return new Promise(resolve => { complete = resolve })
+    return { ...PAYLOAD, queue: { ...PAYLOAD.queue, items: [] } }
+  } })
+  assert.equal(reads, 2)
+  page.close()
+  page.dispose()
+  complete(PAYLOAD)
+  await page.settle()
+  await page.reopen()
+  assert.equal(reads, 3)
+  assert.doesNotMatch(page.text(), /写周报/)
+})
+
+test('closing during the first read shares the request and all later frames across visits', async () => {
+  const stream = panelStream()
+  let begin
+  const page = await mount({ respond: () => new Promise(resolve => { begin = resolve }) })
+  page.runIdle()
+  await page.reopen()
+  assert.equal(page.calls.length, 1)
+  await page.act(() => begin(stream.response))
+  await page.reopen()
+  assert.equal(page.calls.length, 1)
+  assert.match(page.text(), /写周报/)
+  assert.doesNotMatch(page.text(), /正在读取队列/)
+  await page.act(stream.choices)
+  page.close()
+  stream.costs()
+  stream.close()
+  await page.settle()
+  await page.reopen()
+  assert.equal(page.calls.length, 1)
+  assert.match(page.text(), /¥14\.69/)
+  assert.doesNotMatch(page.text(), /正在读取花费/)
+})
+
+test('a long absence rechecks the queue first without blanking confirmed receipts or spend', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const stream = panelStream()
+  let begin
+  let count = 0
+  const page = await mountList({ respond: (_call, init) => {
+    if (++count === 1) return PAYLOAD
+    assert.match(init.headers.accept, /application\/x-ndjson/)
+    return new Promise(resolve => { begin = resolve })
+  } })
+  now += 301_000
+  await page.reopen()
+  assert.match(page.text(), /写周报/)
+  assert.match(page.text(), /正在同步/)
+  assert.equal(byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled, true)
+  await page.act(() => begin(stream.response))
+  assert.ok(!byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled)
+  assert.match(page.text(), /¥14\.69/)
+  assert.doesNotMatch(page.text(), /正在读取队列|正在读取花费|状态未知/)
+  await page.reopen()
+  assert.equal(count, 2)
+  assert.match(page.text(), /写周报/)
+  await page.act(() => { stream.choices(); stream.costs(); stream.close() })
+  assert.match(page.text(), /已连接/)
+  assert.doesNotMatch(page.text(), /正在同步/)
+})
+
+test('a visit during an automatic poll can already use its schedule while costs are pending', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const stream = panelStream()
+  let reads = 0
+  const page = await mountList({ respond: (_call, init) => {
+    if (++reads === 1) return PAYLOAD
+    assert.match(init.headers.accept, /application\/x-ndjson/)
+    return stream.response
+  } })
+  now += 5000
+  await page.act(intervals.findLast(entry => entry.ms === 1000).fn)
+  await page.reopen()
+  assert.equal(reads, 2)
+  assert.ok(!byAria(rowOf(page.tree, '写周报'), '暂停').props.disabled)
+  assert.match(page.text(), /正在同步/)
+  assert.doesNotMatch(page.text(), /正在读取队列|正在读取花费/)
+  await page.act(() => { stream.choices(); stream.costs(); stream.close() })
+  assert.match(page.text(), /已连接/)
+})
+
+test('a new day or changed budget clears old spending as soon as the schedule is confirmed', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  for (const change of [{ nowLocal: '2026-11-20 08:10' }, { policy: { dailyBudgetUsd: 20 } }]) {
+    const stream = panelStream({ window: { ...PAYLOAD.window, ...change, budget: null } })
+    let reads = 0
+    const page = await mount({ respond: () => ++reads === 1 ? PAYLOAD : stream.response })
+    now += 60_000
+    await page.reopen()
+    assert.match(page.text(), /写周报/)
+    assert.match(page.text(), /正在读取花费/)
+    assert.doesNotMatch(page.text(), /¥14\.69/)
+    await page.act(() => { stream.choices(); stream.costs(); stream.close() })
+  }
+})
+
 test('the first snapshot is usable before costs or choices arrive and preserves the draft', async () => {
   const stream = panelStream()
   const page = await mount({ respond: (call, init) => {
@@ -390,6 +652,7 @@ test('the first snapshot is usable before costs or choices arrive and preserves 
   } })
   assert.match(page.text(), /写周报/)
   assert.match(page.text(), /正在读取花费/)
+  assert.equal(component(page, 'vq-trend'), undefined, 'no placeholder trend while receipts load')
   assert.doesNotMatch(page.text(), /今日花费.*稍后重试|读不到今日花费|暂无花费记录|¥0\.00|正在读取队列/)
   assert.equal(nodes(page.tree).some(node => String(node.props.className).includes('vq-new')), false)
   await page.act(() => clickable(page.tree, '加入任务'))
@@ -403,6 +666,7 @@ test('the first snapshot is usable before costs or choices arrive and preserves 
   assert.equal(prompt().props.value, '尚未发送')
   assert.doesNotMatch(page.text(), /正在读取花费|读不到今日花费/)
   assert.match(page.text(), /¥14\.69/)
+  assert.ok(component(page, 'vq-trend'), 'the trend appears when the receipts arrive')
   assert.equal(page.calls.length, 1)
 })
 
@@ -458,6 +722,8 @@ test('a truncated initial response retains the queue and offers a fresh retry', 
   assert.match(page.text(), /写周报/)
   assert.match(page.text(), /同步失败/)
   assert.doesNotMatch(page.text(), /正在读取花费/)
+  assert.equal(component(page, 'vq-trend'), undefined)
+  assert.doesNotMatch(textOf(component(page, 'vq-usage-toggle')), /¥0\.00/)
   await page.act(() => clickable(page.tree, '重试'))
   assert.doesNotMatch(page.text(), /同步失败/)
   assert.match(page.text(), /¥14\.69/)
@@ -523,7 +789,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.match(text, /00:20:00/, 'the countdown starts from the payload clock')
   assert.match(text, /本窗口剩余容量 3 个任务/, 'the hero shows remaining seats for the open window')
   assert.match(text, /当前排队/, 'the details report how many tasks are queued')
-  assert.match(text, /今天 周四 · 11月19日/, 'the hero shows today in the local zone')
+  assert.match(text, /今日价段分布 周四 · 11月19日/, 'the price band shows its local date')
 
   const band = nodes(page.tree).find(node => String(node.props?.className ?? '') === 'vq-band')
   assert.ok(band, 'the 24 hour band is rendered')
@@ -542,7 +808,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
 
   assert.match(text, /¥57\.31/, 'spent today')
   assert.match(text, /\/¥72\.00/, 'the daily budget')
-  assert.match(text, /已用 80%/, 'the bar percentage')
+  assert.match(text, /已用 79%/, 'a rounded percentage must not reach the 80% warning early')
   assert.match(text, /剩余 ¥14\.69/, 'what is left')
   assert.match(text, /按最近 3 次完成的真实花费/, 'the estimate names its source')
   assert.match(text, /还能排约/, 'the affordable count is labelled')
@@ -553,7 +819,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
   const bars = nodes(page.tree).filter(node => node.props.className === 'vq-sb')
   assert.equal(bars.length, 1, 'days with no spend have no positive bars')
   assert.equal(bars[0].props.style.height, '100%')
-  assert.match(text, /近 7 日花费/, 'the seven day sparkline is present')
+  assert.match(text, /近 7 日队列花费/, 'the seven day sparkline is present')
   assert.match(text, /合计 ¥3\.02/, 'it sums the finished runs it can see')
 
   assert.match(text, /全部/, 'tab one')
@@ -569,6 +835,84 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.doesNotMatch(text, /undefined/, 'no undefined leaks into the DOM')
   assert.doesNotMatch(text, /NaN/, 'no NaN leaks into the DOM')
   assert.doesNotMatch(text, /session-/, 'session ids are shortened before display')
+})
+
+test('the schedule and spend controls stay above the queue and open their own details', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.nowLocal = '2026-11-19 02:18'
+  data.window.currentValley.secondsRemaining = 6 * 3600 + 12 * 60
+  data.queue.items[1].delivery.deliveredAtLocal = '2026-11-18 07:40'
+  const page = await mount({ respond: () => data })
+  const overview = component(page, 'vq-overview')
+  const footer = nodes(page.tree).find(el => el.type === 'footer' && textOf(el).includes('上次同步'))
+  const order = nodes(page.tree)
+  assert.ok(overview && track(page) && footer)
+  assert.ok(order.indexOf(overview) < order.indexOf(track(page)))
+  assert.ok(order.indexOf(track(page)) < order.indexOf(footer))
+  assert.doesNotMatch(textOf(footer), /价段与花费/)
+  const schedule = component(page, 'vq-window-toggle')
+  assert.ok(nodes(component(page, 'vq-grid')).includes(schedule))
+  assert.match(textOf(schedule), /今日排期.*谷价中/)
+  assert.match(textOf(component(page, 'vq-window-range')), /^00:30 – 08:30.*北京时间$/)
+  assert.match(textOf(component(page, 'vq-window-clock')), /6 小时 12 分/)
+  const usage = component(page, 'vq-usage-toggle')
+  assert.equal(usage.props['aria-label'], '价段与花费')
+  assert.match(textOf(usage), /今日宿主花费.*¥57\.31.*近 7 日队列花费.*¥3\.02/)
+  // Animated digits are separate nodes. Read the amount as one visible string.
+  const balance = () => textOf(component(page, 'vq-balance')).replace(/\s/g, '')
+  assert.equal(balance(), '今日剩余预算¥14.69')
+  for (const [control, region] of [['vq-window-toggle', 'vq-hero'], ['vq-usage-toggle', 'vq-insights']]) {
+    const toggle = () => component(page, control)
+    const panel = () => component(page, region)
+    assert.ok(nodes(component(page, 'vq-overview')).includes(toggle()))
+    assert.equal(toggle().type, 'button')
+    assert.ok(panel().props.id)
+    assert.equal(toggle().props['aria-controls'], panel().props.id)
+    assert.equal(String(toggle().props['aria-expanded']), 'false')
+    assert.equal(panel().props.hidden, true)
+    await page.act(() => toggle().props.onClick({}))
+    assert.equal(String(toggle().props['aria-expanded']), 'true')
+    assert.ok(!panel().props.hidden)
+    assert.ok(track(page))
+    await page.act(() => toggle().props.onClick({}))
+    assert.equal(panel().props.hidden, true)
+  }
+  await page.act(() => clickable(page.tree, '切换为 USD'))
+  await page.act(() => clickable(page.tree, '任务列表'))
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /今日宿主花费.*\$7\.96.*近 7 日队列花费.*\$0\.42/)
+  assert.equal(balance(), '今日剩余预算$2.04')
+  assert.equal(page.calls.length, 1, 'switching views and reading both panels are local')
+})
+
+test('the next window keeps long zone names out of the landscape and available in details', async () => {
+  const timeZone = 'America/Argentina/Buenos_Aires'
+  const window = {
+    ...PAYLOAD.window, timeZone, insideValley: false, currentValley: null,
+    nextValley: { startLocal: '2026-11-20 00:30', endsAtLocal: '2026-11-20 08:30', capacity: 5 },
+  }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
+  assert.match(textOf(component(page, 'vq-window-toggle')), /下次谷价/)
+  assert.match(textOf(component(page, 'vq-window-range')), /明天 00:30 – 08:30/)
+  assert.ok(!textOf(component(page, 'vq-window-toggle')).includes(timeZone))
+  await page.act(() => clickable(page.tree, '今日排期'))
+  assert.ok(textOf(component(page, 'vq-hero')).includes(timeZone))
+})
+
+test('the spend trend follows the same seven local days as the detailed bill', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[1]
+  const day = date => ({ ...item, id: date, delivery: { deliveredAtLocal: date + ' 23:59' }, receipt: { state: 'done', costUsd: 1 } })
+  data.queue.items.push(day('2026-11-12'), day('2026-11-13'))
+  const page = await mount({ locale: 'en-US', respond: () => structuredClone(data) })
+  const curve = () => nodes(component(page, 'vq-trend')).filter(node => node.type === 'path').map(node => node.props.d)
+  const before = curve()
+  assert.ok(before.length)
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /Last 7 days.*\$1\.42/)
+  assert.match(textOf(component(page, 'vq-insights')), /\$1\.42 total/)
+  data.queue.items.at(-1).delivery.deliveredAtLocal = '2026-11-18 23:59'
+  await page.act(() => clickable(page.tree, 'Refresh'))
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /Last 7 days.*\$1\.42/)
+  assert.notDeepEqual(curve(), before, 'the distribution changed even though the total stayed constant')
 })
 
 test('the weekend view groups schedules and lists only holidays through the same day next month', async () => {
@@ -607,6 +951,7 @@ test('the weekend view groups schedules and lists only holidays through the same
   assert.match(textOf(nodes(page.tree).find(node => node.props.className === 'vq-hero')), /全天 · 24 小时/)
   assert.doesNotMatch(page.text(), /00:00\s*–\s*00:00/)
   assert.match(textOf(details), /合计 ¥0\.00 近 7 日暂无花费记录/)
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /近 7 日队列花费.*¥0\.00/)
   assert.match(textOf(details), /最近均花费 ¥0\.25 \/ 个/)
   assert.match(page.text(), /本窗口剩余容量 90 个任务/)
   assert.doesNotMatch(page.text(), /窗口容量上限|286 个任务/)
@@ -715,20 +1060,90 @@ function budgetInput(page) {
   return input.props
 }
 
+test('the seven-day chart charges one session once on its latest delivery date', async () => {
+  const latest = PAYLOAD.queue.items[1]
+  const older = {
+    ...latest, id: 'earlier',
+    delivery: { ...latest.delivery, deliveredAtLocal: '2026-11-18 23:45' },
+  }
+  for (const receipt of [latest.receipt, { state: 'done', sharedCost: true, costUsd: null }]) {
+    const items = [latest, { ...older, receipt }]
+    const page = await mount({ locale: 'en-US', respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items } }) })
+    assert.match(textOf(component(page, 'vq-usage-toggle')), /Last 7 days.*\$0\.42/)
+    const days = nodes(component(page, 'vq-spend-plot')).filter(n => n.props.className === 'vq-day')
+    assert.equal(days[5].props['aria-label'], '2026-11-18 · $0.00')
+    assert.equal(days[6].props['aria-label'], '2026-11-19 · $0.42')
+    assert.ok(component(page, 'vq-trend'))
+  }
+})
+
+test('a shared session without a bill leaves only its latest day incomplete', async () => {
+  const sample = PAYLOAD.queue.items[1]
+  const items = [
+    { ...sample, receipt: { state: 'done', costUsd: null } },
+    { ...sample, id: 'earlier', delivery: { ...sample.delivery, deliveredAtLocal: '2026-11-18 23:45' },
+      receipt: { state: 'done', sharedCost: true, costUsd: null } },
+    { ...sample, id: 'other', delivery: { ...sample.delivery, targetSessionId: 'priced' } },
+  ]
+  const page = await mount({ respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items } }) })
+  const partial = nodes(component(page, 'vq-spend-plot')).filter(n => n.props['data-incomplete'])
+  assert.deepEqual(partial.map(n => n.props['aria-label']), ['2026-11-19 · 已知 ¥3.02'])
+})
+
 test('a missing receipt never turns into a zero or complete seven-day bill', async () => {
-  const missing = { ...PAYLOAD.queue.items[1], id: 'unknown', receipt: { state: 'done', costUsd: null } }
+  const missing = {
+    ...PAYLOAD.queue.items[1], id: 'unknown',
+    delivery: { ...PAYLOAD.queue.items[1].delivery, targetSessionId: 'unpriced' },
+    receipt: { state: 'done', costUsd: null },
+  }
   for (const items of [[missing], [missing, PAYLOAD.queue.items[1]]]) {
     const page = await mount({ respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items } }) })
     const card = nodes(page.tree).find(node => node.props.className === 'vq-chart vq-spend')
     assert.match(textOf(card), items.length === 1 ? /花费暂不可用/ : /已知 ¥3\.02/)
     assert.doesNotMatch(textOf(card), /合计|暂无花费记录/)
+    if (items.length === 1) {
+      assert.match(textOf(card), /部分会话缺少花费记录/)
+      assert.equal(component(page, 'vq-spark'), undefined)
+    } else {
+      const partial = nodes(card).find(node => node.props['data-incomplete'])
+      assert.match(partial.props['aria-label'], /已知 ¥3\.02/)
+    }
+    const summary = component(page, 'vq-usage-toggle')
+    assert.equal(component(page, 'vq-trend'), undefined, 'unknown charges cannot be plotted as zero')
+    assert.match(textOf(summary), items.length === 1 ? /花费暂不可用/ : /已知 ¥3\.02/)
   }
+})
+
+test('reloading missing spend restores the plot without submitting the open budget draft', async () => {
+  const requests = []
+  const page = await mount({ respond: (_call, init) => {
+    requests.push(init)
+    return requests.length === 1 ? { ...PAYLOAD, queue: { ...PAYLOAD.queue, costsUnavailable: true } } : PAYLOAD
+  } })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await slideBudget(page, '59')
+  await page.act(() => clickable(page.tree, '价段与花费'))
+  const insights = () => component(page, 'vq-insights')
+  assert.equal(insights().props.hidden, false)
+  assert.match(textOf(insights()), /花费暂不可用.*重新读取/)
+  assert.equal(component(page, 'vq-spark'), undefined)
+  assert.doesNotMatch(textOf(insights()), /暂无花费记录|合计 ¥0\.00/)
+  await page.act(() => clickable(insights(), '重新读取'))
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].headers['x-valley-refresh'], '1')
+  assert.equal(insights().props.hidden, false)
+  assert.equal(component(page, 'vq-spend-state'), undefined)
+  assert.equal(nodes(insights()).filter(n => n.props.className === 'vq-day').length, 7)
+  assert.match(textOf(insights()), /合计 ¥3\.02/)
+  assert.equal(budgetInput(page).value, '59.00')
+  assert.deepEqual(budgetWrites(page), [])
 })
 
 test('a missing ledger reading preserves the budget and never reports zero spend', async () => {
   const queue = { ...PAYLOAD.queue, summary: { budget: null }, estimate: null }
   const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
   assert.match(page.text(), /读不到今日花费/)
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /今日宿主花费 —/)
   assert.match(page.text(), /\/¥72\.00/)
   assert.doesNotMatch(page.text(), /未设置每日预算|已用 0%|¥0\.00|还能排约|还没有完成过任务/)
   await page.act(() => clickable(page.tree, '修改预算'))
@@ -737,6 +1152,7 @@ test('a missing ledger reading preserves the budget and never reports zero spend
   const window = { ...PAYLOAD.window, policy: { dailyBudgetUsd: 0 } }
   const disabled = await mount({ respond: () => ({ ...PAYLOAD, window, queue }) })
   assert.match(disabled.text(), /未设置每日预算/)
+  assert.match(textOf(component(disabled, 'vq-usage-toggle')), /今日队列花费 ¥3\.02/)
   assert.doesNotMatch(disabled.text(), /读不到今日花费/)
 })
 
@@ -828,11 +1244,31 @@ test('the budget slider edits the draft currency and only writes on save', async
   assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 5 }])
 })
 
+test('Enter saves a valid budget and skips composition, repeats and invalid amounts', async () => {
+  const page = await mount({ storage: new Map([['vq-currency', 'usd']]),
+    respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  const type = value => page.act(() => budgetInput(page).onInput({ target: { value } }))
+  const enter = options => page.act(() => budgetInput(page).onKeyDown({ key: 'Enter', preventDefault() {}, ...options }))
+  await type('-1')
+  await enter()
+  await type('3.45')
+  for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { defaultPrevented: true }]) {
+    await enter(options)
+  }
+  assert.deepEqual(budgetWrites(page), [])
+  await enter()
+  assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 3.45 }])
+})
+
 test('manual USD amounts move the slider without capping the saved budget', async () => {
   const page = await mount({ storage: new Map([['vq-currency', 'usd']]),
     respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
   await page.act(() => clickable(page.tree, '修改预算'))
   assert.equal(Number(budgetRange(page).value), 10)
+  await page.act(() => budgetInput(page).onInput({ target: { value: '49.98' } }))
+  assert.equal(Number(budgetRange(page).value), 50)
+  assert.equal(budgetRange(page)['aria-valuetext'], '$49.98')
   await page.act(() => budgetInput(page).onInput({ target: { value: '42' } }))
   assert.equal(Number(budgetRange(page).value), 42)
   await page.act(() => budgetInput(page).onInput({ target: { value: '123.45' } }))
@@ -908,6 +1344,49 @@ test('budget errors stay beside the field, and Escape cancels without a write', 
   assert.equal(page.calls.filter(c => c.url.endsWith('/budget')).length, 0)
 })
 
+test('expanded completed sessions show their summary once and keep the full model, attachments and diagnostics', async () => {
+  const item = structuredClone(PAYLOAD.queue.items[1])
+  const prompt = '整理本周的接口变更并把兼容性检查结果写入发布说明'
+  const path = 'D:\\demo\\接口清单.md'
+  Object.assign(item, {
+    editTitle: prompt.slice(0, 20) + '...',
+    prompt: prompt + '\n\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\n@"' + path + '"',
+    scheduledAtLocal: item.delivery.deliveredAtLocal,
+    model: 'provider-copy-copy-copy-copy-copy-copy/deepseek-v4.1-flash-1214',
+    permission: 'auto', reasoningEffort: 'high', workspaceTitle: '示例', cwd: 'D:\\demo',
+  })
+  const page = await mountList({ respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items: [item] } }) })
+  await page.act(() => clickable(page.tree, '已结束的会话 1'))
+  const row = () => rowOf(page.tree, '整理本周')
+  await page.act(() => clickable(row(), '详情'))
+  const text = textOf(row())
+  for (const value of [prompt, '会话已结束', '¥3.02', '今天 07:40', path]) {
+    assert.equal(text.split(value).length - 1, 1, value)
+  }
+  assert.doesNotMatch(text, /任务附件（|整理本周.*\.\.\./)
+  assert.match(text, /模型 provider-copy-copy-copy-copy-copy-copy \/ deepseek-v4.1-flash-1214/)
+  assert.match(text, /计划与投递时间 今天 07:40/)
+  assert.match(text, /权限 自动审查 目标会话 xyz/)
+  assert.equal(nodes(row()).filter(n => n.type === 'button' && textOf(n) === '打开会话').length, 1)
+  await page.act(() => clickable(row(), '打开会话'))
+  assert.deepEqual(page.opened, ['session-xyz'])
+  await page.act(() => clickable(row(), '诊断摘要'))
+  assert.ok(component(page, 'vq-diagnostic'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('a custom title, distinct body and delayed delivery stay separate in history', async () => {
+  const item = { ...PAYLOAD.queue.items[1], scheduledAtLocal: '2026-11-19 07:35' }
+  const page = await mountList({ respond: () => ({ ...PAYLOAD, queue: { ...PAYLOAD.queue, items: [item] } }) })
+  await page.act(() => clickable(page.tree, '历史'))
+  const row = () => rowOf(page.tree, '跑测试')
+  await page.act(() => clickable(row(), '详情'))
+  assert.match(textOf(row()), /跑测试.*跑全部测试.*计划时间 今天 07:35 投递时间 今天 07:40/)
+  await page.act(() => clickable(row(), '收起'))
+  assert.doesNotMatch(textOf(row()), /跑全部测试|投递时间/)
+  assert.match(textOf(row()), /今天 07:40 会话已结束 ¥3\.02/)
+})
+
 test('tabs filter the rows and the ended group starts collapsed', async () => {
   const page = await mountList()
 
@@ -973,7 +1452,7 @@ test('the add-task dialog validates, submits and toasts', async () => {
   const sent = page.calls.find(call => call.url.endsWith('/enqueue'))
   assert.ok(sent, 'Enter submits the form')
   assert.equal(sent.method, 'POST')
-  assert.deepEqual(JSON.parse(sent.body), { tasks: [{ prompt: '整理本周进展', title: '写周报' }] })
+  assert.deepEqual(enqueuePayload(sent), { tasks: [{ prompt: '整理本周进展', title: '写周报' }] })
   assert.match(await pageText(page), /已排入|已加入队列/, 'a toast confirms the queue')
 })
 
@@ -993,7 +1472,7 @@ test('a prompt alone is enough, including when the optional name contains only s
     assert.doesNotMatch(page.text(), /请填写任务内容/)
     await page.act(() => field('vq-task-prompt').props.onKeyDown({ key: 'Enter', metaKey: true }))
     const requests = page.calls.filter(call => call.url.endsWith('/enqueue'))
-    assert.deepEqual(requests.map(call => JSON.parse(call.body)), [{ tasks: [{ prompt: '整理周报\n按项目分组' }] }])
+    assert.deepEqual(requests.map(enqueuePayload), [{ tasks: [{ prompt: '整理周报\n按项目分组' }] }])
   }
 })
 
@@ -1014,6 +1493,15 @@ const setTaskField = (page, id, value) => page.act(() => taskControl(page, id).p
 const attachmentNames = page => nodes(page.tree).map(n => n.props['aria-label'])
   .filter(label => label?.startsWith('移除附件 ')).map(label => label.slice('移除附件 '.length))
 
+function assertFilePickerOnly(page, disabled = false) {
+  const section = nodes(page.tree).find(n => n.props.className === 'vq-attachments')
+  const add = nodes(section).find(n => n.type === 'button' && textOf(n) === '添加文件')
+  assert.ok(add)
+  assert.equal(Boolean(add.props.disabled), disabled)
+  assert.doesNotMatch(textOf(section), /填写路径|取消填写/)
+  assert.equal(nodes(section).some(n => n.type === 'input' && n.props.type !== 'file'), false)
+}
+
 async function selectFiles(page, ...names) {
   const picker = taskControl(page, 'vq-task-files')
   assert.equal(picker.props.type, 'file')
@@ -1029,6 +1517,7 @@ test('task attachments keep only distinct paths, require instructions and stay w
   const page = await mount({ respond: call => call.url.endsWith('/enqueue')
     ? { ok: true, result: { scheduledCount: 1 } } : PAYLOAD })
   await page.act(() => clickable(page.tree, '加入任务'))
+  assertFilePickerOnly(page)
   await selectFiles(page, '报告.pdf', '草稿.txt', '图 1.png')
   await selectFiles(page, '报告.pdf')
   await selectFiles(page) // Cancelling the picker leaves prior selections intact.
@@ -1050,7 +1539,7 @@ test('task attachments keep only distinct paths, require instructions and stay w
   const writes = page.calls.filter(c => c.method === 'POST')
   assert.equal(writes.length, 1)
   assert.match(writes[0].url, /\/enqueue$/)
-  const body = JSON.parse(writes[0].body)
+  const body = enqueuePayload(writes[0])
   const instructions = body.tasks[0].prompt
   assert.ok(instructions.startsWith(prompt + '\n'))
   assert.deepEqual(instructions.split('\n').filter(line => line.startsWith('@"')), [
@@ -1066,15 +1555,11 @@ test('task attachments keep only distinct paths, require instructions and stay w
   assert.equal(taskControl(page, 'vq-task-prompt').props.value, '')
 })
 
-test('an unconfirmed path and an oversized UTF-8 task never start a submission', async t => {
-  mockHostPaths(t)
+test('an oversized UTF-8 task keeps its attachments without starting a submission', async t => {
+  mockHostPaths(t, file => '/work/项目/' + file.name)
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))
-  await setTaskField(page, 'vq-task-prompt', '列出差异')
-  await setTaskField(page, 'vq-file-path', '"/work/项目/周 报.md"')
-  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
-  assert.match(page.text(), /请先添加文件/)
-  await page.act(() => clickable(page.tree, '添加'))
+  await selectFiles(page, '周 报.md')
   assert.deepEqual(attachmentNames(page), ['周 报.md'])
   await setTaskField(page, 'vq-task-prompt', '样'.repeat(90_000))
   await page.act(() => clickable(page.tree, '排入队列'))
@@ -1089,6 +1574,9 @@ test('a mixed selection with a missing path never queues a partial set of attach
   await page.act(() => clickable(page.tree, '加入任务'))
   await setTaskField(page, 'vq-task-prompt', 'Read both files')
   await selectFiles(page, 'one.md', 'bad')
+  assertFilePickerOnly(page)
+  assert.match(page.text(), /未能获取文件路径/)
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
   await page.act(() => clickable(page.tree, '排入队列'))
   assert.equal(attachmentNames(page).length, 0)
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
@@ -1097,44 +1585,63 @@ test('a mixed selection with a missing path never queues a partial set of attach
   assert.doesNotMatch(page.text(), /未能获取文件路径/)
 })
 
-test('manual attachments reject fake and relative paths when there is no desktop bridge', async t => {
+test('hosts without a path bridge disable adding attachments and allow ordinary tasks', async t => {
   mockHostPaths(t)
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))
-  await setTaskField(page, 'vq-task-prompt', '读取附件')
-  for (const path of ['C:\\fakepath\\草稿.pdf', 'relative/file.md']) {
-    await setTaskField(page, 'vq-file-path', path)
-    await page.act(() => clickable(page.tree, '添加'))
-    assert.deepEqual(attachmentNames(page), [])
-  }
-  await setTaskField(page, 'vq-file-path', 'E:\\输入 目录\\清单.xlsx')
-  await page.act(() => clickable(page.tree, '添加'))
-  assert.deepEqual(attachmentNames(page), ['清单.xlsx'])
-  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  assertFilePickerOnly(page, true)
+  assert.match(page.text(), /无法提供本地文件路径/)
+  assert.equal(taskControl(page, 'vq-task-files'), undefined)
+  await setTaskField(page, 'vq-task-prompt', '列出差异')
   await page.act(() => clickable(page.tree, '排入队列'))
   const sent = page.calls.find(c => c.url.endsWith('/enqueue'))
-  const instructions = JSON.parse(sent.body).tasks[0].prompt
-  assert.ok(instructions.startsWith('读取附件\n'))
-  assert.ok(instructions.split('\n').includes('@"E:\\输入 目录\\清单.xlsx"'))
-  assert.doesNotMatch(instructions, /fakepath|relative\/file/)
+  assert.equal(JSON.parse(sent.body).tasks[0].prompt, '列出差异')
 })
 
-test('missing or throwing desktop paths cannot fall back to the browser fake path', async t => {
+test('editing without a path bridge still shows and removes existing attachments', async t => {
+  mockHostPaths(t)
+  const snapshot = structuredClone(PAYLOAD)
+  Object.assign(snapshot.queue.items[0], {
+    updatedAt: 'v1',
+    prompt: '写周报\n\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\n@"D:\\资料\\旧附件.pdf"',
+  })
+  const page = await mountList({ respond: call => call.url.endsWith('/retask')
+    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '编辑任务'))
+  assertFilePickerOnly(page, true)
+  assert.deepEqual(attachmentNames(page), ['旧附件.pdf'])
+  await page.act(() => clickable(page.tree, '移除附件 旧附件.pdf'))
+  await page.act(() => clickable(page.tree, '保存修改'))
+  const sent = page.calls.find(c => c.url.endsWith('/retask'))
+  assert.equal(JSON.parse(sent.body).prompt, '写周报')
+})
+
+test('a failed attachment selection can be dismissed without sending invalid paths', async t => {
   mockHostPaths(t, file => {
     if (file.name === '失败.txt') throw new Error('path unavailable')
+    if (file.name === '虚拟.txt') return 'C:\\fakepath\\虚拟.txt'
+    if (file.name === '相对.txt') return 'relative/file.md'
+    if (file.name === '可读取.txt') return 'D:\\文档\\可读取.txt'
     return ''
   })
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))
-  for (const name of ['空值.txt', '失败.txt']) {
+  await setTaskField(page, 'vq-task-prompt', '读取附件')
+  await selectFiles(page, '可读取.txt')
+  for (const name of ['空值.txt', '失败.txt', '虚拟.txt', '相对.txt']) {
     await selectFiles(page, name)
-    assert.deepEqual(attachmentNames(page), [])
+    assert.match(page.text(), /未能获取文件路径/)
+    assert.deepEqual(attachmentNames(page), ['可读取.txt'])
   }
-  if (!taskControl(page, 'vq-file-path')) await page.act(() => clickable(page.tree, '填写路径'))
-  await setTaskField(page, 'vq-file-path', 'D:\\文档\\可读取.txt')
-  await page.act(() => clickable(page.tree, '添加'))
-  assert.deepEqual(attachmentNames(page), ['可读取.txt'])
+  await page.act(() => clickable(page.tree, '忽略本次文件选择'))
+  assert.doesNotMatch(page.text(), /未能获取文件路径/)
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const sent = page.calls.find(c => c.url.endsWith('/enqueue'))
+  const instructions = JSON.parse(sent.body).tasks[0].prompt
+  assert.deepEqual(instructions.split('\n').filter(line => line.startsWith('@"')), ['@"D:\\文档\\可读取.txt"'])
 })
 
 test('a queue refusal preserves both the task and its attachment for retry', async t => {
@@ -1143,9 +1650,6 @@ test('a queue refusal preserves both the task and its attachment for retry', asy
     ? { ok: false, result: { code: 'queue_full' } } : PAYLOAD })
   await page.act(() => clickable(page.tree, '加入任务'))
   await setTaskField(page, 'vq-task-prompt', '写摘要')
-  await page.act(() => clickable(page.tree, '填写路径'))
-  await setTaskField(page, 'vq-file-path', 'D:\\资料\\说明.md')
-  await page.act(() => clickable(page.tree, '添加'))
   await selectFiles(page, '说明.md')
   assert.deepEqual(attachmentNames(page), ['说明.md'])
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
@@ -1182,11 +1686,13 @@ test('editing attachments preserves ordinary @ references and the independent ne
   assert.match(textOf(row()), /附件\.pdf/)
   const edit = () => page.act(() => clickable(row(), '编辑任务'))
   await edit()
+  assertFilePickerOnly(page)
   assert.equal(taskControl(page, 'vq-task-prompt').props.value, original)
   assert.deepEqual(attachmentNames(page), ['附件.pdf'])
   await page.act(() => clickable(page.tree, '移除附件 附件.pdf'))
   await selectFiles(page, '取消的选择.png')
   await page.act(() => clickable(page.tree, '取消'))
+  await page.act(() => clickable(page.tree, '放弃修改'))
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
   await edit()
   assert.deepEqual(attachmentNames(page), ['附件.pdf'])
@@ -1232,7 +1738,7 @@ test('IME confirmation leaves the draft intact, then Ctrl+Enter sends the select
   await page.act(() => prompt().props.onKeyDown({ key: 'Enter', ctrlKey: true }))
   const enqueued = page.calls.filter(call => call.url.endsWith('/enqueue'))
   assert.equal(enqueued.length, 1)
-  assert.deepEqual(JSON.parse(enqueued[0].body), {
+  assert.deepEqual(enqueuePayload(enqueued[0]), {
     tasks: [{ title: '写周报', prompt: '整理本周进展', model: 'workbuddy/glm-5.4', permission: 'read-only' }],
   })
 })
@@ -1280,7 +1786,7 @@ test('a picked workspace travels with the task', async () => {
 
   const sent = page.calls.find(call => call.url.endsWith('/enqueue'))
   assert.ok(sent)
-  assert.deepEqual(JSON.parse(sent.body), {
+  assert.deepEqual(enqueuePayload(sent), {
     tasks: [{ prompt: '整理本周进展', title: '写周报' }],
     workspaceId: 'ws-1',
     cwd: 'O:\\示例工程\\插件',
@@ -1685,15 +2191,32 @@ test('the palette starts on Island and follows the saved choice across locales',
   assert.equal(page.storage.get('vq-palette'), 'sunset')
 })
 
-test('the dashboard and add dialog share the selected scenery without duplicate gradient IDs', async () => {
+test('the dashboard and add dialog share the selected canvas scenery and independent SVG fallbacks', async () => {
   const page = await mount({ storage: new Map([['vq-palette', 'sunset'], ['vq-theme', 'dark']]) })
   const check = (kind, count) => {
     const art = nodes(page.tree).filter(node => node.props['data-scene'])
     assert.equal(art.length, count)
+    const trend = component(page, 'vq-trend')
+    assert.equal(trend.type, 'svg')
+    const panorama = component(page, 'vq-panorama')
+    assert.equal(panorama.props['aria-hidden'], 'true')
+    assert.ok(nodes(component(page, 'vq-wallet')).includes(panorama))
+    assert.equal(nodes(panorama).filter(n => n.type === 'canvas').length, 1)
+    assert.equal(nodes(page.tree).filter(n => n.type === 'canvas').length, count + 1)
+    assert.equal(trend.props.viewBox, kind === 'island' ? '0 0 300 50' : '0 0 300 64')
+    assert.ok(nodes(component(page, 'vq-overview')).includes(trend))
+    assert.doesNotMatch(JSON.stringify(trend.props), /NaN|Infinity/)
+    assert.match(textOf(component(page, 'vq-usage-toggle')), /¥57\.31.*¥3\.02/)
     const ids = []
     for (const node of art) {
       assert.equal(node.props['data-scene'], kind)
       assert.equal(node.props['aria-hidden'], 'true')
+      const canvases = nodes(node).filter(child => child.type === 'canvas')
+      assert.equal(canvases.length, 1)
+      assert.equal(canvases[0].props['data-mode'], page.tree.props['data-theme'])
+      assert.equal(canvases[0].props.className, 'vq-landscape')
+      assert.equal(canvases[0].props.key, 'landscape', 'keep the canvas when the fallback layer count changes')
+      assert.ok(nodes(node).some(child => child.type === 'svg'), 'offline fallback when canvas is unavailable')
       for (const child of nodes(node)) {
         if (child.props.id) ids.push(child.props.id)
         assert.notEqual(child.type, 'image', 'the scenes do not load artwork from the network')
@@ -1712,7 +2235,7 @@ test('the dashboard and add dialog share the selected scenery without duplicate 
   assert.deepEqual(dark[0].map(([, fill]) => fill), ['var(--distant)', 'var(--hills)', 'var(--near-hills)'])
   await page.act(() => clickable(page.tree, '切换到浅色主题'))
   check('sunset', 2)
-  assert.deepEqual(ridges(), dark, 'the sun and all three ridges share one scene across modes')
+  assert.deepEqual(ridges(), dark, 'the SVG fallback retains its contours across modes')
   const requests = page.calls.length
   for (const [name, scene] of [['极光', 'aurora'], ['海岛', 'island']]) {
     await page.act(() => clickable(page.tree, name))
@@ -1813,10 +2336,10 @@ test('the compact summary keeps slot time separate from the window and preserves
   assert.match(textOf(hero), /现在加入，预计开始 今天 12:00/)
   assert.match(page.text(), /峰价表不可用，暂用插件配置/)
   assert.doesNotMatch(page.text(), /没有谷价时段可排/)
-  const details = nodes(page.tree).find(el => el.type === 'details' && el.props.className === 'vq-insights')
+  const details = nodes(page.tree).find(el => el.type === 'section' && el.props.className === 'vq-insights')
   assert.match(textOf(details), /价段与花费/)
   assert.match(textOf(details), /今日价段分布/)
-  assert.match(textOf(details), /近 7 日花费/)
+  assert.match(textOf(details), /近 7 日队列花费/)
 })
 
 test('the theme toggle persists and the refresh spins then toasts', async () => {
@@ -2046,7 +2569,7 @@ test('the pending view has its own empty state', async () => {
   const page = await mountList({ respond: () => live })
   await page.act(() => clickable(page.tree, '未执行'))
   assert.match(page.text(), /没有未执行的任务/)
-  assert.match(page.text(), /现在加入的任务会排在最近的谷价窗口/)
+  assert.match(page.text(), /最近有空位的谷价时段，按排期错峰启动/)
 
   await page.act(() => clickable(page.tree, '历史'))
   assert.match(page.text(), /跑测试/, 'the ended tab still lists its row')
@@ -2075,7 +2598,7 @@ test('the English task form also leaves out queue rank and accepts an unnamed ta
   await page.act(() => prompt.props.onInput({ target: { value: 'Run the tests' } }))
   await page.act(() => clickable(page.tree, 'Queue task'))
   const request = page.calls.find(call => call.url.endsWith('/enqueue'))
-  assert.deepEqual(JSON.parse(request.body), { tasks: [{ prompt: 'Run the tests' }] })
+  assert.deepEqual(enqueuePayload(request), { tasks: [{ prompt: 'Run the tests' }] })
 })
 
 test('errors from the host become readable text', async () => {
@@ -2107,6 +2630,8 @@ test('errors from the host become readable text', async () => {
 
 test('an English host prices in dollars without being asked', async () => {
   const page = await mount({ locale: 'en-US' })
+  assert.match(textOf(component(page, 'vq-window-toggle')), /Today’s schedule.*00:30 – 08:30/)
+  assert.match(textOf(component(page, 'vq-usage-toggle')), /\$7\.96.*Last 7 days.*\$0\.42/)
   assert.match(page.text(), /\$7\.96/, 'the price band reads in USD')
   assert.match(page.text(), /\/\$10\.00/, 'and the budget it is measured against')
   assert.doesNotMatch(page.text(), /¥/, 'no stray yuan sign')
@@ -2217,16 +2742,163 @@ test('session summary separates delivery, running, stopped and unconfirmed tasks
   assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
 })
 
+test('a missing session joins the ended group after sync and leaves if it starts running', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[1]
+  data.queue.items = [item]
+  item.receipt = { state: 'notFound', costUsd: 0.0625 }
+  item.delivery.deliveredAt = '2026-11-19T00:09:30Z'
+  data.window.nowUtc = '2026-11-19T00:10:00Z'
+  const page = await mountList({ respond: () => structuredClone(data) })
+  const row = () => textOf(rowOf(page.tree, '跑测试'))
+  assert.match(row(), /等待响应/)
+  assert.doesNotMatch(page.text(), /已结束的会话/)
+  data.window.nowUtc = '2026-11-19T00:11:00Z'
+  await sendSnapshot(page)
+  assert.match(page.text(), /已结束的会话 1/)
+  assert.doesNotMatch(page.text(), /跑测试/)
+  await page.act(() => clickable(page.tree, '已结束的会话 1'))
+  assert.match(row(), /未找到会话.*¥0\.45/)
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '详情'))
+  assert.match(row(), /已投递.*无法核实执行结果/)
+  assert.doesNotMatch(row(), /状态未知|会话已结束|打开会话|核对并重排/)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  const english = await mount({ locale: 'en-US', respond: () => data })
+  assert.doesNotMatch(textOf(track(english)), /跑测试|Session not found/)
+  await english.act(() => clickable(english.tree, 'History'))
+  const englishRow = rowOf(english.tree, '跑测试')
+  assert.match(textOf(englishRow), /Session not found/)
+  assert.doesNotMatch(textOf(englishRow), /Open session|State unknown|Requeue/)
+  item.receipt.state = 'running'
+  await sendSnapshot(page)
+  assert.match(row(), /执行中.*打开会话/)
+  assert.doesNotMatch(page.text(), /已结束的会话/)
+})
+
+test('ended and missing sessions share a group but keep separate filters and unresolved rows stay visible', async () => {
+  const data = structuredClone(PAYLOAD)
+  const done = data.queue.items[1]
+  const gone = { ...done, id: 'gone', title: '已删除实例', receipt: { state: 'notFound' } }
+  data.queue.items = [
+    done, gone,
+    { ...gone, id: 'unknown', title: '暂时读不到', receipt: { state: 'unknown' } },
+    { ...gone, id: 'active', title: '仍在执行', executionActive: true },
+  ]
+  const page = await mountList({ respond: () => data })
+  const band = () => nodes(page.tree).find(n => n.props.className === 'vq-activity')
+  assert.match(textOf(band()), /待核对 1 执行中 1 会话已结束 1 未找到会话 1/)
+  assert.match(page.text(), /已结束的会话 2/)
+  assert.doesNotMatch(page.text(), /跑测试|已删除实例/)
+  assert.match(textOf(rowOf(page.tree, '暂时读不到')), /状态未知/)
+  assert.match(textOf(rowOf(page.tree, '仍在执行')), /执行中/)
+  await page.act(() => clickable(page.tree, '已结束的会话 2'))
+  const group = nodes(page.tree).find(n => n.props.id === 'vq-ended-rows')
+  assert.match(textOf(rowOf(group, '跑测试')), /会话已结束/)
+  assert.match(textOf(rowOf(group, '已删除实例')), /未找到会话/)
+  await page.act(() => clickable(page.tree, '已结束的会话 2'))
+  await page.act(() => clickable(band(), '未找到会话'))
+  assert.match(page.text(), /已删除实例/)
+  assert.doesNotMatch(page.text(), /跑测试|已结束的会话|暂时读不到|仍在执行/)
+  await page.act(() => clickable(band(), '会话已结束'))
+  assert.match(page.text(), /跑测试/)
+  assert.doesNotMatch(page.text(), /已删除实例/)
+})
+
+test('budget warnings use the exact thresholds and distinguish a capped balance from missing data', async () => {
+  for (const [spentTodayUsd, level, pct] of [
+    [7.99, '', 79], [8, 'high', 80], [9.999, 'high', 99], [10, 'limit', 100], [12, 'limit', 100], [null, ''],
+  ]) {
+    const data = structuredClone(PAYLOAD)
+    data.queue.summary.budget.spentTodayUsd = spentTodayUsd
+    const page = await mount({ respond: () => data })
+    const control = component(page, 'vq-balance')
+    assert.equal(control.props['data-budget'], level)
+    if (level) assert.match(textOf(control), level === 'limit' ? /已达限额/ : /已用 (80|99)%/)
+    const bar = nodes(page.tree).find(n => n.props.role === 'progressbar')
+    assert.equal(bar?.props['aria-valuenow'], pct)
+    if (bar) assert.equal(bar.props['aria-label'], '已用 ' + pct + '%')
+  }
+})
+
+test('budget cards and the task dialog distinguish a sub-cent balance from an exhausted cap', async () => {
+  for (const [locale, currency, symbol, amount] of [['zh-CN', 'cny', '¥', '72.00'], ['en-US', 'usd', '$', '10.00']]) {
+    const data = structuredClone(PAYLOAD)
+    Object.assign(data.queue.summary.budget, { spentTodayUsd: 9.9999, remainingUsd: 0.0001 })
+    const page = await mount({ locale, storage: new Map([['vq-currency', currency]]), respond: () => data })
+    const small = '<' + symbol + '0.01'
+    assert.ok(textOf(component(page, 'vq-balance')).includes(small))
+    assert.ok(textOf(component(page, 'vq-usage-toggle')).includes('<' + symbol + amount))
+    assert.ok(textOf(component(page, 'vq-budget vq-stat')).includes(small))
+    await page.act(() => clickable(page.tree, locale === 'zh-CN' ? '加入任务' : 'Add task'))
+    assert.ok(textOf(nodes(page.tree).find(n => n.props.role === 'dialog')).includes(small))
+  }
+})
+
+test('a persistent budget uses the original amount to reject a stale editor and preserves its draft', async () => {
+  const snapshot = structuredClone(PAYLOAD)
+  snapshot.window.budgetPersistent = true
+  const page = await mount({ respond: call => call.url.endsWith('/budget')
+    ? { ok: false, result: { code: 'budget_changed' } } : snapshot })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  const input = () => nodes(page.tree).find(n => n.props.id === 'vq-budget-daily')
+  await page.act(() => input().props.onInput({ target: { value: '36' } }))
+  await page.act(() => clickable(page.tree, '保存'))
+  assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 5, expectedDailyBudgetUsd: 10 }])
+  assert.match(page.text(), /预算已在别处更改/)
+  assert.equal(input().props.value, '36')
+})
+
+test('motion and notification preferences keep independent values without changing the queue', async () => {
+  const storage = new Map()
+  const page = await mount({ storage })
+  for (const [label, level] of [['简化', 'simple'], ['关闭', 'off'], ['完整', 'full']]) {
+    await page.act(() => clickable(component(page, 'vq-motion-options'), label))
+    assert.equal(page.tree.props['data-motion'], level)
+    assert.equal(storage.get('vq-motion'), level)
+  }
+  const controls = () => nodes(page.tree).filter(node => node.props.role === 'switch')
+  assert.equal(controls().length, 5)
+  await page.act(() => controls()[1].props.onChange({ target: { checked: false } }))
+  assert.deepEqual(controls().map(node => node.props.checked), [true, false, true, true, false])
+  await page.act(() => controls()[4].props.onChange({ target: { checked: true } }))
+  assert.match(page.text(), /无法开启桌面通知/)
+  assert.equal(JSON.parse(storage.get('vq-alerts')).failed, false)
+  assert.ok(!page.calls.some(call => call.method === 'POST'))
+})
+
+test('task alerts follow transitions once, honor opt-outs and omit private task content', async () => {
+  const snapshot = structuredClone(PAYLOAD)
+  snapshot.queue.items[1].receipt.state = 'running'
+  const page = await mountList({ respond: () => structuredClone(snapshot) })
+  const sent = []
+  window.Notification = class {
+    static permission = 'granted'
+    constructor(title, fields) { sent.push([title, fields.body]) }
+  }
+  const set = (label, checked) => page.act(() => byAria(page.tree, label).props.onChange({ target: { checked } }))
+  await set('桌面通知', true)
+  await set('执行异常', false)
+  for (const state of ['waiting', 'running', 'failed', 'running', 'completed', 'completed']) {
+    snapshot.queue.costsUnavailable = state === 'waiting'
+    snapshot.queue.items[1].receipt.state = state
+    await page.act(() => clickable(page.tree, '刷新'))
+    await page.settle()
+  }
+  assert.deepEqual(sent.map(row => row[1]), ['1 项任务 · 等待用户响应', '1 项任务 · 已完成'])
+  await set('桌面通知', false)
+  page.dispose()
+})
+
 test('progressive loading does not classify a late session read as an exception', async () => {
   const stream = panelStream()
   const page = await mountList({ respond: () => stream.response })
-  assert.doesNotMatch(page.text(), /待核对/)
+  assert.doesNotMatch(textOf(component(page, 'vq-card vq-queue')), /待核对/)
   assert.doesNotMatch(page.text(), /已结束的会话 1/)
   assert.match(textOf(rowOf(page.tree, '跑测试')), /读取中/)
   await page.act(() => { stream.choices(); stream.costs(); stream.close() })
   await page.act(() => clickable(page.tree, '已结束的会话 1'))
   assert.match(textOf(rowOf(page.tree, '跑测试')), /会话已结束/)
-  assert.doesNotMatch(page.text(), /待核对/)
+  assert.doesNotMatch(textOf(component(page, 'vq-card vq-queue')), /待核对/)
 })
 
 test('risk review requires manual confirmation, sends only one replacement and never removes the record', async () => {
@@ -2590,7 +3262,7 @@ test('the model picker follows route capabilities and saves only the model and e
     return structuredClone(state)
   } })
   await page.act(() => clickable(page.tree, '加入任务'))
-  await page.act(() => byAria(page.tree, '工作区').props.onChange({ target: { value: state.workspaces[0].path } }))
+  await page.act(() => byAria(component(page, 'vq-dialog'), '工作区').props.onChange({ target: { value: state.workspaces[0].path } }))
   await page.act(() => clickable(page.tree, '执行身份'))
   const select = label => nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === label)
   assert.equal(pickThinking(page, '默认 · 高').props['aria-pressed'], 'true')
@@ -2746,6 +3418,246 @@ function timelinePayload() {
     { ...live, id: 'schedule-9', title: '明天实例', scheduledAtLocal: '2026-11-20 00:16:03' })
   return data
 }
+
+function followupPayload(state = 'done') {
+  const data = structuredClone(PAYLOAD)
+  const delivery = data.queue.items[1]
+  delivery.sessionId = 'prepared-session'
+  delivery.receipt.state = state
+  delivery.delivery.deliveredAt = '2026-11-18T23:40:00.000Z'
+  data.window.pricingKey = 'policy-1'
+  return data
+}
+
+test('history schedules a follow-up on the delivered session with its own files and preserves the new-task draft', async t => {
+  mockHostPaths(t, file => '/project/' + file.name)
+  const data = followupPayload()
+  const page = await mountList({ respond: call => call.method === 'POST'
+    ? { ok: true, result: { mode: 'valley', id: 'later', scheduledAtLocal: '2026-11-19 12:00' } } : data })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', '原有草稿')
+  await page.act(() => clickable(page.tree, '取消'))
+  await page.act(() => clickable(page.tree, '历史'))
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+  const dialog = () => component(page, 'vq-dialog')
+  assert.match(textOf(dialog()), /追加任务.*目标会话 xyz.*追加到 跑测试.*谷价追加.*立即追加/)
+  assert.doesNotMatch(textOf(dialog()), /新建工作区|跟随宿主|准备新的会话/)
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '')
+  await page.act(() => clickable(dialog(), '排入队列'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props['aria-invalid'], 'true')
+  await setTaskField(page, 'vq-task-name', '复查')
+  await setTaskField(page, 'vq-task-prompt', '接着复查结果')
+  await selectFiles(page, '报告.txt')
+  await page.act(() => clickable(dialog(), '排入队列'))
+  const posts = page.calls.filter(call => call.method === 'POST')
+  assert.equal(posts.length, 1)
+  assert.ok(posts[0].url.endsWith('/followup'))
+  const { requestId, prompt, ...body } = JSON.parse(posts[0].body)
+  assert.match(requestId, /^[a-zA-Z0-9_-]{12,96}$/)
+  assert.match(prompt, /接着复查结果.*任务附件.*报告\.txt/s)
+  assert.deepEqual(body, { id: 'schedule-2', sessionId: 'session-xyz', mode: 'valley',
+    title: '复查', expectedPricing: 'policy-1', deliveredAt: data.queue.items[1].delivery.deliveredAt })
+  assert.match(page.text(), /已安排在.*12:00.*追加任务/)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '原有草稿')
+  assert.deepEqual(attachmentNames(page), [])
+})
+
+test('the timeline inspector queues an immediate follow-up once without an identity or workspace override', async () => {
+  const data = followupPayload('running')
+  const page = await mount({ respond: call => call.method === 'POST'
+    ? { ok: true, result: { mode: 'now', accepted: true } } : data })
+  await page.act(() => clickable(track(page), '跑测试'))
+  await page.act(() => clickable(inspect(page), '追加任务'))
+  await page.act(() => clickable(page.tree, '立即追加'))
+  assert.equal(taskControl(page, 'vq-task-name'), undefined)
+  assert.match(page.text(), /可能产生峰价费用/)
+  await setTaskField(page, 'vq-task-prompt', '继续')
+  await page.act(() => {
+    clickable(page.tree, '立即发送')
+    clickable(page.tree, '立即发送')
+  })
+  const posts = page.calls.filter(call => call.method === 'POST')
+  assert.equal(posts.length, 1)
+  const { requestId, ...body } = JSON.parse(posts[0].body)
+  assert.deepEqual(body, { id: 'schedule-2', sessionId: 'session-xyz', mode: 'now',
+    prompt: '继续', deliveredAt: data.queue.items[1].delivery.deliveredAt })
+  assert.match(page.text(), /原会话已接收追加任务/)
+})
+
+test('follow-ups require a live delivery and stop on a changed session or an uncertain send', async () => {
+  const data = followupPayload('notFound')
+  const page = await mountList({ respond: call => call.method === 'POST'
+    ? { ok: false, result: { code: 'followup_uncertain' } } : structuredClone(data) })
+  assert.doesNotMatch(textOf(rowOf(page.tree, '写周报')), /追加任务/)
+  await page.act(() => clickable(page.tree, '历史'))
+  assert.doesNotMatch(textOf(rowOf(page.tree, '跑测试')), /追加任务/)
+  data.queue.items[1].receipt = { state: 'pending', sharedCost: true }
+  await sendSnapshot(page)
+  assert.match(textOf(rowOf(page.tree, '跑测试')), /共享账单/)
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+  await setTaskField(page, 'vq-task-prompt', '后续')
+  data.queue.items[1].delivery.targetSessionId = 'different'
+  await sendSnapshot(page)
+  assert.match(page.text(), /原投递记录已变化/)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  await page.act(() => clickable(component(page, 'vq-dialog'), '取消'))
+  await page.act(() => clickable(page.tree, '放弃修改'))
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+  await setTaskField(page, 'vq-task-prompt', '新消息')
+  await page.act(() => clickable(page.tree, '立即追加'))
+  await page.act(() => clickable(page.tree, '立即发送'))
+  assert.match(page.text(), /未能确认提交结果/)
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '新消息')
+  await page.act(() => clickable(page.tree, '立即发送'))
+  assert.equal(page.calls.filter(call => call.method === 'POST').length, 1)
+})
+
+test('off-peak follow-ups keep text editing but cannot change the original session identity', async () => {
+  const data = followupPayload()
+  Object.assign(data.queue.items[0], { followup: true, sessionId: 'session-xyz', editTitle: '二次检查' })
+  const page = await mountList({ respond: () => data })
+  const row = () => rowOf(page.tree, '二次检查')
+  await page.act(() => clickable(row(), '详情'))
+  assert.match(textOf(row()), /↪ 二次检查.*追加到 xyz.*编辑任务/)
+  assert.doesNotMatch(textOf(row()), /改模型／权限|追加任务/)
+})
+
+// Reuse keyed nodes across host reads, with synthetic positions in rendered
+// order. The motion tests observe animation requests rather than elapsed time.
+function motionPanel() {
+  const events = []
+  const element = target => ({
+    dataset: {},
+    animate(frames, { id }) { events.push([id, target]); return {} },
+    toggleAttribute() {},
+  })
+  let keyed = new Map()
+  return {
+    events,
+    panel(tree) {
+      const entries = nodes(tree)
+      const rows = entries.filter(n => n.props.className === 'vq-line' || n.props.className === 'vq-now' ||
+        (n.props['data-id'] && n.props.className?.startsWith('vq-trow')))
+      const next = new Map()
+      rows.forEach(({ props }, index) => {
+        const id = props['data-id']
+        const name = id || 'now'
+        const row = keyed.get(name) ?? {
+          ...element(name),
+          classList: { contains: value => props.className === value },
+        }
+        row.querySelector = selector => {
+          if (selector === '.vq-sweep' && !nodes(props.children).some(n => n.props.className === 'vq-sweep')) return null
+          return selector.startsWith('.vq-node') && props.className !== 'vq-line' ? null : element(name)
+        }
+        row.dataset = { id, kind: props['data-kind'] }
+        row.offsetTop = index * 60
+        next.set(name, row)
+      })
+      keyed = next
+      const balance = entries.find(n => n.props.className === 'vq-balance')
+      const value = nodes(balance).find(n => n.type === 'strong')
+      const amount = value && textOf(value).replace(/\s/g, '')
+      const digits = Array.from(amount?.replace(/\D/g, '') || '', (textContent, i) => ({ ...element(i), textContent }))
+      const scene = { dataset: { scene: tree.props['data-palette'] }, querySelector: element }
+      const money = { textContent: amount, querySelector: () => digits[0], querySelectorAll: () => digits }
+      return {
+        ...element('panel'), getClientRects: () => [{}], querySelectorAll: () => [...next.values()],
+        querySelector: selector => selector.includes('balance') ? money : scene,
+      }
+    },
+  }
+}
+
+test('motion follows added and retimed tasks, the clock and confirmed running state exactly once', async () => {
+  const data = timelinePayload()
+  const { panel, events } = motionPanel()
+  const page = await mount({ panel, respond: () => structuredClone(data) })
+  assert.deepEqual(events, [])
+  const added = { ...data.queue.items[0], id: 'new', scheduledAtLocal: '2026-11-19 08:20' }
+  data.queue.items.push(added)
+  await sendSnapshot(page)
+  assert.deepEqual(events.filter(([name]) => name === 'vq-add'), [['vq-add', 'new']])
+  assert.ok(events.some(([name, id]) => name === 'vq-move' && id === 'schedule-1'))
+  events.length = 0
+  added.scheduledAtLocal = '2026-11-19 12:20'
+  await sendSnapshot(page)
+  assert.ok(events.some(([name, id]) => name === 'vq-move' && id === 'new'))
+  assert.deepEqual(events.filter(([name]) => name === 'vq-highlight'), [['vq-highlight', 'new']])
+  events.length = 0
+  data.window.nowLocal = '2026-11-19 12:11'
+  data.window.nowUtc = '2026-11-19T04:11:00Z'
+  const first = data.queue.items[0]
+  first.status = 'ended'
+  first.delivery = { deliveredAtLocal: '2026-11-19 12:10' }
+  first.receipt = { state: 'pending' }
+  await sendSnapshot(page)
+  assert.ok(events.some(([name, id]) => name === 'vq-move' && id === 'now'))
+  assert.equal(events.some(([name]) => name === 'vq-running' || name === 'vq-ping'), false)
+  events.length = 0
+  first.receipt.state = 'running'
+  await sendSnapshot(page)
+  assert.deepEqual(events.splice(0), [['vq-running', first.id], ['vq-sweep', first.id], ['vq-ping', first.id]])
+  await sendSnapshot(page)
+  await page.act(() => clickable(page.tree, '任务列表'))
+  await page.act(() => clickable(page.tree, '时间线'))
+  assert.deepEqual(events, [])
+})
+
+test('list edges sweep once on a confirmed start and stay still on expansion, refresh or reduced motion', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[1]
+  item.receipt = { state: 'pending' }
+  const { panel, events } = motionPanel()
+  const page = await mountList({ panel, respond: () => structuredClone(data) })
+  assert.deepEqual(events, [])
+  item.receipt.state = 'running'
+  await sendSnapshot(page)
+  const sweep = component(page, 'vq-sweep')
+  assert.equal(sweep.props['aria-hidden'], true)
+  assert.deepEqual(events.splice(0), [['vq-running', item.id], ['vq-sweep', item.id]])
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '详情'))
+  await sendSnapshot(page)
+  assert.deepEqual(events, [])
+  window.matchMedia = () => ({ matches: true })
+  data.queue.items[0].executionActive = true
+  await sendSnapshot(page)
+  assert.match(textOf(rowOf(page.tree, '写周报')), /执行中/)
+  assert.deepEqual(events, [])
+})
+
+test('valley opening and comparable budget digits animate only on a visible change', async () => {
+  const data = timelinePayload()
+  data.window.insideValley = false
+  const { panel, events } = motionPanel()
+  const storage = new Map([['vq-currency', 'usd']])
+  const page = await mount({ panel, storage, respond: () => structuredClone(data) })
+  data.window.insideValley = true
+  data.queue.summary.budget.remainingUsd = 2.03
+  await sendSnapshot(page)
+  assert.deepEqual(events.splice(0).map(([name, id]) => name === 'vq-balance' ? id : name),
+    [2, 'vq-glow', 'vq-waves', 'vq-reflection'])
+  await sendSnapshot(page)
+  data.window.nowLocal = '2026-11-20 00:01'
+  data.queue.summary.budget.remainingUsd = 10
+  await sendSnapshot(page)
+  assert.equal(events.some(([name]) => name === 'vq-balance' || name === 'vq-glow'), false)
+  events.length = 0
+  document.visibilityState = 'hidden'
+  data.window.insideValley = false
+  data.queue.summary.budget.remainingUsd = 9
+  await sendSnapshot(page)
+  document.visibilityState = 'visible'
+  window.matchMedia = () => ({ matches: true })
+  data.window.insideValley = true
+  data.queue.summary.budget.remainingUsd = 8
+  data.queue.items.push({ ...data.queue.items[0], id: 'quiet' })
+  await sendSnapshot(page)
+  assert.deepEqual(events, [])
+  assert.ok(nodes(track(page)).some(n => n.props['data-id'] === 'quiet'))
+})
 
 test('timeline is the fresh default, orders local days and keeps running sessions out of the done group', async () => {
   const page = await mount({ respond: () => timelinePayload() })
@@ -2918,4 +3830,304 @@ test('uncertain enqueue outcomes preserve the draft and block button and keyboar
     await page.act(() => clickable(page.tree, '加入任务'))
     assert.equal(prompt().props.value, 'keep this draft')
   }
+})
+
+function enqueuePayload(call) {
+  const { requestId, ...body } = JSON.parse(call.body)
+  assert.match(requestId, /^[a-zA-Z0-9_-]{12,96}$/)
+  return body
+}
+
+test('an unfinished workspace blocks the main action and both keyboard shortcuts', async () => {
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'new workspace only')
+  await page.act(() => clickable(page.tree, '新建工作区'))
+  await setTaskField(page, 'vq-ws-path', 'O:\\projects\\test')
+  const submit = () => nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '排入队列')
+  assert.match(page.text(), /请先创建并选用工作区/)
+  assert.equal(submit().props.disabled, true)
+  await page.act(() => submit().props.onClick())
+  await page.act(() => taskControl(page, 'vq-task-name').props.onKeyDown({ key: 'Enter' }))
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  await page.act(() => clickable(component(page, 'vq-ws-new'), '取消'))
+  assert.equal(submit().props.disabled, false)
+})
+
+test('an in-flight enqueue locks the composition, identity and workspace, then recovers from refusal', async () => {
+  let finish
+  const page = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? new Promise(resolve => { finish = resolve }) : PAYLOAD })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'submit once')
+  await page.act(() => clickable(page.tree, '执行身份'))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const dialog = () => component(page, 'vq-dialog')
+  assert.equal(dialog().props['aria-busy'], true)
+  for (const id of ['vq-task-name', 'vq-task-prompt']) assert.equal(taskControl(page, id).props.readOnly, true)
+  assert.match(textOf(dialog()), /正在加入/)
+  const fields = nodes(dialog()).filter(n => n.type === 'select')
+  assert.ok(fields.length >= 3 && fields.every(n => n.props.disabled))
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 1)
+  await page.act(() => finish({ ok: false, result: { code: 'queue_full' } }))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.readOnly, false)
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'submit once')
+})
+
+test('Escape and backdrop clicks protect unsaved edits and follow-ups', async () => {
+  const data = followupPayload()
+  const page = await mountList({ respond: () => structuredClone(data) })
+  const row = () => rowOf(page.tree, '写周报')
+  const overlay = () => component(page, 'vq-overlay')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '编辑任务'))
+  await setTaskField(page, 'vq-task-prompt', 'editing')
+  await page.act(() => overlay().props.onKeyDown({ key: 'Escape' }))
+  await page.act(() => clickable(page.tree, '继续编辑'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'editing')
+  await page.act(() => clickable(component(page, 'vq-dialog'), '取消'))
+  await page.act(() => clickable(page.tree, '放弃修改'))
+  await page.act(() => clickable(page.tree, '历史'))
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+  await setTaskField(page, 'vq-task-prompt', 'follow up')
+  await page.act(() => overlay().props.onMouseDown({ target: overlay(), currentTarget: overlay() }))
+  assert.match(page.text(), /有尚未保存的修改/)
+  await page.act(() => overlay().props.onKeyDown({ key: 'Escape' }))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'follow up')
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('a lost response keeps its review lock and exact request ID across panel visits', async () => {
+  for (const followup of [false, true]) {
+    const data = followupPayload()
+    let attempts = 0
+    const page = await mountList({ respond: call => {
+      if (call.method !== 'POST') return structuredClone(data)
+      if (++attempts === 1) throw new Error('response dropped')
+      return { ok: true, result: followup ? { mode: 'now', accepted: true } : { scheduledCount: 1 } }
+    } })
+    const open = async () => {
+      if (!followup) return page.act(() => clickable(page.tree, '加入任务'))
+      await page.act(() => clickable(page.tree, '历史'))
+      await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+    }
+    await open()
+    if (followup) await page.act(() => clickable(page.tree, '立即追加'))
+    await setTaskField(page, 'vq-task-prompt', 'only once')
+    const send = () => page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+    await send()
+    await page.act(() => component(page, 'vq-overlay').props.onKeyDown({ key: 'Escape' }))
+    await page.reopen()
+    await open()
+    assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'only once')
+    assert.equal(taskControl(page, 'vq-task-prompt').props.readOnly, true)
+    await send()
+    assert.equal(attempts, 1)
+    await page.act(() => clickable(page.tree, '已核对，未提交'))
+    await send()
+    const writes = page.calls.filter(call => call.method === 'POST')
+    assert.equal(writes.length, 2)
+    assert.equal(writes[0].body, writes[1].body)
+  }
+})
+
+test('duplicate is editable and inherits task files and workspace without replacing the independent draft', async t => {
+  mockHostPaths(t, file => 'D:\\files\\' + file.name)
+  const payload = structuredClone(PAYLOAD)
+  const item = payload.queue.items[0]
+  Object.assign(item, {
+    cwd: payload.workspaces[0].path, workspaceId: 'ws-1', reasoningEffort: 'high',
+    prompt: '整理本周进展\n\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\n@"D:\\files\\报告.txt"',
+  })
+  const page = await mountList({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: true, result: { scheduledCount: 1 } } : payload })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'independent draft')
+  await page.act(() => clickable(page.tree, '取消'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '复制任务'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '整理本周进展')
+  assert.equal(taskControl(page, 'vq-task-name').props.value, '写周报')
+  assert.deepEqual(attachmentNames(page), ['报告.txt'])
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  await setTaskField(page, 'vq-task-name', '补充')
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const sent = page.calls.find(call => call.url.endsWith('/enqueue'))
+  assert.deepEqual(enqueuePayload(sent), {
+    tasks: [{ title: '补充', prompt: item.prompt, model: item.model, permission: item.permission, reasoningEffort: 'high' }],
+    cwd: item.cwd, workspaceId: 'ws-1',
+  })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'independent draft')
+  assert.deepEqual(attachmentNames(page), [])
+})
+
+test('duplicate of a missing workspace will never silently target the default folder', async () => {
+  const payload = structuredClone(PAYLOAD)
+  Object.assign(payload.queue.items[0], { workspaceMissing: true, cwd: null })
+  const page = await mountList({ respond: () => payload })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '复制任务'))
+  assert.match(page.text(), /工作区已变更/)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  await page.act(() => nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === '工作区')
+    .props.onChange({ target: { value: payload.workspaces[0].path } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(enqueuePayload(page.calls.find(call => call.url.endsWith('/enqueue'))).workspaceId, 'ws-1')
+})
+
+test('file checks detect missing, unreadable and moved files and revalidate just before submission', async t => {
+  mockHostPaths(t, file => 'D:\\资料\\' + file.name)
+  let unavailable = false
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/check-files')) {
+      const { paths } = JSON.parse(call.body)
+      assert.doesNotMatch(call.body, /private contents/)
+      return { ok: true, results: paths.map(name => name.endsWith('缺失.pdf') ? 'missing' :
+        unavailable || name.endsWith('拒绝.txt') ? 'unreadable' : 'ok') }
+    }
+    if (call.url.endsWith('/enqueue')) return { ok: true, result: { scheduledCount: 1 } }
+    return { ...PAYLOAD, canCheckFiles: true }
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'read')
+  await selectFiles(page, '缺失.pdf', '拒绝.txt')
+  assert.match(page.text(), /文件不存在或已移动/)
+  assert.match(page.text(), /无法读取文件/)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  await page.act(() => clickable(page.tree, '重新选择附件 缺失.pdf'))
+  await selectFiles(page, '新文件.pdf')
+  assert.deepEqual(attachmentNames(page), ['新文件.pdf', '拒绝.txt'])
+  await page.act(() => clickable(page.tree, '移除附件 拒绝.txt'))
+  unavailable = true
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  assert.match(page.text(), /无法读取文件/)
+  unavailable = false
+  await page.act(() => clickable(page.tree, '重新检查'))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const submitted = page.calls.find(call => call.url.endsWith('/enqueue'))
+  assert.match(submitted.body, /新文件\.pdf/)
+  assert.doesNotMatch(submitted.body, /拒绝|缺失|private contents/)
+})
+
+test('task search reveals folded history, matches content and workspaces, and follows both views', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.queue.items[0].workspaceTitle = 'Project Delta'
+  const page = await mount({ respond: () => structuredClone(data) })
+  const search = value => page.act(() => byAria(page.tree, '搜索任务').props.onChange({ target: { value } }))
+  await search('  全部测试 ')
+  assert.match(textOf(track(page)), /跑测试/)
+  assert.doesNotMatch(textOf(track(page)), /写周报/)
+  await page.act(() => clickable(page.tree, '任务列表'))
+  assert.ok(rowOf(page.tree, '跑测试'))
+  await search('delta')
+  assert.ok(rowOf(page.tree, '写周报'))
+  await search('WORK')
+  assert.ok(rowOf(page.tree, '写周报'))
+  await search('跑测试')
+  assert.ok(rowOf(page.tree, '跑测试'))
+  await page.act(() => clickable(page.tree, '未执行'))
+  assert.match(page.text(), /没有匹配的任务/)
+  assert.ok(component(page, 'vq-empty-art'))
+  await page.act(() => clickable(page.tree, '清除搜索'))
+  assert.ok(rowOf(page.tree, '写周报'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  assert.doesNotMatch(JSON.stringify([...page.storage]), /delta|全部测试/i)
+})
+
+function historySnapshot() {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[1]
+  item.delivery.deliveredAt = '2026-11-18T23:40:00Z'
+  item.updatedAt = 'v1'
+  for (const state of ['failed', 'running', 'waiting', 'pending', 'unknown']) {
+    data.queue.items.push({
+      ...item, id: state, title: state, receipt: { state }, delivery: { ...item.delivery, targetSessionId: state },
+    })
+  }
+  return data
+}
+
+test('history archive is local, reversible and never conceals running or unverified sessions', async () => {
+  const data = historySnapshot()
+  const storage = new Map()
+  const page = await mountList({ storage, respond: () => structuredClone(data) })
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  await click('多选')
+  for (const name of ['running', 'waiting', 'pending', 'unknown']) {
+    assert.equal(byAria(page.tree, '选择记录 · ' + name).props.disabled, true)
+  }
+  await click('全选可选项')
+  assert.match(page.text(), /已选 2 项/)
+  await click('归档')
+  assert.match(page.text(), /花费统计不变/)
+  assert.equal(storage.has('vq-history-archive-v1'), false)
+  await click('确认归档')
+  assert.doesNotMatch(page.text(), /跑测试/)
+  assert.match(page.text(), /已归档 2/)
+  assert.doesNotMatch(storage.get('vq-history-archive-v1'), /session-xyz|跑测试|全部测试/)
+  await page.reopen()
+  await click('已归档')
+  assert.ok(rowOf(page.tree, '跑测试'))
+  data.queue.items[1].receipt.state = 'running'
+  await sendSnapshot(page)
+  assert.doesNotMatch(page.text(), /跑测试/)
+  await click('全部')
+  assert.ok(rowOf(page.tree, '跑测试'))
+  await click('已归档')
+  await click('多选')
+  await click('全选可选项')
+  await click('恢复')
+  await click('确认恢复')
+  assert.ok(rowOf(page.tree, 'failed'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('bulk history deletion requires a fresh selection and reports partial removal without sending cancellation ids', async () => {
+  const data = historySnapshot()
+  const page = await mountList({ respond: call => {
+    if (call.url.endsWith('/cancel')) {
+      data.queue.items.splice(1, 1)
+      return { ok: true, result: { deleted: ['schedule-2'], skipped: [{ id: 'failed' }] } }
+    }
+    return structuredClone(data)
+  } })
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  await click('多选')
+  await click('全选可选项')
+  await click('删除记录')
+  assert.match(page.text(), /永久删除 2 条历史记录/)
+  data.queue.items[1].updatedAt = 'v2'
+  await sendSnapshot(page)
+  assert.doesNotMatch(page.text(), /确认删除/)
+  assert.match(page.text(), /请重新选择/)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+  await click('全选可选项')
+  await click('删除记录')
+  await click('确认删除')
+  const writes = page.calls.filter(c => c.method === 'POST')
+  assert.equal(writes.length, 1)
+  const body = JSON.parse(writes[0].body)
+  assert.deepEqual(Object.keys(body), ['history'])
+  assert.deepEqual(body.history.map(entry => entry.id), ['schedule-2', 'failed'])
+  assert.equal(body.history[0].updatedAt, 'v2')
+  assert.match(page.text(), /已删除 1 条，另有 1 条/)
+  assert.ok(rowOf(page.tree, 'failed'))
+  assert.doesNotMatch(page.text(), /跑测试/)
+})
+
+test('history archive reports blocked local storage without moving the selected rows', async () => {
+  const page = await mountList()
+  window.localStorage.setItem = () => { throw new Error('storage disabled') }
+  for (const label of ['历史', '多选', '全选可选项', '归档', '确认归档']) {
+    await page.act(() => clickable(page.tree, label))
+  }
+  assert.match(page.text(), /无法保存本机归档/)
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
 })

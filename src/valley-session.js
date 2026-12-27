@@ -23,6 +23,8 @@
  * still queue and run tasks.
  */
 
+import { once } from 'node:events'
+
 /** A ledger sample can be reused. A session may change on every poll. */
 const BILLING_TTL_MS = 20_000
 
@@ -203,43 +205,171 @@ export function readPermissionCatalog(ctx) {
   }
 }
 
-/** Read the already listed session headers without activating a session. */
-export async function readSessionIndex(ctx) {
-  const sessions = new Map()
+/** @typedef {{running: boolean | null, blank: boolean | null, cwd?: string, pending?: boolean, waiting?: boolean, notFound?: boolean,
+ * outcome?: 'completed'|'failed', endedAt?: number}} SessionEntry */
+
+function sessionState(session, deliveredAt) {
+  if (session?.notFound) return 'notFound'
+  if (session?.waiting) return 'waiting'
+  if (session?.running === true) return 'running'
+  if (session?.blank === true || session?.pending) return 'pending'
+  if (session?.outcome) {
+    if (session.endedAt != null && session.endedAt < Date.parse(deliveredAt)) return 'pending'
+    return session.outcome
+  }
+  if (session?.running === false && session.blank === false) return 'done'
+  return 'unknown'
+}
+
+// Only an explicit terminal reason is a result. Inspect a bounded tail of an
+// already loaded Session, never open an old conversation to read its messages.
+function turnOutcome(events) {
+  const event = events?.findLast?.(row => row.type === 'turn/end' || row.type === 'turn/start')
+  if (event?.type !== 'turn/end') return
+  const reason = event.data?.reason?.kind
+  const outcome = reason === 'completed' ? 'completed'
+    : ['error', 'aborted', 'max-tokens', 'blocked', 'interrupted'].includes(reason) ? 'failed' : null
+  if (outcome && Number.isFinite(event.time)) return { outcome, endedAt: event.time }
+}
+
+function sessionHeader(item) {
+  const status = item.status ?? item.state
+  const active = ['running', 'agent-busy', 'busy'].includes(status)
+  const blank = item.blank ?? item.projections?.values?.sessionListMetadata?.blank
+  return {
+    running: typeof item.running === 'boolean' ? item.running : active ? true : status === 'idle' ? false : null,
+    blank: typeof blank === 'boolean' ? blank : null,
+    ...(Array.isArray(item.queue) && item.queue.length ? { pending: true } : {}),
+    ...(item.pendingInput?.length || status === 'input-required' ? { waiting: true } : {}),
+    ...(['failed', 'error', 'completed'].includes(status) ? { outcome: status === 'completed' ? 'completed' : 'failed' } : {}),
+    ...(typeof item.cwd === 'string' && item.cwd ? { cwd: item.cwd } : {}),
+  }
+}
+
+// state() is passive. Its active flag means an Agent is attached, even when
+// idle. Neither a nonempty event log nor a charge proves a turn has started.
+async function lookupSession(ctx, controller, sessionId, listed, signal) {
+  let state
   try {
-    const controller = ctx?.get?.('sessionController')
+    state = await controller.state({ sessionId }, signal)
+  } catch (error) {
+    if (error?.code === 'session/not-found' && !listed?.running) return { ...listed, running: null, blank: null, notFound: true }
+    return
+  }
+  if (!state || signal.aborted) return
+  const entry = sessionHeader(state)
+  entry.running ??= listed?.running ?? null
+  entry.blank ??= listed?.blank ?? null
+  if (listed?.cwd) entry.cwd = listed.cwd
+  if (!entry.outcome && listed?.outcome && !entry.running) {
+    entry.outcome = listed.outcome
+    entry.endedAt = listed.endedAt
+  }
+  if (state.cursor === -1 && entry.blank === null) entry.blank = true
+  if (entry.running === false && sessionState(entry) === 'unknown') {
+    // DSH's passive state omits blankness. Read just the list projection
+    // from a temporary observation, without opening or resuming the session.
+    let observation
+    try {
+      observation = await ctx.get('sessionQuery')?.observeSession?.(sessionId, { signal })
+      const blank = observation?.projections?.values?.sessionListMetadata?.blank
+      if (typeof blank === 'boolean') entry.blank = blank
+    } catch {
+      // An idle session with no turn metadata is still inconclusive.
+    } finally {
+      observation?.[Symbol.dispose]?.()
+    }
+  }
+  return entry
+}
+
+/**
+ * Read headers once and resolve only incomplete deliveries, newest first.
+ * @param {object} ctx - Host context.
+ * @param {string[]} [deliveredIds] - Delivered Session ids, oldest first.
+ * @param {Set<string>} [checkQueue] - A reused Session can have a queued next turn even after it stopped.
+ * @returns {Promise<Map<string, SessionEntry>>}
+ */
+export async function readSessionIndex(ctx, deliveredIds = [], checkQueue = new Set()) {
+  const sessions = new Map()
+  let controller
+  try {
+    controller = ctx?.get?.('sessionController')
+  } catch {
+    return sessions
+  }
+  const probe = deliveredIds.length > 0 && typeof controller?.state === 'function'
+  // Stay inside the panel's four-second deadline even if a Host ignores abort.
+  const deadline = AbortSignal.timeout(3800)
+  try {
     if (typeof controller?.list === 'function') {
-      const page = await controller.list({}, AbortSignal.timeout(3800))
+      const signal = probe ? AbortSignal.timeout(2800) : deadline
+      const page = await Promise.race([controller.list({}, signal), once(signal, 'abort').then(() => null)])
       const items = [page?.items, page?.sessions, page?.data?.items, page?.data?.sessions, page].find(Array.isArray)
       for (const item of items ?? []) {
         const id = item?.sessionId ?? item?.id
         if (typeof id !== 'string' || id === '') continue
-        const status = item.status ?? item.state
-        const active = ['running', 'agent-busy', 'busy'].includes(status)
-        const entry = {
-          running: typeof item.running === 'boolean' ? item.running : active ? true : status === 'idle' ? false : null,
-          blank: typeof item.blank === 'boolean' ? item.blank : null,
-        }
-        if (typeof item.cwd === 'string' && item.cwd) entry.cwd = item.cwd
-        sessions.set(id, entry)
+        sessions.set(id, sessionHeader(item))
       }
     }
   } catch {
-    // Optional Host services may fail during lookup as well as during a read.
+    // A failed list need not hide independently readable sessions.
   }
+  const delivered = [...new Set(deliveredIds)]
+  for (const id of delivered) {
+    const entry = sessions.get(id)
+    if (sessionState(entry) !== 'done') continue
+    try {
+      const live = ctx.get('sessions')?.get?.(id)
+      if (Number.isSafeInteger(live?.seq) && live.seq > 0)
+        Object.assign(entry, turnOutcome(live.snapshotEvents(Math.max(0, live.seq - 8), live.seq)))
+    } catch {
+      // Older hosts may only offer a list summary. Keep the neutral ended label.
+    }
+  }
+  if (!probe || deadline.aborted) return sessions
+  // A running Agent can be blocked on an approval or a user question.
+  const ids = delivered.filter(id => {
+    const state = sessionState(sessions.get(id))
+    return state === 'unknown' || state === 'running' ||
+      (checkQueue.has(id) && ['done', 'completed', 'failed'].includes(state))
+  })
+  // A failed or timed-out follow-up probe must not allow bulk removal
+  // solely because an older turn has ended.
+  const previous = new Map()
+  for (const id of ids) {
+    if (!checkQueue.has(id) || !sessions.has(id) || sessions.get(id).running) continue
+    const listed = sessions.get(id)
+    previous.set(id, listed)
+    sessions.set(id, { running: null, blank: null, cwd: listed.cwd })
+  }
+  if (!ids.length) return sessions
+  const worker = async () => {
+    while (ids.length && !deadline.aborted) {
+      const id = ids.pop()
+      try {
+        const entry = await lookupSession(ctx, controller, id, previous.get(id) ?? sessions.get(id), deadline)
+        if (entry && !deadline.aborted) sessions.set(id, entry)
+      } catch {
+        // A malformed response or a failed lease release affects only this id.
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(ids.length, 4) }, worker)
+  await Promise.race([Promise.all(workers), once(deadline, 'abort')])
   return sessions
 }
 
 /**
  * Take one snapshot of Session state and Session billing.
  *
- * Two Host reads serve every receipt in the queue: the Session list says which
+ * Two bulk reads serve the queue: the Session list says which
  * Sessions are working, and the cost meter's recent-Session ranking says what
  * each one cost. Doing it this way keeps a fifty-row panel from issuing fifty
  * billing calls.
  * @param {object} ctx - Host context.
  * @param {{sessionIndex?: Promise<Map>, freshBilling?: boolean}} [options] - Share a single live list per request.
- * @returns {Promise<{sessions: Map<string, {running: boolean | null, blank: boolean | null, cwd?: string}>,
+ * @returns {Promise<{sessions: Map<string, SessionEntry>,
  *   billing: Map<string, {costUsd: number | null, apiCostUsd: number | null}>}>}
  */
 export async function readSessionTraces(ctx, { sessionIndex = readSessionIndex(ctx), freshBilling = false } = {}) {
@@ -284,24 +414,17 @@ export async function readSessionTraces(ctx, { sessionIndex = readSessionIndex(c
  * stopped working, which is all the Host can say without reading the transcript.
  * @param {object} traces - Snapshot from {@link readSessionTraces}.
  * @param {unknown} sessionId - Session the Host delivered the task into.
- * @returns {{state: 'running' | 'pending' | 'done' | 'unknown', costUsd: number | null,
+ * @param {string} [deliveredAt] - Do not attribute a past turn to a fresh follow-up.
+ * @returns {{state: 'running' | 'waiting' | 'pending' | 'done' | 'failed' | 'completed' | 'notFound' | 'unknown', costUsd: number | null,
  *   apiCostUsd: number | null} | null} Null when the Host knows nothing at all.
  */
-export function receiptFor(traces, sessionId) {
+export function receiptFor(traces, sessionId, deliveredAt) {
   if (typeof sessionId !== 'string' || sessionId === '') return null
   const session = traces?.sessions?.get(sessionId)
   const money = traces?.billing?.get(sessionId)
   if (session === undefined && money === undefined) return null
-  let state = 'unknown'
-  if (session !== undefined) {
-    if (session.running === true) state = 'running'
-    // Delivered but nothing has consumed the prompt yet: the task is still
-    // waiting for its Session to pick the message up, not finished.
-    else if (session.blank === true) state = 'pending'
-    else if (session.running === false && session.blank === false) state = 'done'
-  }
   return {
-    state,
+    state: sessionState(session, deliveredAt),
     costUsd: money?.costUsd ?? null,
     apiCostUsd: money?.apiCostUsd ?? null,
   }
@@ -331,40 +454,50 @@ export const RUN_SAMPLE_LIMIT = 5
  * @returns {{costUsd: number, samples: number} | null} Null when no task has cost anything yet.
  */
 export function averageTaskCost(traces, sessionIds, limit = RUN_SAMPLE_LIMIT) {
-  const prices = []
-  for (const id of sessionIds) {
+  // The meter bills an entire session. Use its last delivery when choosing
+  // the most recent samples, even when several tasks reused that session.
+  const keep = Number.isFinite(limit) ? Math.max(1, Math.round(limit)) : Infinity
+  const recent = []
+  for (const id of new Set(Array.from(sessionIds).reverse())) {
     // A live or unstarted session may already have a partial bill. Older
     // sessions can disappear from the Host list while their bills remain.
     const session = traces?.sessions?.get(id)
-    if (session?.running || session?.blank) continue
+    if (session?.running || session?.blank || session?.pending || session?.waiting || session?.outcome === 'failed') continue
     const cost = traces?.billing?.get(id)?.costUsd
     if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) continue
-    prices.push(cost)
+    recent.push(cost)
+    if (recent.length === keep) break
   }
-  const keep = Number.isFinite(limit) ? Math.max(1, Math.round(limit)) : prices.length
-  const recent = prices.length > keep ? prices.slice(prices.length - keep) : prices
   if (recent.length === 0) return null
-  const total = recent.reduce((sum, cost) => sum + cost, 0)
+  const total = recent.reduceRight((sum, cost) => sum + cost, 0)
   return { costUsd: total / recent.length, samples: recent.length }
 }
 
 /**
- * Collect the Sessions that already received one of these tasks.
+ * Pick the latest actual delivery per session, independent of schedule order.
  *
  * A fired task keeps only the Host delivery receipt, so `targetSessionId` is the
  * one durable pointer from a queue entry to the work it caused.
- * @param {ReadonlyArray<{lastDelivery?: {targetSessionId?: unknown, deliveredAt?: string}}>} tasks - Queue entries.
- * @returns {string[]} Session ids, oldest delivery first. Ties retain the Host order.
+ * @param {ReadonlyArray<object>} tasks - Host schedules or projected queue rows.
+ * @returns {Map<string, {task: object, at: number}>} Bill owners keyed by session id.
  */
-export function deliveredSessionIds(tasks) {
-  const deliveries = []
+export function latestSessionDeliveries(tasks) {
+  const latest = new Map()
   for (const task of Array.isArray(tasks) ? tasks : []) {
-    const delivery = task?.lastDelivery
-    const id = delivery?.targetSessionId
+    const id = task?.delivery?.targetSessionId || task?.lastDelivery?.targetSessionId
     if (typeof id !== 'string' || id === '') continue
-    deliveries.push({ id, at: Date.parse(delivery.deliveredAt) || 0 })
+    const at = Date.parse(task.delivery?.deliveredAt ?? task.lastDelivery?.deliveredAt) || 0
+    if (latest.get(id)?.at > at) continue
+    // A tie goes to the last occurrence in the host's stable order.
+    latest.delete(id)
+    latest.set(id, { task, at })
   }
-  return deliveries.sort((a, b) => a.at - b.at).map(entry => entry.id)
+  return latest
+}
+
+/** Distinct session ids, oldest final delivery first. */
+export function deliveredSessionIds(tasks) {
+  return [...latestSessionDeliveries(tasks)].sort((a, b) => a[1].at - b[1].at).map(([id]) => id)
 }
 
 /** Read one error as text without letting a non-Error escape. */

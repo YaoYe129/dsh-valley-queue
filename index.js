@@ -1,6 +1,7 @@
 /**
  * Valley queue — arm user-approved tasks as durable Host scheduled tasks that
- * fire at the next off-peak model-price window, each in a fresh Session.
+ * fire at the next off-peak model-price window. A follow-up uses the
+ * original delivery's Session, while ordinary tasks start a fresh one.
  *
  * The plugin owns no daemon or separate queue. Every scheduled task becomes a
  * one-shot `at` task in `ctx.schedule`, so it survives a Host restart and shows
@@ -8,6 +9,7 @@
  * configured prefix so `valley_queue` can list the queue without extra state.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { createHash } from 'node:crypto'
 import { readRestarts, restartFile, samePause, waitingOnce, writeRestarts } from './src/valley-restart.js'
 import {
   clockText, continuousValleyEnd, formatLocal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
@@ -17,8 +19,10 @@ import {
   planAroundClaims, planResume, queueSummary, queuedTasks,
 } from './src/valley-queue.js'
 import { valleyWindowsFromPeak } from './src/valley-peak.js'
+import { checkFollowupSession, sendFollowup } from './src/valley-followup.js'
+import { checkAttachments, readProfileBudget, writeProfileBudget } from './src/valley-panel.js'
 import {
-  applyTaskPin, averageTaskCost, deliveredSessionIds, modelLabel, parseModelRef, prepareTaskSession,
+  applyTaskPin, averageTaskCost, deliveredSessionIds, latestSessionDeliveries, modelLabel, parseModelRef, prepareTaskSession,
   readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace, workspaceDetails,
 } from './src/valley-session.js'
 
@@ -45,6 +49,7 @@ const MAX_TITLE_LENGTH = 120
 
 /** The live config survives price refreshes and belongs to just one plugin instance. */
 const budgetOverrides = new WeakMap()
+const panelBudgets = new WeakMap()
 
 // Tool calls, panel requests and automatic repair share a Host schedule. Read
 // its current occupancy only after the previous write has finished, even if
@@ -65,7 +70,11 @@ function serializeWrite(owner, operation) {
  * @returns {{dailyBudgetUsd: number}}
  */
 function effectiveBudget(config) {
-  return { dailyBudgetUsd: budgetOverrides.get(config) ?? config.dailyBudgetUsd }
+  return { dailyBudgetUsd: budgetOverrides.get(config) ?? panelBudgets.get(config)?.amount ?? config.dailyBudgetUsd }
+}
+
+function budgetSnapshotChanged(config, budget) {
+  return panelBudgets.get(config)?.failed || (budget && budget.dailyBudgetUsd !== effectiveBudget(config).dailyBudgetUsd)
 }
 
 /** Fallback configuration, in the user's own time zone for DeepSeek off-peak pricing. */
@@ -137,9 +146,11 @@ function dailyTally(config, nowMs, listed) {
 }
 
 /** Preview and enqueue must use the same daily count, even after a cancellation. */
-function checkAdmission(config, tasks, batchSize, nowMs, budget) {
+function checkAdmission(config, tasks, batchSize, nowMs, budget, immediate = false) {
+  if (budgetSnapshotChanged(config, budget)) return { code: 'budget_unavailable' }
   return admissionRefusal({
-    config: { ...config, ...effectiveBudget(config) }, tasks, batchSize, nowMs, budget,
+    config: { ...config, ...effectiveBudget(config), maxQueued: immediate ? Infinity : config.maxQueued },
+    tasks, batchSize, nowMs, budget,
     createdToday: config.maxTasksPerDay > 0 ? dailyTally(config, nowMs, tasks).count : undefined,
   })
 }
@@ -770,14 +781,24 @@ function windowInfo(config, nowMs, claimed = []) {
  */
 const PIN_OPEN = ' ·['
 const PIN_CLOSE = ']'
+// A leading arrow is ordinary user text in 0.15.1. Store the continuation's
+// type in the reserved pin slot instead. It survives text edits and restarts.
+const FOLLOWUP_TAG = PIN_OPEN + '↪' + PIN_CLOSE
+
+function followupPrefix(task, config) {
+  if (task.target?.kind !== 'session' || !parsePin(task.title).followup) return null
+  return ownershipPrefixes(config).sort((a, b) => b.length - a.length)
+    .find(prefix => task.title?.startsWith(prefix)) ?? null
+}
 const PIN_SEP = ' · '
 
 /**
  * Render the pin tag for a task, or the empty string when nothing is pinned.
- * @param {{model?: string | null, reasoningEffort?: string, permission?: string | null} | null} pin - Pinned settings.
+ * @param {{model?: string | null, reasoningEffort?: string, permission?: string | null, followup?: boolean} | null} pin - Pinned settings.
  * @returns {string} Tag to append to the task title.
  */
 function pinTag(pin) {
+  if (pin?.followup) return FOLLOWUP_TAG
   const parts = []
   if (typeof pin?.model === 'string' && pin.model !== '') parts.push(pin.model)
   if (typeof pin?.permission === 'string' && pin.permission !== '') parts.push(pin.permission)
@@ -796,11 +817,14 @@ function pinTag(pin) {
  * `provider/model` form before they write a tag, so a tag that carries one part
  * without a slash can only have come from a permission preset.
  * @param {unknown} title - Task title as the Host stores it.
- * @returns {{title: string, model: string | null, permission: string | null}}
+ * @returns {{title: string, model: string | null, permission: string | null, followup?: boolean}}
  */
 function parsePin(title) {
   const text = typeof title === 'string' ? title : ''
   const trimmed = text.trimEnd()
+  if (trimmed.endsWith(FOLLOWUP_TAG)) {
+    return { title: trimmed.slice(0, -FOLLOWUP_TAG.length), model: null, permission: null, followup: true }
+  }
   if (!trimmed.endsWith(PIN_CLOSE)) return { title: text, model: null, permission: null }
 
   // Only the last closing bracket can finish a pin. Find the first opener
@@ -850,6 +874,80 @@ function setModelDefaults(config, selection) {
   }
 }
 
+function panelAmount(raw) {
+  const value = raw?.panelBudgetUsd
+  return Number.isFinite(value) && value >= 0 ? value : null
+}
+
+// The row default, the saved sidebar value and a temporary valley_budget
+// override are independent. A blank sidebar field returns to the row default.
+function bindPanelBudget(config, raw, restart) {
+  const configured = panelAmount(raw)
+  const state = { amount: configured, configured, file: null, failed: raw?.panelBudgetUsd != null && configured === null }
+  panelBudgets.set(config, state)
+  if (!restart) return
+  const file = restart.replace(/\.json$/, '.budget.json')
+  try {
+    const prior = readProfileBudget(file)
+    // Keep using the same storage if a Host upgrade adds the editor.
+    if (prior !== undefined || !defaultsEditor(config)) state.file = file
+    if (prior !== undefined) {
+      state.lastStored = state.amount = prior
+      state.failed = false
+    }
+  } catch {
+    // Never silently resume unlimited admission after losing a saved cap.
+    state.file = file
+    state.failed = true
+  }
+}
+
+async function savePanelBudget(config, tool, body) {
+  const daily = body?.dailyBudgetUsd
+  if (daily !== null && (!Number.isFinite(daily) || daily < 0)) return { code: 'invalid_input' }
+  const state = panelBudgets.get(config)
+  const target = defaultsEditor(config)
+  if (body?.expectedDailyBudgetUsd !== undefined && body.expectedDailyBudgetUsd !== effectiveBudget(config).dailyBudgetUsd) {
+    return { code: 'budget_changed' }
+  }
+  if (!state || (!state.file && !target)) {
+    return { ...await tool.execute({ dailyBudgetUsd: daily }), persistent: false }
+  }
+  let conflict = false
+  const before = state.amount
+  try {
+    if (state.file) {
+      if (!state.failed) {
+        const stored = readProfileBudget(state.file)
+        if (stored !== state.lastStored) {
+          state.lastStored = stored
+          state.amount = stored === undefined ? state.configured : stored
+          return { code: 'budget_changed' }
+        }
+      }
+      await writeProfileBudget(state.file, daily)
+      state.lastStored = daily
+    } else {
+      await target.editor.edit(target.entry, current => {
+        if (panelAmount(current) !== before || resolveConfig(current).dailyBudgetUsd !== config.dailyBudgetUsd) {
+          conflict = true
+          throw new Error('queue budget changed')
+        }
+        const next = { ...current }
+        if (daily === null) delete next.panelBudgetUsd
+        else next.panelBudgetUsd = daily
+        return next
+      })
+    }
+  } catch {
+    return { code: conflict ? 'budget_changed' : 'budget_save_failed' }
+  }
+  state.amount = daily
+  state.failed = false
+  budgetOverrides.delete(config)
+  return { ...effectiveBudget(config), persistent: true }
+}
+
 // An edit of either queue default should not restart the scheduler, lose an
 // in-memory budget override or re-run startup repair on existing reservations.
 function bindModelDefaults(owner, config, raw) {
@@ -858,12 +956,18 @@ function bindModelDefaults(owner, config, raw) {
     const rest = { ...value }
     delete rest.defaultModel
     delete rest.defaultReasoningEffort
+    delete rest.panelBudgetUsd
     return rest
   }
   const original = otherSettings(raw)
   owner.on?.('internal/update', (candidate, next) => {
     if (!isDeepStrictEqual(otherSettings(candidate), original)) return next()
     setModelDefaults(config, resolveConfig(candidate))
+    const budget = panelBudgets.get(config)
+    if (budget && !budget.file) {
+      budget.amount = panelAmount(candidate)
+      budget.failed = candidate?.panelBudgetUsd != null && budget.amount === null
+    }
   })
 }
 
@@ -936,7 +1040,7 @@ function validPinTitle(title, prefix, pin) {
   const parsed = parsePin(title)
   return title.startsWith(prefix) && title.length <= MAX_TITLE_LENGTH &&
     parsed.model === (pin.model || null) && parsed.permission === (pin.permission || null) &&
-    parsed.reasoningEffort === (pin.reasoningEffort || undefined) &&
+    parsed.reasoningEffort === (pin.reasoningEffort || undefined) && parsed.followup === pin.followup &&
     parsed.title.startsWith(prefix) && title === parsed.title + pinTag(pin)
 }
 
@@ -982,6 +1086,11 @@ function renderJson(_args, value) {
   return [{ type: 'text', text: JSON.stringify(value) }]
 }
 
+function todayCost(state) {
+  const spent = state?.today?.cost
+  return Number.isFinite(spent) && spent >= 0 ? spent : null
+}
+
 /**
  * Read the optional `costMeter` service for today's spend and a per-task
  * estimate.
@@ -998,19 +1107,28 @@ function renderJson(_args, value) {
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
  * @param {ReadonlyArray<object>} [tasks] - Queued tasks, for their delivered Sessions.
  * @param {Promise<object>} [sample] - Shared receipt lookup for this response only.
+ * @param {boolean} [preferLocal] - Use the local ledger for automatic panel reads.
  * @returns {Promise<{spentTodayUsd: number, dailyBudgetUsd: number, remainingUsd: number,
  *   averageRunCostUsd: number | null, runSamples: number,
  *   affordableTasks: number | null} | null>} Budget snapshot, or null when unavailable or disabled.
  */
-async function readBudget(ctx, config, tasks = [], sample) {
+async function readBudget(ctx, config, tasks = [], sample, preferLocal = false) {
   const eff = effectiveBudget(config)
   if (!(eff.dailyBudgetUsd > 0)) return null
   try {
     const costMeter = ctx.get?.('costMeter')
-    if (costMeter === undefined || typeof costMeter.getState !== 'function') return null
-    const state = await costMeter.getState()
-    const spent = state?.today?.cost
-    if (!Number.isFinite(spent) || spent < 0) return null
+    let local = null
+    if (preferLocal) {
+      // Both methods refresh the same daily ledger. The local one leaves
+      // balance and quota requests in the background on a cold start.
+      try {
+        local = todayCost(await costMeter?.getLocalState?.())
+      } catch {
+        // Some hosts expose only the full meter or a partial local snapshot.
+      }
+    }
+    const spent = local ?? todayCost(await costMeter?.getState?.())
+    if (spent === null) return null
     const remainingUsd = Math.max(0, eff.dailyBudgetUsd - spent)
     let history = null
     try {
@@ -1386,6 +1504,120 @@ async function readJsonBody(req) {
   return text.trim() === '' ? {} : JSON.parse(text)
 }
 
+// Keep a bounded replay window per active queue. Only derive a fingerprint
+// from the request. Do not retain prompts or attachment arrays in the cache.
+const requestIdPattern = /^[a-zA-Z0-9_-]{12,96}$/
+const enqueueReceipts = new WeakMap()
+const followupReceipts = new WeakMap()
+
+function enqueueFromPanel(tool, request, requestId) {
+  if (requestId === undefined) return tool.execute(request, {})
+  if (typeof requestId !== 'string' || !requestIdPattern.test(requestId)) return { code: 'invalid_input' }
+  const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex')
+  // The tool already locks schedule writes. Use a separate lock for the
+  // lookup + receipt so concurrent replays wait for the original outcome.
+  return serializeWrite(tool, async () => {
+    const receipts = enqueueReceipts.get(tool) ?? new Map()
+    enqueueReceipts.set(tool, receipts)
+    const prior = receipts.get(requestId)
+    if (prior) return prior.fingerprint === fingerprint ? prior.result : { code: 'invalid_input' }
+    let result
+    try {
+      result = await tool.execute(request, {})
+    } catch {
+      result = { code: 'create_unconfirmed', uncertain: true }
+    }
+    // A definite refusal before any write may be corrected and resubmitted.
+    if (!result?.code || result.code === 'create_unconfirmed' ||
+        result.uncertain || result.rollbackFailed?.length || result.scheduledCount) {
+      receipts.set(requestId, { fingerprint, result })
+      if (receipts.size > 128) receipts.delete(receipts.keys().next().value)
+    }
+    return result
+  })
+}
+
+async function followupTask(ctx, config, input) {
+  const { id, sessionId, deliveredAt, requestId, mode, expectedPricing } = input ?? {}
+  const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : ''
+  if (!prompt || !['now', 'valley'].includes(mode) ||
+      typeof requestId !== 'string' || !requestIdPattern.test(requestId) ||
+      ![id, sessionId, deliveredAt].every(value => typeof value === 'string' && value.trim()) ||
+      !Number.isFinite(Date.parse(deliveredAt)) ||
+      (input.title !== undefined && typeof input.title !== 'string')) return { code: 'invalid_input' }
+  const receipts = followupReceipts.get(config) ?? new Map()
+  followupReceipts.set(config, receipts)
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([id, sessionId, deliveredAt, mode, input.title, prompt, expectedPricing])).digest('hex')
+  if (receipts.has(requestId)) {
+    const prior = receipts.get(requestId)
+    return prior.fingerprint === fingerprint ? prior.result : { code: 'invalid_input' }
+  }
+
+  const immediate = mode === 'now'
+  if (!immediate) {
+    await refreshConfig(ctx, config, config)
+    if (!config.windows.length) return { code: 'no_valley_window' }
+  }
+  // The browser identifies a receipt, never an arbitrary destination. A
+  // precreated session on a waiting task is not proof of a delivery.
+  const matches = task => task?.id === id && !task.code && ownsTitle(task.title, config) &&
+    task.status === 'ended' && task.lastDelivery?.targetSessionId === sessionId &&
+    task.lastDelivery.deliveredAt === deliveredAt
+  const queued = await readQueue(ctx, config)
+  if (!queued.some(matches)) return { code: 'followup_changed' }
+  const budget = await readBudget(ctx, config, queued)
+  const problem = await checkFollowupSession(ctx, sessionId)
+  if (problem) return { code: problem }
+  const original = await ctx.schedule.view({ id })
+  if (!matches(original)) return { code: 'followup_changed' }
+  const targetId = original.lastDelivery.targetSessionId
+  if (!immediate && expectedPricing !== undefined && expectedPricing !== pricingKey(config)) {
+    return { code: 'pricing_changed' }
+  }
+  const now = Date.now()
+  const refusal = checkAdmission(config, queued, 1, now, budget, immediate)
+  if (refusal) return refusal
+  const tally = config.maxTasksPerDay > 0 ? dailyTally(config, now) : null
+  const before = tally?.count ?? 0
+  let result
+  if (immediate) {
+    const sent = await sendFollowup(ctx, targetId, prompt, 'valley-followup-' + requestId)
+    if (sent.code && sent.code !== 'followup_uncertain') return sent
+    result = sent.ok ? { mode, accepted: true } : { code: 'followup_uncertain' }
+  } else {
+    const prefix = config.titlePrefix
+    const pin = { followup: true }
+    const title = taskTitle(prefix, input.title, prompt, pin)
+    const label = parsePin(title).title
+    if (!validPinTitle(title, prefix, pin) || parsePin(label).title !== label) {
+      return { code: 'invalid_title' }
+    }
+    const slot = planAroundClaims({ ...config, nowMs: now, count: 1, claimed: claimedInstants(queued) }).slots[0]
+    if (!slot) return { code: 'capacity_exceeded' }
+    const at = new Date(slot.at).toISOString()
+    try {
+      const entry = await ctx.schedule.create({
+        title, prompt, timing: { kind: 'at', at }, target: { kind: 'session', sessionId: targetId },
+      })
+      if (entry?.code) return { code: 'schedule_failed' }
+      const stored = entry?.id && !entry.target ? await ctx.schedule.view({ id: entry.id }) : entry
+      result = typeof entry?.id === 'string' && entry.id.trim() && stored?.id === entry.id &&
+        stored.target?.kind === 'session' && stored.target.sessionId === targetId
+        ? { mode, id: entry.id, scheduledAtLocal: formatLocal(Date.parse(stored.scheduledAt ?? at), config.displayZone) }
+        : { code: 'followup_uncertain' }
+    } catch {
+      // The Host may have committed before the channel failed. Do not
+      // retry, create a replacement session or remove the source task.
+      result = { code: 'followup_uncertain' }
+    }
+  }
+  if (tally) tally.count = Math.max(tally.count, before + 1)
+  receipts.set(requestId, { fingerprint, result })
+  if (receipts.size > 128) receipts.delete(receipts.keys().next().value)
+  return result
+}
+
 /** Format one schedule snapshot. The panel and valley_queue use the same projection. */
 function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx) {
   const summary = { ...queueSummary(ours, config.maxQueued), budget: null }
@@ -1396,6 +1628,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
     .filter(task => args?.active === false || task.status === 'active')
     .map(task => {
       const pin = parsePin(task.title)
+      const followup = followupPrefix(task, config)
       const known = preparedByHost.get(ctx)?.get(task.id)
       // A pinned task references an existing session. Never substitute another
       // session's path after a host-side retarget, even for the same task id.
@@ -1407,6 +1640,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
       const item = {
         id: task.id,
         title: pin.title,
+        ...(followup ? { followup: true } : {}),
         status: task.status,
         scheduledAt: task.scheduledAt,
         scheduledAtLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
@@ -1447,7 +1681,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
       if (args?.detail === true) {
         item.prompt = task.prompt ?? ''
         const prefixes = ownershipPrefixes(config).sort((a, b) => b.length - a.length)
-        item.editTitle = titleWithoutPrefix(pin.title, prefixes)
+        item.editTitle = titleWithoutPrefix(pin.title, followup ? [followup] : prefixes)
         item.titleLimit = Math.max(0, MAX_TITLE_LENGTH - (pin.title.length - item.editTitle.length) - pinTag(pin).length)
       }
       return item
@@ -1484,10 +1718,22 @@ async function taskHistory(ctx, tasks, options) {
   return { traces, history: averageTaskCost(traces, ids) }
 }
 
+function reusedTargets(items, config) {
+  const seen = new Set()
+  const reused = new Set()
+  for (const item of items) {
+    const id = item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId
+    if (!id) continue
+    if (seen.has(id) || item.followup || (config && followupPrefix(item, config))) reused.add(id)
+    seen.add(id)
+  }
+  return reused
+}
+
 function liveSessionIndex(ctx, items) {
-  const needed = items.some(item => item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId ||
-    (item.sessionId && !item.cwd))
-  return needed ? readSessionIndex(ctx) : Promise.resolve(new Map())
+  const ids = deliveredSessionIds(items)
+  const needed = ids.length || items.some(item => item.sessionId && !item.cwd)
+  return needed ? readSessionIndex(ctx, ids, reusedTargets(items)) : Promise.resolve(new Map())
 }
 
 // Keep the live view independent of the optional ledger. Even a timed out
@@ -1496,10 +1742,13 @@ function sessionDetails(items, sessions, billing) {
   const receipts = []
   const folders = []
   const traces = { sessions, billing }
+  const latest = latestSessionDeliveries(items)
   for (const item of items) {
     const id = item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId
-    const receipt = receiptFor(traces, id)
-    if (receipt) receipts.push([item.id, receipt])
+    const receipt = receiptFor(traces, id, item.delivery?.deliveredAt ?? item.lastDelivery?.deliveredAt)
+    if (latest.has(id) && latest.get(id).task !== item) {
+      receipts.push([item.id, { state: receipt?.state ?? 'unknown', sharedCost: true, costUsd: null, apiCostUsd: null }])
+    } else if (receipt) receipts.push([item.id, receipt])
     const cwd = !item.cwd && sessions?.get(id || item.sessionId)?.cwd
     if (cwd) folders.push([item.id, cwd])
   }
@@ -1507,10 +1756,11 @@ function sessionDetails(items, sessions, billing) {
 }
 
 /** Start the daily reading and history together, sharing the sample for both summaries. */
-async function queueCosts(ctx, config, tasks, items, sessionIndex = liveSessionIndex(ctx, items), freshBilling = false) {
+async function queueCosts(ctx, config, tasks, items, options = {}) {
+  const { sessionIndex = liveSessionIndex(ctx, items), freshBilling = false, preferLocal = false } = options
   const sample = taskHistory(ctx, tasks, { sessionIndex, freshBilling })
   const [{ history, traces }, budget, sessions] = await Promise.all([
-    sample, readBudget(ctx, config, tasks, sample), sessionIndex,
+    sample, readBudget(ctx, config, tasks, sample, preferLocal), sessionIndex,
   ])
   return {
     budget, ...sessionDetails(items, sessions, traces?.billing),
@@ -1559,7 +1809,11 @@ async function sendPanelState(ctx, config, tools, req, res) {
   const queue = queueInfo(config, tasks, now, { active: false, detail: true }, claimed, ctx)
   const state = {
     ok: true,
-    window: { ...windowInfo(config, now, claimed), budget: null },
+    window: {
+      ...windowInfo(config, now, claimed), budget: null,
+      budgetPersistent: Boolean(panelBudgets.get(config)?.file || defaultsEditor(config)),
+      budgetLoadFailed: Boolean(panelBudgets.get(config)?.failed),
+    },
     queue,
     workspaces: listWorkspaces(ctx),
     defaultDirectory: defaultDirectoryOf(ctx),
@@ -1569,6 +1823,7 @@ async function sendPanelState(ctx, config, tools, req, res) {
     },
     canSaveDefaults: Boolean(defaultsEditor(config)),
     canPickDirectory: canPickDirectory(ctx),
+    canCheckFiles: true,
   }
   // Only the panel opts into progressive responses. Existing HTTP clients and
   // Hosts without streaming support still receive one complete JSON object.
@@ -1587,7 +1842,9 @@ async function sendPanelState(ctx, config, tools, req, res) {
     latest = value
     return value
   })
-  const costs = panelRead(queueCosts(ctx, config, tasks, queue.items, sessions, manual), null)
+  const costs = panelRead(queueCosts(ctx, config, tasks, queue.items, {
+    sessionIndex: sessions, freshBilling: manual, preferLocal: !manual,
+  }), null)
     .then(value => value ?? {
       ...sessionDetails(queue.items, latest), budget: null, estimate: null, unavailable: true,
     })
@@ -1651,6 +1908,21 @@ async function handleHttp(config, tools, req, res, ctx) {
       writeJson(res, 200, { ok: result.code === undefined, result })
       return
     }
+    if (path === '/api/valley-queue/followup') {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      const body = await readJsonBody(req)
+      const result = await serializeWrite(ctx, () => followupTask(ctx, config, body))
+      writeJson(res, 200, { ok: !result.code, result })
+      return
+    }
+    if (path === '/api/valley-queue/check-files') {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      const body = await readJsonBody(req)
+      const results = await checkAttachments(body?.paths)
+      if (!results) return writeJson(res, 400, { ok: false, error: 'invalid_input' })
+      writeJson(res, 200, { ok: true, results })
+      return
+    }
     if (path === '/api/valley-queue/enqueue') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
@@ -1663,7 +1935,7 @@ async function handleHttp(config, tools, req, res, ctx) {
       if (body?.workspaceId !== undefined) request.workspaceId = body.workspaceId
       if (typeof body?.cwd === 'string' && body.cwd.trim() !== '') request.cwd = body.cwd.trim()
       if (typeof body?.agentPreset === 'string' && body.agentPreset.trim() !== '') request.agentPreset = body.agentPreset.trim()
-      const result = await tools.enqueue.execute(request, {})
+      const result = await enqueueFromPanel(tools.enqueue, request, body?.requestId)
       writeJson(res, 200, { ok: result?.code === undefined, result })
       return
     }
@@ -1749,6 +2021,21 @@ async function handleHttp(config, tools, req, res, ctx) {
     if (path === '/api/valley-queue/cancel') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
+      // A history request never carries ordinary cancellation ids. An older
+      // host must reject it rather than cancelling a reactivated schedule.
+      if (body?.history !== undefined) {
+        const entries = body.history
+        if (body.ids !== undefined || body.all !== undefined || !Array.isArray(entries) || !entries.length ||
+            !entries.every(entry => [entry?.id, entry?.updatedAt, entry?.targetSessionId, entry?.deliveredAt]
+              .every(value => typeof value === 'string' && value.trim() && value === value.trim()) &&
+              Number.isFinite(Date.parse(entry.deliveredAt))) ||
+            new Set(entries.map(entry => entry.id)).size !== entries.length) {
+          return writeJson(res, 400, { ok: false, error: 'invalid_history' })
+        }
+        const result = await tools.cancel.execute({ history: entries })
+        writeJson(res, 200, { ok: result?.deleted?.length > 0, result })
+        return
+      }
       if (body?.all === true) {
         const result = await tools.cancel.execute({ all: true })
         // Clearing an already-empty queue is a no-op, not a failed request: the
@@ -1797,11 +2084,9 @@ async function handleHttp(config, tools, req, res, ctx) {
       }
       if (req.method === 'POST') {
         const body = await readJsonBody(req)
-        const args = {}
-        if (body?.dailyBudgetUsd !== undefined) args.dailyBudgetUsd = body.dailyBudgetUsd
-        const result = await tools.budget.execute(args)
+        const result = await serializeWrite(config, () => savePanelBudget(config, tools.budget, body))
         if (result.code === 'invalid_input') return writeJson(res, 400, { ok: false, error: result.code })
-        writeJson(res, 200, { ok: true, result })
+        writeJson(res, 200, { ok: !result.code, result })
         return
       }
       return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
@@ -2097,7 +2382,7 @@ async function updateTaskText(ctx, config, task, request) {
   if (!prompt.trim()) return { code: 'invalid_input', message: 'A task needs non-empty instructions.' }
   const original = parsePin(task.title)
   const prefixes = ownershipPrefixes(config).sort((a, b) => b.length - a.length)
-  const prefix = prefixes.find(value => task.title.startsWith(value))
+  const prefix = followupPrefix(task, config) ?? prefixes.find(value => task.title.startsWith(value))
   let title = task.title
   if (request.title !== undefined) {
     const name = request.title.trim()
@@ -2108,7 +2393,8 @@ async function updateTaskText(ctx, config, task, request) {
     title = taskTitle(prefix, name, prompt, original)
     const parsed = parsePin(title)
     if (!title.startsWith(prefix) || parsed.model !== original.model || parsed.permission !== original.permission ||
-        parsed.reasoningEffort !== original.reasoningEffort || parsed.title !== parsePin(parsed.title).title ||
+        parsed.reasoningEffort !== original.reasoningEffort || parsed.followup !== original.followup ||
+        parsed.title !== parsePin(parsed.title).title ||
         title !== parsed.title + pinTag(original)) return { code: 'invalid_title' }
   }
   const patch = {}
@@ -2167,6 +2453,9 @@ async function retaskPin(ctx, config, request) {
   if (request.title !== undefined || request.prompt !== undefined) {
     return updateTaskText(ctx, config, task, request)
   }
+  // A follow-up shares the user's session. Re-pinning it would change
+  // permissions or model settings for the whole conversation.
+  if (followupPrefix(task, config)) return { code: 'followup_identity' }
   const current = parsePin(task.title)
   const text = titleWithoutPrefix(current.title, ownershipPrefixes(config))
   const notes = []
@@ -2447,6 +2736,7 @@ async function rescheduleOne(ctx, config, request) {
   const now = Date.now()
   if (!current || !eligible(current, now)) return { code: 'edit_conflict' }
   const others = queued.filter(entry => entry.id !== id)
+  if (budgetSnapshotChanged(config, budget)) return { code: 'budget_unavailable' }
   const refusal = admissionRefusal({
     config: { ...config, ...effectiveBudget(config), maxTasksPerDay: 0 },
     tasks: others, batchSize: 1, nowMs: now, budget,
@@ -3068,14 +3358,23 @@ function registerTools(ctx, config) {
     output: { schema: { type: 'object' }, render: renderJson },
     isConcurrencySafe: () => false,
     async execute(args) {
-      let ids = Array.isArray(args?.ids) ? args.ids : []
+      const history = Array.isArray(args?.history) ? new Map(args.history.map(entry => [entry.id, entry])) : null
+      let ids = history ? [...history.keys()] : Array.isArray(args?.ids) ? args.ids : []
       if (args?.all !== true && ids.length === 0) {
         return { code: 'invalid_input', message: 'ids must contain at least one schedule id, or pass all: true' }
       }
       // The first action after a restart may be a deletion. Count today's
       // existing tasks while they are still on the Host list.
-      if (args?.all === true || config.maxTasksPerDay > 0) {
+      let sessions
+      if (history || args?.all === true || config.maxTasksPerDay > 0) {
         const queued = await readQueue(ctx, config)
+        if (history) {
+          // Resolve only sessions actually named by the host's queue, not
+          // arbitrary session ids supplied by the caller.
+          const targets = queued.filter(task => history.has(task.id) && task.status === 'ended')
+            .map(task => task.lastDelivery?.targetSessionId).filter(Boolean)
+          sessions = await readSessionIndex(ctx, targets, reusedTargets(queued, config))
+        }
         if (config.maxTasksPerDay > 0) dailyTally(config, Date.now(), queued)
         if (args?.all === true) {
           // Clear only pending work, preserving ended tasks and their receipts.
@@ -3102,6 +3401,19 @@ function registerTools(ctx, config) {
           if (!ownsTitle(task?.title, config)) {
             skipped.push({ id, reason: 'not_queued' })
             continue
+          }
+          if (history) {
+            const expected = history.get(id)
+            const last = task.lastDelivery
+            const state = receiptFor({ sessions }, last?.targetSessionId, last?.deliveredAt)?.state
+            if (task.status !== 'ended' || task.executionActive || !expected?.updatedAt ||
+                task.updatedAt !== expected.updatedAt || !last || last.deliveredAt !== expected.deliveredAt ||
+                last.targetSessionId !== expected.targetSessionId ||
+                !['done', 'completed', 'failed', 'notFound'].includes(state) ||
+                (state === 'notFound' && Date.now() - Date.parse(last.deliveredAt) < 60_000)) {
+              skipped.push({ id, reason: 'history_changed' })
+              continue
+            }
           }
           const pending = (task.status === 'active' || task.status === 'paused') && !task.lastDelivery
           if (args.all === true && !pending) {
@@ -3344,7 +3656,7 @@ function registerTools(ctx, config) {
     parameters: {
       dailyBudgetUsd: {
         oneOf: [{ type: 'number' }, { type: 'null' }],
-        description: 'Daily budget in USD. Set to 0 to disable the budget guard. Pass null to reset it to the configured default.',
+        description: 'Temporary budget in USD. Set to 0 to disable the budget guard. Pass null to return to the saved sidebar budget or the configured default.',
       },
     },
     output: { schema: { type: 'object' }, render: renderJson },
@@ -3392,9 +3704,10 @@ export function apply(ctx, rawConfig) {
   const config = { ...base, staticBase: base }
   bindModelDefaults(ctx, config, rawConfig)
   ctx.inject(['schedule'], scoped => {
-    registerTools(scoped, config)
     const files = [...new Set(ownershipPrefixes(config).map(prefix => restartFile(scoped, prefix)).filter(Boolean))]
     const [file] = files
+    bindPanelBudget(config, rawConfig, file)
+    registerTools(scoped, config)
     const monitor = createWindowMonitor(scoped, config)
     watchDeadlines(scoped, config)
     if (file) {

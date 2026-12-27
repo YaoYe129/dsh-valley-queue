@@ -34,6 +34,13 @@ jobs:
       - name: Run the test suite
         run: npm test
 
-      - name: Check what npm would publish
+      - name: Verify the installable archive
         if: matrix.node == 24
-        run: npm run pack:check
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked/package"
+          npm test
