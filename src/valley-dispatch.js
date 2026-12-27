@@ -317,7 +317,7 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
     const early = new Map(release.filter(task => approved(task, nowMs) && Date.parse(task.scheduledAt) > nowMs)
       .map(task => [task.id, Date.parse(task.scheduledAt)]))
     const plan = planResume({
-      ...config, nowMs, minLeadSeconds: 2, keepFromMs: nowMs + 250,
+      ...config, nowMs, minLeadSeconds: 2, keepFromMs: nowMs + 250, preserveOrder: true,
       claimed: pending.filter(task => !held.has(task.id) || early.has(task.id)).map(task => Date.parse(task.scheduledAt)),
       tasks: waiting.filter(task => !early.has(task.id)).map(task => floors.has(task.id)
         ? { ...task, scheduledAt: new Date(floors.get(task.id)).toISOString() } : task),

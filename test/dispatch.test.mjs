@@ -243,6 +243,93 @@ test('manual pauses, edits, resume and delete keep their meaning for dispatcher-
   assert.equal(h.find('q1').status, 'paused')
 })
 
+test('a task just ahead of its original start cannot overtake an overdue predecessor', async t => {
+  const h = await fixture(t, { ...serial, minLeadSeconds: 1, staggerSeconds: 1 })
+  await h.add(4)
+  await h.tick(h.now() + 2500)
+  assert.deepEqual(h.delivered, ['q1'])
+  await h.finish('q1')
+  const starts = h.rows.slice(1).map(task => Date.parse(task.scheduledAt))
+  assert.deepEqual(starts, [2000, 3000, 4000].map(offset => h.now() + offset))
+  assert.deepEqual(h.active(), ['q2'])
+  for (const id of ['q2', 'q3', 'q4']) {
+    await h.tick(Date.parse(h.find(id).scheduledAt))
+    assert.equal(h.delivered.at(-1), id)
+    await h.finish(id)
+  }
+  assert.deepEqual(h.delivered, ['q1', 'q2', 'q3', 'q4'])
+})
+
+test('an overdue serial queue fills available five-minute slots before rolling into the next window', async t => {
+  const h = await fixture(t, {
+    ...serial, minWindowRemainingSeconds: 60,
+    windows: [{ start: '07:00', end: '07:25' }, { start: '10:00', end: '11:00' }],
+  })
+  await h.add(5)
+  await h.tick('07:13')
+  await h.finish('q1')
+  const expected = [time('07:13') + 2000, time('07:18') + 2000, time('07:23') + 2000, time('10:00')]
+  assert.deepEqual(h.rows.slice(1).map(task => Date.parse(task.scheduledAt)), expected)
+  for (const at of expected) {
+    await h.tick(at)
+    await h.finish(h.delivered.at(-1))
+  }
+  assert.deepEqual(h.delivered, ['q1', 'q2', 'q3', 'q4', 'q5'])
+})
+
+test('edit attachments after a manual pause, then resume once without changing the workspace or losing the queue order', async t => {
+  const h = await fixture(t, serial)
+  const heading = '任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）'
+  const original = ['Read the report', '', heading, '@"/work/旧 计划.md"'].join('\r\n')
+  const revised = ['Review both files', '', heading, '@"/work/新 计划.md"', '@"/work/notes.txt"'].join('\r\n')
+  const added = await h.post('enqueue', {
+    tasks: [{ prompt: 'first' }, { prompt: original, title: 'Review' }], cwd: '/work', requestId: 'files-in-order-01',
+  })
+  assert.equal(added.result.scheduledCount, 2)
+  const get = async () => (await h.call('queue', { active: false, detail: true })).items.find(row => row.id === 'q2')
+  assert.equal((await get()).dispatchHeld, true)
+  assert.deepEqual((await h.post('pause', { ids: ['q2'] })).result.changed, ['q2'])
+  const paused = await get()
+  assert.equal(paused.status, 'paused')
+  assert.equal(paused.prompt, original)
+  await h.tick('07:07')
+  assert.deepEqual(h.delivered, ['q1'])
+  assert.equal((await get()).verifyBeforeResume, false)
+  const edit = await h.post('retask', { id: 'q2', expectedUpdatedAt: paused.updatedAt, prompt: revised })
+  assert.equal(edit.ok, true)
+  const saved = await get()
+  assert.equal(saved.status, 'paused')
+  assert.equal(saved.scheduledAt, paused.scheduledAt)
+  assert.equal(saved.prompt, revised)
+  assert.equal(saved.cwd, '/work')
+  assert.equal(saved.verifyBeforeResume, false)
+  assert.equal(saved.canRequeue, false)
+  const resumed = await h.post('resume', { ids: ['q2'] })
+  assert.deepEqual(resumed.result.changed, ['q2'])
+  assert.equal((await get()).dispatchHeld, true)
+  await h.finish('q1')
+  await h.tick('07:15')
+  assert.deepEqual(h.delivered, ['q1', 'q2'])
+  assert.equal(h.find('q2').prompt, revised)
+})
+
+test('manually pausing an overdue dispatch hold keeps it resumable only until an external edit', async t => {
+  const h = await fixture(t, serial)
+  await h.add(2)
+  await h.tick('07:10')
+  const second = async () => (await h.queue()).items.find(row => row.id === 'q2')
+  assert.equal((await second()).dispatchHeld, true)
+  assert.deepEqual((await h.call('pause', { ids: ['q2'] })).changed, ['q2'])
+  assert.equal((await second()).verifyBeforeResume, false)
+  await h.finish('q1')
+  assert.equal((await second()).status, 'paused')
+  const current = h.find('q2')
+  current.updatedAt = iso(Date.parse(current.updatedAt) + 10)
+  assert.equal((await second()).verifyBeforeResume, true)
+  assert.equal((await h.call('resume', { ids: ['q2'] })).code, 'verify_delivery')
+  assert.deepEqual(h.delivered, ['q1'])
+})
+
 test('settings reject fractions, unsafe integers, unknown modes and stale editors without partial updates', async t => {
   const h = await fixture(t, { staggerSeconds: 100, defaultPermission: 'read-only' })
   for (const maxConcurrency of [0, -1, 1.5, 1e30, '3', null]) {

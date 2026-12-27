@@ -45,17 +45,15 @@ function flatDay(ms, timeZone) {
 /**
  * Whether one Host task belongs to this plugin's queue.
  *
- * Ownership is read from the title prefix, the only field a scheduled task
- * carries that this plugin controls. `titlePrefix` may be a single prefix or a
- * list of them: renaming the prefix must not orphan the tasks that were armed
- * under the old one, because they would keep firing while the panel could no
- * longer list, pause, or cancel them.
- * @param {{title?: unknown}} task - Host schedule catalog entry.
+ * The queue only creates one-shot appointments. Older Hosts can omit the
+ * kind. A list of prefixes lets the queue keep managing reservations after
+ * a rename without taking over recurring rules that share a title prefix.
+ * @param {{title?: unknown, kind?: string}} task - Host schedule catalog entry.
  * @param {string | ReadonlyArray<string>} titlePrefix - Configured prefix, or every prefix still in force.
- * @returns {boolean} True when the title carries one of the prefixes.
+ * @returns {boolean} True for a compatible reservation with a matching prefix.
  */
 export function isQueuedTask(task, titlePrefix) {
-  if (typeof task?.title !== 'string') return false
+  if (typeof task?.title !== 'string' || (task.kind !== undefined && task.kind !== 'at')) return false
   const prefixes = Array.isArray(titlePrefix) ? titlePrefix : [titlePrefix]
   for (const prefix of prefixes) {
     if (typeof prefix === 'string' && prefix !== '' && task.title.startsWith(prefix)) return true
@@ -366,6 +364,7 @@ function seatIsUsable(at, options) {
  * @param {ReadonlyArray<number>} [input.claimed] - Instants held by active tasks other than these.
  * @param {ReadonlyArray<{id: string, scheduledAt?: string}>} input.tasks - Tasks in processing order.
  * @param {boolean} [input.reserveExisting] - Protect valid armed tasks when repairing the queue.
+ * @param {boolean} [input.preserveOrder] - Keep dispatch followers behind a delayed predecessor.
  * @returns {{kept: Array<{id: string, at: number}>,
  *   placed: Array<{id: string, at: number, windowStart: number, windowEnd: number, previousAt: number | null}>,
  *   rejected: Array<{id: string, reason: string}>}} Seats kept as-is, seats moved, and tasks that found no seat.
@@ -380,17 +379,21 @@ export function planResume(input) {
   // in the queue a few seconds out should not be nudged just because a repair ran.
   // Callers that only mean "must still be in the future" pass their own floor.
   const keepFrom = Number.isFinite(input.keepFromMs) ? input.keepFromMs : earliest
+  // A displaced head can move past a still-valid reservation further down
+  // the dispatch queue. Start the next search on the new stagger boundary.
+  let following = -Infinity
   let taken = [...(input.claimed ?? [])].sort((left, right) => left - right)
   const kept = []
   const placed = []
   const rejected = []
   const keep = ({ task, at }) => {
     if (!Number.isFinite(at) || !seatIsUsable(at, {
-      windows: input.windows, timeZone: input.timeZone, earliest: keepFrom, limitMs, staggerMs, taken,
+      windows: input.windows, timeZone: input.timeZone, earliest: Math.max(keepFrom, following), limitMs, staggerMs, taken,
       maxPerWindow: input.maxPerWindow,
     })) return false
     kept.push({ id: task.id, at })
     taken = mergeSorted(taken, [at])
+    if (input.preserveOrder) following = at + staggerMs
     return true
   }
   // Repair protects existing reservations. A user resuming paused tasks still
@@ -404,7 +407,7 @@ export function planResume(input) {
     // displaced task slips to the next seat instead of jumping backwards.
     const [seat] = planAroundClaims({
       ...input, count: 1, claimed: taken, minLeadSeconds: 0,
-      nowMs: Number.isFinite(at) ? Math.max(earliest, at) : earliest,
+      nowMs: Math.max(earliest, following, Number.isFinite(at) ? at : earliest),
     }).slots
     if (!seat) {
       rejected.push({ id: task.id, reason: 'capacity_exceeded' })
@@ -418,6 +421,7 @@ export function planResume(input) {
       previousAt: Number.isFinite(at) ? at : null,
     })
     taken = mergeSorted(taken, [seat.at])
+    if (input.preserveOrder) following = seat.at + staggerMs
   }
   return { kept, placed, rejected }
 }

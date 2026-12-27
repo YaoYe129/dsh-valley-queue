@@ -436,6 +436,13 @@ async function readQueue(ctx, config, { raw = false, ids = new Set() } = {}) {
     }
     offset += count
   } while (offset < total)
+  const pauses = editedPauses.get(config)
+  if (pauses?.size) {
+    for (const task of queued) {
+      if (!samePause(task, pauses.get(task.id))) pauses.delete(task.id)
+    }
+    for (const id of pauses.keys()) if (!ids.has(id)) pauses.delete(id)
+  }
   return queued
 }
 
@@ -454,15 +461,15 @@ function titleWithoutPrefix(title, prefixes) {
 }
 
 /**
- * Whether one task title belongs to this plugin.
+ * Whether one scheduled task belongs to this plugin.
  *
  * Only prefixes explicitly configured for this instance confer ownership.
- * @param {unknown} title - Candidate task title.
+ * @param {object} task - Host schedule entry.
  * @param {object} config - Resolved configuration.
  * @returns {boolean} True when the title carries an ownership prefix.
  */
-function ownsTitle(title, config) {
-  return isQueuedTask({ title }, ownershipPrefixes(config))
+function ownsTask(task, config) {
+  return isQueuedTask(task, ownershipPrefixes(config))
 }
 
 /**
@@ -541,6 +548,7 @@ function resolveConfig(raw) {
 
 /** How often the derived valley windows are re-read from the cost meter. */
 const WINDOWS_REFRESH_MS = 60_000
+const priceReads = new WeakMap()
 
 /** Refusal message for a price schedule with no off-peak hour at all. */
 const NO_VALLEY_MESSAGE = 'the peak-pricing schedule marks every hour as peak, so there is no off-peak seat to plan in; widen the valley windows or set windowsSource: config'
@@ -635,14 +643,26 @@ async function refreshConfig(ctx, target, base) {
   // Always derive from the static configuration. Deriving from `target` would feed
   // an already-derived result back in, so one transient failure would pin the
   // fallback windows for the rest of the process.
-  const source = base?.staticBase ?? base
+  const source = base?.staticBase ?? (base === target ? { ...base } : base)
+  // The minute poll can overlap a user's submission. Never publish an
+  // older response after a more recent read has already taken effect.
+  const reads = priceReads.get(target) ?? { started: 0, applied: 0 }
+  priceReads.set(target, reads)
+  const revision = ++reads.started
   const next = await deriveConfig(ctx, source)
+  if (revision < reads.applied) return target
+  reads.applied = revision
   // A settings write may finish while the price lookup is pending.
   Object.assign(target, next, {
     ...dispatchSettings(source), defaultModel: source.defaultModel, defaultReasoningEffort: source.defaultReasoningEffort,
   })
   target.staticBase = source
   return target
+}
+
+// A manual operation can fall between the monitor's price checks.
+async function refreshPrices(ctx, config) {
+  if (config.windowsSource === 'costMeter') await refreshConfig(ctx, config, config)
 }
 
 /**
@@ -1637,20 +1657,20 @@ async function followupTask(ctx, config, input) {
   }
 
   const immediate = mode === 'now'
-  if (!immediate) {
-    await refreshConfig(ctx, config, config)
-    if (!config.windows.length) return { code: 'no_valley_window' }
-  }
   // The browser identifies a receipt, never an arbitrary destination. A
   // precreated session on a waiting task is not proof of a delivery.
-  const matches = task => task?.id === id && !task.code && ownsTitle(task.title, config) &&
+  const matches = task => task?.id === id && !task.code && ownsTask(task, config) &&
     task.status === 'ended' && task.lastDelivery?.targetSessionId === sessionId &&
     task.lastDelivery.deliveredAt === deliveredAt
   const initial = await readQueue(ctx, config)
   if (!initial.some(matches)) return { code: 'followup_changed' }
-  const budget = await readBudget(ctx, config, initial)
   const problem = await checkFollowupSession(ctx, sessionId)
   if (problem) return { code: problem }
+  if (!immediate) {
+    await refreshPrices(ctx, config)
+    if (!config.windows.length) return { code: 'no_valley_window' }
+  }
+  const budget = await readBudget(ctx, config, initial)
   const original = await queueSchedule(ctx).view({ id })
   if (!matches(original)) return { code: 'followup_changed' }
   // Host deliveries continue during billing and target checks. Re-read the
@@ -1757,8 +1777,8 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
         createdAt: task.createdAt ?? null,
         updatedAt: task.updatedAt ?? null,
         executionActive: task.executionActive === true,
-        verifyBeforeResume: task.status === 'paused' && needsDeliveryCheck(task, now),
-        canRequeue: typeof ctx?.schedule?.history === 'function' && canRequeue(task, now),
+        verifyBeforeResume: task.status === 'paused' && needsDeliveryCheck(task, now, config),
+        canRequeue: typeof ctx?.schedule?.history === 'function' && canRequeue(task, now, config),
         canAdvance: typeof ctx?.schedule?.history === 'function' && canAdvance(task, now),
         lastDelivery: task.lastDelivery ?? null,
         agentPreset: task.target?.create?.agentPreset ?? null,
@@ -2271,7 +2291,7 @@ async function selectForTransition(ctx, config, ids, active) {
         skipped.push({ id, reason: 'edit_conflict' })
         continue
       }
-      if (!ownsTitle(task?.title, config)) {
+      if (!ownsTask(task, config)) {
         skipped.push({ id, reason: 'not_queued' })
         continue
       }
@@ -2283,7 +2303,7 @@ async function selectForTransition(ctx, config, ids, active) {
         skipped.push({ id, reason: active ? 'already_active' : 'already_paused' })
         continue
       }
-      if (active && (task.executionActive || needsDeliveryCheck(task, Date.now()))) {
+      if (task.executionActive || (active && needsDeliveryCheck(task, Date.now(), config))) {
         skipped.push({ id, reason: 'verify_delivery' })
         continue
       }
@@ -2324,20 +2344,44 @@ function skipCode(skipped, mixed) {
   if (reasons.size > 1) return mixed
   const [only] = [...reasons]
   if (only === 'not_found' || only === 'not_queued') return 'not_found'
-  if (only === 'queue_full' || only === 'capacity_exceeded' || only === 'verify_delivery') return only
+  if (only === 'queue_full' || only === 'capacity_exceeded' || only === 'verify_delivery' ||
+      only === 'edit_unconfirmed' || only === 'edit_conflict' || only === 'schedule_failed') return only
   if (only === 'ended' || only === 'already_active' || only === 'already_paused') return 'no_change'
   return mixed
 }
 
 // A Host can return an error as data, or acknowledge an edit without including
 // the resulting task. Confirm ambiguous responses before consuming a place.
-async function setActive(ctx, task, patch) {
-  const result = await queueSchedule(ctx).edit(editRequest(task, patch))
-  if (result?.code !== undefined) return result.code
-  const expected = patch.active ? 'active' : 'paused'
-  if (result?.id === task.id && result.status === expected) return null
-  const stored = await queueSchedule(ctx).view({ id: task.id })
-  return stored?.id === task.id && stored.status === expected ? null : 'edit_failed'
+async function setActive(ctx, task, patch, config) {
+  const expected = {
+    ...task, status: patch.active ? 'active' : 'paused',
+    scheduledAt: patch.timing?.at ?? task.scheduledAt, updatedAt: undefined,
+  }
+  // Deadline checks carry only a version and time. Interactive changes
+  // must also preserve the selected reservation's contents and destination.
+  const confirmed = row => task.title === undefined
+    ? row?.id === task.id && !row.code && !row.lastDelivery && !row.executionActive &&
+      row.status === expected.status && row.scheduledAt === expected.scheduledAt
+    : matchesReservation(row, expected)
+  const schedule = queueSchedule(ctx)
+  try {
+    const result = await schedule.edit(editRequest(task, patch))
+    if (result?.code) return result.code
+    if (confirmed(result)) {
+      if (task.dispatchHeld && !patch.active && config) rememberPauseEdit(config, task, result)
+      return null
+    }
+  } catch {
+    // The edit could have committed before the connection closed.
+  }
+  try {
+    const stored = await schedule.view({ id: task.id })
+    if (confirmed(stored)) return null
+    if (matchesReservation(stored, task)) return 'edit_failed'
+  } catch {
+    // Do not repeat the write or assume the original seat stayed free.
+  }
+  return 'edit_unconfirmed'
 }
 
 /**
@@ -2356,7 +2400,7 @@ async function pauseTasks(ctx, config, ids) {
   const changed = []
   for (const task of ready) {
     try {
-      const reason = await setActive(ctx, task, { active: false })
+      const reason = await setActive(ctx, task, { active: false }, config)
       if (reason !== null) {
         skipped.push({ id: task.id, reason })
         continue
@@ -2390,14 +2434,32 @@ async function resumeTasks(ctx, config, ids, restart = null) {
   const changed = []
   const moved = []
   if (ready.length === 0) return { code: skipCode(skipped, 'nothing_changed'), changed, skipped, moved }
-  const queued = await readQueue(ctx, config)
-  const claimed = claimedInstants(queued)
-  const active = new Set(queued.filter(task => task.status === 'active').map(task => task.id))
-  let available = config.maxQueued - active.size
-  for (const task of ready) {
+  if (!restart) await refreshPrices(ctx, config)
+  if (!config.windows.length) {
+    for (const { id } of ready) skipped.push({ id, reason: 'no_valley_window' })
+    return { code: 'no_valley_window', changed, skipped, moved }
+  }
+  let active, claimed, reservations
+  for (const [index, task] of ready.entries()) {
     if (restart && (!restart.isActive() || !samePause(task, restart.expected.get(task.id)))) continue
-    if (active.has(task.id) || available <= 0) {
+    if (!active) {
+      try {
+        const queued = await readQueue(ctx, config)
+        claimed = claimedInstants(queued)
+        reservations = new Map(queued.map(row => [row.id, row]))
+        active = new Set(queued.filter(row => row.status === 'active').map(row => row.id))
+      } catch {
+        for (const row of ready.slice(index)) skipped.push({ id: row.id, reason: 'schedule_failed' })
+        break
+      }
+    }
+    if (active.has(task.id) || active.size >= config.maxQueued) {
       skipped.push({ id: task.id, reason: active.has(task.id) ? 'already_active' : 'queue_full' })
+      continue
+    }
+    const listed = reservations.get(task.id)
+    if (!matchesReservation(listed, task) || listed.updatedAt !== task.updatedAt) {
+      skipped.push({ id: task.id, reason: 'edit_conflict' })
       continue
     }
     // A rejected Host edit must leave both the queue place and the exact seat
@@ -2423,10 +2485,13 @@ async function resumeTasks(ctx, config, ids, restart = null) {
     try {
       const reason = await setActive(ctx, task, patch)
       if (reason !== null) {
+        // Another caller may already have used the place or the edit
+        // may have landed at a different time. Recount before continuing.
+        active = null
         skipped.push({ id: task.id, reason })
         continue
       }
-      available -= 1
+      active.add(task.id)
       claimed.push(placed?.at ?? plan.kept[0].at)
       changed.push(task.id)
       if (restart && placed && at <= nowMs) dispatchers.get(ctx)?.caughtUp(at, placed.at, nowMs)
@@ -2454,17 +2519,22 @@ function pinSnapshot(task) {
   return { ...task, target: { ...task.target, create: { ...task.target?.create } } }
 }
 
-async function matchingReservation(ctx, expected) {
-  const task = await queueSchedule(ctx).view({ id: expected.id })
-  if (!task || task.code || task.lastDelivery || task.executionActive || task.id !== expected.id ||
+function matchesReservation(task, expected) {
+  if (!expected || !task || task.code || task.lastDelivery || task.executionActive || task.id !== expected.id ||
+      (expected.kind !== undefined && task.kind !== expected.kind) ||
       task.title !== expected.title || task.status !== expected.status ||
       task.scheduledAt !== expected.scheduledAt || task.prompt !== expected.prompt ||
       task.target?.kind !== expected.target?.kind || task.target?.sessionId !== expected.target?.sessionId ||
       task.target?.create?.cwd !== expected.target?.create?.cwd ||
       task.target?.create?.workspaceId !== expected.target?.create?.workspaceId ||
       task.target?.create?.agentPreset !== expected.target?.create?.agentPreset ||
-      (expected.updatedAt !== undefined && task.updatedAt !== expected.updatedAt)) return null
-  return pinSnapshot(task)
+      (expected.updatedAt !== undefined && task.updatedAt !== expected.updatedAt)) return false
+  return true
+}
+
+async function matchingReservation(ctx, expected) {
+  const task = await queueSchedule(ctx).view({ id: expected.id })
+  return matchesReservation(task, expected) ? pinSnapshot(task) : null
 }
 
 // Only touch an existing session after the Host accepts the versioned edit.
@@ -2539,6 +2609,7 @@ async function updateTaskText(ctx, config, task, request) {
       ? 'edit_conflict' : 'schedule_failed' }
     const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
     if (!saved) return { code: 'edit_unconfirmed' }
+    if (samePause(saved, result)) rememberPauseEdit(config, task, saved)
     return { ...outcome, changed: true, updatedAt: saved.updatedAt ?? null }
   } catch {
     return { code: writing ? 'edit_unconfirmed' : 'schedule_failed' }
@@ -2565,7 +2636,7 @@ async function retaskPin(ctx, config, request) {
   if (task?.code === 'schedule_not_found' || task?.id === undefined) {
     return { code: 'not_found', message: `no scheduled task ${id}` }
   }
-  if (!ownsTitle(task.title, config)) {
+  if (!ownsTask(task, config)) {
     return { code: 'not_queued', message: `${id} is not a valley-queue task` }
   }
   if (task.lastDelivery || (task.status !== 'active' && task.status !== 'paused')) {
@@ -2576,7 +2647,7 @@ async function retaskPin(ctx, config, request) {
       (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (task.updatedAt ?? null))) {
     return { code: 'edit_conflict' }
   }
-  if (task.kind === 'at' && needsDeliveryCheck(task, Date.now())) return { code: 'verify_delivery' }
+  if (task.kind === 'at' && needsDeliveryCheck(task, Date.now(), config)) return { code: 'verify_delivery' }
   task = pinSnapshot(task)
   if (request.title !== undefined || request.prompt !== undefined) {
     return updateTaskText(ctx, config, task, request)
@@ -2721,6 +2792,7 @@ async function retaskPin(ctx, config, request) {
       if (error === 'identity_unconfirmed') return uncertain
       if (error) return { code: error, message: 'the Host refused the identity change', notes }
     }
+    if (samePause(saved, result)) rememberPauseEdit(config, task, saved)
   } catch (error) {
     notes.push(error instanceof Error ? error.message : String(error))
     if (target) await discardSessions(ctx, [target.sessionId])
@@ -2730,20 +2802,37 @@ async function retaskPin(ctx, config, request) {
   return { id, title: text, ...wanted, sessionId: liveSession, changed: true, notes }
 }
 
+// An edit changes updatedAt even when a reservation was continuously paused
+// across its deadline. Carry that evidence only to the exact confirmed revision.
+// A dispatcher hold also proves the Host was waiting for a free execution slot.
+const editedPauses = new WeakMap()
+function rememberPauseEdit(config, previous, saved) {
+  const { id, updatedAt, scheduledAt } = saved
+  const at = Date.parse(scheduledAt)
+  if (previous.id !== id || previous.scheduledAt !== scheduledAt || !samePause(saved, saved) ||
+      !updatedAt || !Number.isFinite(at) || !(Date.parse(updatedAt) >= at)) return
+  const known = editedPauses.get(config) ?? new Map()
+  if (!previous.dispatchHeld && !(previous.status === 'paused' && Date.parse(previous.updatedAt) < at) &&
+      !samePause(previous, known.get(id))) return
+  known.set(id, { id, updatedAt, scheduledAt })
+  editedPauses.set(config, known)
+}
+
 // A receipt can be lost after dispatch. Only the user can check the actual
 // sessions, and only an unarmed one-shot can be put back after that check.
-function needsDeliveryCheck(task, now) {
+function needsDeliveryCheck(task, now, config) {
   if (task.dispatchHeld || task.lastDelivery || task.executionActive) return false
   if (task.status === 'ended') return true
   const at = Date.parse(task.scheduledAt)
-  if (task.status === 'paused') return at <= now && !(Date.parse(task.updatedAt) < at)
+  if (task.status === 'paused') return at <= now && !(Date.parse(task.updatedAt) < at) &&
+    !samePause(task, editedPauses.get(config)?.get(task.id))
   return task.status === 'active' && at <= now
 }
 
-function canRequeue(task, now) {
+function canRequeue(task, now, config) {
   return task.kind === 'at' && typeof task.updatedAt === 'string' && task.updatedAt.length > 0 &&
     (task.status === 'paused' || task.status === 'ended') && Date.parse(task.scheduledAt) <= now &&
-    needsDeliveryCheck(task, now)
+    needsDeliveryCheck(task, now, config)
 }
 
 async function cleanDeliveryHistory(ctx, id) {
@@ -2850,8 +2939,8 @@ async function rescheduleOne(ctx, config, request) {
   }
   const eligible = advance ? canAdvance : canRequeue
   const original = await queueSchedule(ctx).view({ id })
-  if (original?.id !== id || original.code || !ownsTitle(original.title, config)) return { code: 'not_found' }
-  if (original.updatedAt !== expectedUpdatedAt || !eligible(original, Date.now())) return { code: 'edit_conflict' }
+  if (original?.id !== id || original.code || !ownsTask(original, config)) return { code: 'not_found' }
+  if (original.updatedAt !== expectedUpdatedAt || !eligible(original, Date.now(), config)) return { code: 'edit_conflict' }
   const task = pinSnapshot(original)
   if (!await cleanDeliveryHistory(ctx, id)) return { code: 'history_uncertain' }
   const budget = effectiveBudget(config).dailyBudgetUsd > 0
@@ -2863,7 +2952,7 @@ async function rescheduleOne(ctx, config, request) {
       listed.lastDelivery || listed.executionActive) return { code: 'edit_conflict' }
   const current = await matchingReservation(ctx, task)
   const now = Date.now()
-  if (!current || !eligible(current, now)) return { code: 'edit_conflict' }
+  if (!current || !eligible(current, now, config)) return { code: 'edit_conflict' }
   const others = queued.filter(entry => entry.id !== id)
   if (budgetSnapshotChanged(config, budget)) return { code: 'budget_unavailable' }
   const refusal = admissionRefusal({
@@ -3001,7 +3090,7 @@ async function repairSeats(ctx, config, options = {}) {
         current = await queueSchedule(ctx).view({ id: task.id })
         if (options.isActive && !options.isActive()) break
         if (current?.id !== task.id || current.status !== 'active' || current.lastDelivery || current.executionActive ||
-            !ownsTitle(current.title, config) || current.scheduledAt !== task.scheduledAt ||
+            !ownsTask(current, config) || current.scheduledAt !== task.scheduledAt ||
             (task.updatedAt && current.updatedAt !== task.updatedAt)) {
           rejected.push({ id: placed.id, reason: 'task_changed' })
           continue
@@ -3131,14 +3220,14 @@ function registerTools(ctx, config) {
     output: { schema: { type: 'object' }, render: renderJson },
     isConcurrencySafe: () => true,
     async execute() {
-      const now = Date.now()
+      await refreshPrices(ctx, config)
       // The reported capacity has to match what the next enqueue can actually
       // book, so the armed tasks claim their instants first. The same list feeds
       // the budget estimate, which averages what those delivered tasks cost.
       const ours = await readQueue(ctx, config)
+      const budget = await readBudget(ctx, config, ours)
       return {
-        ...windowInfo(config, now, claimedInstants(ours)),
-        budget: await readBudget(ctx, config, ours),
+        ...windowInfo(config, Date.now(), claimedInstants(ours)), budget,
       }
     },
   })
@@ -3305,16 +3394,15 @@ function registerTools(ctx, config) {
         ...batchOutcome(prepared, [], 'not_attempted'),
       })
       if (exec?.signal?.aborted) return cancelled()
-      if (args.expectedPricing !== undefined) {
-        await refreshConfig(ctx, config, config)
-        if (args.expectedPricing !== pricingKey(config)) return pricingChanged()
-      }
+      await refreshPrices(ctx, config)
+      if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) return pricingChanged()
       // A price schedule that marks every hour as peak leaves nothing to plan
       // in: say so instead of arming a task in a window that does not exist.
-      if (config.windows.length === 0) return {
+      const noWindow = () => ({
         code: 'no_valley_window', message: NO_VALLEY_MESSAGE,
         ...batchOutcome(prepared, [], 'no_valley_window'),
-      }
+      })
+      if (!config.windows.length) return noWindow()
       // A permission preset that this Host does not offer would only fail later,
       // when the Session is pinned — and by then the user has stopped looking.
       // The queue checks it while the batch is still a request.
@@ -3342,6 +3430,7 @@ function registerTools(ctx, config) {
       // whose workspace and session choices have actually been prepared.
       const offer = (queued, budget, count) => {
         if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) return pricingChanged()
+        if (!config.windows.length) return noWindow()
         const now = Date.now()
         const refusal = checkAdmission(config, queued, prepared.length, now, budget)
         if (refusal) return { ...refusal, ...batchOutcome(prepared, [], refusal.code) }
@@ -3422,6 +3511,7 @@ function registerTools(ctx, config) {
       } else if (preparedExternally || initial || effectiveBudget(config).dailyBudgetUsd > 0 ||
           Date.now() >= admission.plan.slots[0].at) {
         try {
+          if (preparedExternally) await refreshPrices(ctx, config)
           const current = preparedExternally ? await readBudget(ctx, config, queued) : initial
           priorIds.clear()
           admission = offer(await readQueue(ctx, config, { ids: priorIds }), current, accepted.length)
@@ -3554,7 +3644,7 @@ function registerTools(ctx, config) {
     description: [
       'Remove queued tasks by id, or clear the whole pending queue with `all`.',
       'Removing ended records leaves their sessions intact. Only confirmed empty, idle, unused sessions prepared here may be archived on cancellation.',
-      'Refuses ids that are not valley-queue tasks (title prefix check), so unrelated scheduled tasks are never deleted.',
+      'Checks the title prefix and schedule type. Recurring Host rules stay outside the queue.',
     ].join(' '),
     parameters: {
       ids: {
@@ -3577,7 +3667,7 @@ function registerTools(ctx, config) {
       }
       // The first action after a restart may be a deletion. Count today's
       // existing tasks while they are still on the Host list.
-      let sessions
+      let sessions, selected
       if (history || args?.all === true || config.maxTasksPerDay > 0) {
         const queued = await readQueue(ctx, config)
         if (history) {
@@ -3589,8 +3679,11 @@ function registerTools(ctx, config) {
         }
         if (config.maxTasksPerDay > 0) dailyTally(config, Date.now(), queued)
         if (args?.all === true) {
-          // Clear only pending work, preserving ended tasks and their receipts.
-          ids = queued.filter(task => task.status === 'active' || task.status === 'paused').map(task => task.id)
+          // Keep the original revisions even when the Host returns live rows.
+          // A later edit or delivery must not become part of an earlier clear.
+          selected = new Map(queued.filter(task => !task.executionActive && !task.lastDelivery &&
+            (task.status === 'active' || task.status === 'paused')).map(task => [task.id, pinSnapshot(task)]))
+          ids = [...selected.keys()]
           if (ids.length === 0) return { deleted: [], skipped: [], discarded: [] }
         }
       }
@@ -3614,7 +3707,7 @@ function registerTools(ctx, config) {
             skipped.push({ id, reason: 'edit_conflict' })
             continue
           }
-          if (!ownsTitle(task?.title, config)) {
+          if (!ownsTask(task, config)) {
             skipped.push({ id, reason: 'not_queued' })
             continue
           }
@@ -3631,9 +3724,14 @@ function registerTools(ctx, config) {
               continue
             }
           }
-          const pending = (task.status === 'active' || task.status === 'paused') && !task.lastDelivery
-          if (args.all === true && !pending) {
+          const pending = (task.status === 'active' || task.status === 'paused') && !task.lastDelivery && !task.executionActive
+          if (selected && !pending) {
             skipped.push({ id, reason: 'ended' })
+            continue
+          }
+          const original = selected?.get(id)
+          if (selected && (!matchesReservation(task, original) || task.updatedAt !== original.updatedAt)) {
+            skipped.push({ id, reason: 'edit_conflict' })
             continue
           }
           const reason = await confirmedDeletion(ctx, task)
@@ -3665,7 +3763,7 @@ function registerTools(ctx, config) {
 
   const queueTool = defineTool({
     name: 'valley_queue',
-    description: 'List the tasks this plugin has queued: the durable Host scheduled tasks whose title starts with the configured prefix. Read-only.',
+    description: 'List one-shot Host reservations with the configured queue prefixes. Read-only.',
     parameters: {
       active: {
         type: 'boolean',
@@ -3780,6 +3878,7 @@ function registerTools(ctx, config) {
     async execute(args) {
       const requested = Number.isSafeInteger(args.count) ? args.count : 1
       const count = Math.max(1, Math.min(MAX_TASKS_PER_CALL, requested))
+      await refreshPrices(ctx, config)
       const queued = await readQueue(ctx, config)
       const budget = await readBudget(ctx, config, queued)
       const now = Date.now()

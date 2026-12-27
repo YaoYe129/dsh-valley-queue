@@ -46,6 +46,16 @@ All notable changes to this project are documented here. The format follows
 - Keep sessions with queued messages, pending approvals or new schedule
   references out of automatic cleanup. Recheck the dispatch limit when a
   short-lead booking loses its acknowledgement.
+- Keep waiting tasks in order when a long run delays their starts. Use
+  the remaining off-peak slots before moving to the next window.
+- Check current prices before booking or resuming. Ignore older price
+  responses that arrive late. Verify the start time after a resume and
+  recount available places after a conflict.
+- Keep a confirmed pause valid when editing a task after its original
+  start time. Ask for a delivery check if another edit breaks that match.
+- Leave recurring Host rules alone even when their titles share a queue
+  prefix. Clearing the queue skips tasks that started or changed during
+  the operation.
 
 ## [1.0.0]
 

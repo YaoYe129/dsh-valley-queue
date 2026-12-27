@@ -954,6 +954,91 @@ test('resume consumes capacity only after a confirmed edit and never spends dail
   assert.equal((await tools.get('valley_resume').execute({ ids: ['third'] })).changed.length, 1)
 })
 
+function pausedBatch(t, config = {}) {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  const h = harness({ timeZone: 'UTC', windowsSource: 'config', windows: allDay, ...config })
+  for (const id of ['first', 'second']) {
+    h.scheduled.push(pending(id, '07:30', {
+      kind: 'at', status: 'paused', updatedAt: iso('06:30'), target: { kind: 'new', create: {} },
+    }))
+  }
+  return { ...h, resume: () => h.tools.get('valley_resume').execute({ ids: ['first', 'second'] }) }
+}
+
+test('a lost resume response cannot admit two tasks to the last queue place', async t => {
+  const h = pausedBatch(t, { maxQueued: 1 })
+  const edit = h.ctx.schedule.edit
+  h.ctx.schedule.edit = async request => {
+    const result = await edit(request)
+    if (request.id === 'first') throw new Error('lost reply')
+    return result
+  }
+  const result = await h.resume()
+  assert.deepEqual(h.scheduled.map(row => row.status), ['active', 'paused'])
+  assert.deepEqual(result.changed, ['first'])
+  assert.deepEqual(result.skipped, [{ id: 'second', reason: 'queue_full' }])
+  assert.equal(h.updated.length, 1)
+})
+
+test('a competing resume occupies its slot even when our own edit is refused', async t => {
+  const h = pausedBatch(t)
+  const edit = h.ctx.schedule.edit
+  h.ctx.schedule.edit = async request => {
+    if (request.id !== 'first') return edit(request)
+    Object.assign(h.scheduled[0], { status: 'active', updatedAt: iso('07:00') })
+    return { id: 'first', code: 'schedule_conflict' }
+  }
+  const result = await h.resume()
+  assert.deepEqual(result.changed, ['second'])
+  assert.deepEqual(h.scheduled.map(row => row.scheduledAt), [iso('07:30'), iso('07:35')])
+})
+
+test('resuming in an occupied slot must confirm both activation and the new time', async t => {
+  const h = pausedBatch(t)
+  h.scheduled.push(pending('holder', '07:30'))
+  const edit = h.ctx.schedule.edit
+  h.ctx.schedule.edit = request => request.id === 'first'
+    ? edit({ ...request, patch: { active: true } }) : edit(request)
+  const result = await h.resume()
+  assert.ok(!result.changed.includes('first'))
+  assert.ok(!result.moved.some(row => row.id === 'first'))
+  assert.deepEqual(result.skipped[0], { id: 'first', reason: 'edit_unconfirmed' })
+})
+
+test('a missing resume receipt and unreadable occupancy leave the remaining batch untouched', async t => {
+  const h = pausedBatch(t, { maxQueued: 1 })
+  const edit = h.ctx.schedule.edit
+  h.ctx.schedule.edit = async request => {
+    await edit(request)
+    h.ctx.schedule.view = h.ctx.schedule.list = async () => { throw new Error('disconnected') }
+    throw new Error('response lost')
+  }
+  const result = await h.resume()
+  assert.deepEqual(h.updated.map(entry => entry.id), ['first'])
+  assert.deepEqual(result.changed, [])
+  assert.deepEqual(result.skipped, [
+    { id: 'first', reason: 'edit_unconfirmed' }, { id: 'second', reason: 'schedule_failed' },
+  ])
+  assert.equal(h.scheduled[1].status, 'paused')
+})
+
+test('a paused task changed during the price lookup cannot be resumed using the old selection', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  const task = pending('first', '07:30', { kind: 'at', status: 'paused', updatedAt: iso('06:00') })
+  let change = false
+  const meter = { getLocalState: async () => {
+    if (change) Object.assign(task, { title: '【谷价】new', scheduledAt: iso('08:00'), updatedAt: iso('07:00') })
+    return { config: { peakEnabled: false } }
+  } }
+  const h = harness({}, { costMeter: meter }, [task])
+  await new Promise(resolve => setImmediate(resolve))
+  change = true
+  const reply = await h.tools.get('valley_resume').execute({ ids: ['first'] })
+  assert.deepEqual(h.updated, [])
+  assert.deepEqual(reply.skipped, [{ id: 'first', reason: 'edit_conflict' }])
+  assert.equal(task.status, 'paused')
+})
+
 test('valley_preview plans seats without arming anything', async () => {
   const { tools, created, scheduled } = harness({ windows: allDay })
   scheduled.push({
@@ -2055,6 +2140,47 @@ test('panel cancel endpoint deletes a queued task', async () => {
   assert.equal(scheduled.length, 0)
 })
 
+test('recurring Host tasks sharing a queue prefix are left alone by every queue action', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  const external = [
+    pending('report', '08:00', { kind: 'daily', prompt: 'daily report' }),
+    pending('week', '08:01', { kind: 'weekly', status: 'paused', updatedAt: iso('06:00') }),
+    pending('old', '08:02', { title: '[old]reminder', kind: 'cron' }),
+  ]
+  const before = structuredClone(external)
+  const h = harness({ windowsSource: 'config', windows: allDay, titlePrefixHistory: ['[old]'] }, {}, external)
+  const call = (name, args) => h.tools.get('valley_' + name).execute(args)
+  const ids = external.map(row => row.id)
+  assert.deepEqual((await call('pause', { ids })).changed, [])
+  assert.deepEqual((await call('resume', { ids })).changed, [])
+  assert.equal((await call('retask', { id: 'report', title: 'edited' })).code, 'not_queued')
+  assert.deepEqual((await call('cancel', { ids })).deleted, [])
+  assert.deepEqual(h.updated, [])
+  assert.deepEqual(h.scheduled, before)
+})
+
+test('clearing the queue preserves unrelated schedules, in-flight deliveries and intervening edits', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  const h = harness({ windowsSource: 'config', windows: allDay }, {}, [
+    pending('daily', '07:45', { kind: 'daily' }),
+    pending('started', '07:00', { kind: 'at', executionActive: true }),
+    pending('changed', '07:15', { kind: 'at', updatedAt: iso('06:00') }),
+    pending('ours', '07:20', { kind: 'at' }),
+    pending('legacy', '07:25', { status: 'paused' }),
+  ])
+  const view = h.ctx.schedule.view
+  h.ctx.schedule.view = async request => {
+    const row = await view(request)
+    if (request.id === 'changed') Object.assign(row, { updatedAt: iso('07:00'), prompt: 'new work' })
+    return row
+  }
+  const reply = await h.tools.get('valley_cancel').execute({ all: true })
+  assert.deepEqual(reply.deleted, ['ours', 'legacy'])
+  assert.deepEqual(h.scheduled.map(row => row.id), ['daily', 'started', 'changed'])
+  const list = await h.tools.get('valley_queue').execute({ active: false })
+  assert.ok(!list.items.some(row => row.id === 'daily'))
+})
+
 test('valley_cancel clears the pending queue and keeps finished records', async () => {
   const { tools, scheduled } = harness({})
   scheduled.push(
@@ -2302,6 +2428,100 @@ test('a price policy with no off-peak hour refuses to arm a task', async () => {
   await new Promise(resolve => setTimeout(resolve, 0))
   const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'nightly report' }] }, {})
   assert.equal(result.code, 'no_valley_window')
+})
+
+test('resuming before the next price poll cannot arm a task in a newly blocked window', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  let peak = { peakEnabled: false }
+  const meter = { getLocalState: async () => ({ config: peak }) }
+  const h = harness({ windows: allDay }, { costMeter: meter })
+  await new Promise(resolve => setImmediate(resolve))
+  h.scheduled.push(pending('sleeping', '07:30', { kind: 'at', status: 'paused', updatedAt: iso('06:00') }))
+  peak = { peakEnabled: true, peakSchedule: 'utc-weekdays', peakWindows: [{ start: 7, end: 10 }] }
+  const result = await h.tools.get('valley_resume').execute({ ids: ['sleeping'] })
+  assert.deepEqual(result.changed, ['sleeping'])
+  assert.equal(h.scheduled[0].scheduledAt, iso('10:00'))
+})
+
+test('planning and tool submissions before the next price poll respect a day with no valley', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  for (const action of ['enqueue', 'preview', 'window', 'resume']) {
+    let peak = { peakEnabled: false }
+    const h = harness({ windows: allDay }, { costMeter: { getLocalState: async () => ({ config: peak }) } })
+    await new Promise(resolve => setImmediate(resolve))
+    h.scheduled.push(pending('paused', '07:30', { kind: 'at', status: 'paused', updatedAt: iso('06:00') }))
+    peak = { peakEnabled: true, peakWindows: [{ start: 0, end: 24 }], peakHolidays: [] }
+    const reply = await h.tools.get('valley_' + action).execute({
+      tasks: [{ prompt: 'only off peak' }], count: 1, ids: ['paused'],
+    })
+    if (action === 'window') assert.deepEqual(reply.windows, [])
+    else assert.equal((reply.admissionRefused ?? reply).code, 'no_valley_window', action)
+    assert.equal(h.created.length, 0)
+    assert.equal(h.scheduled[0].status, 'paused')
+  }
+})
+
+test('manual windows still govern booking and resume even when the meter marks the whole day as peak', async t => {
+  t.mock.method(Date, 'now', () => utc('07:00'))
+  const meter = fakeMeter({ peakEnabled: true, peakWindows: [{ start: 0, end: 24 }] })
+  const h = trackCreated(harness({
+    timeZone: 'UTC', windowsSource: 'config', windows: [{ start: '08:00', end: '09:00' }],
+  }, { costMeter: meter }))
+  const preview = await h.tools.get('valley_preview').execute({ count: 1 })
+  const booked = await h.tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'manual hours' }] })
+  assert.equal(preview.slots[0].at, iso('08:00'))
+  assert.equal(booked.scheduled[0].scheduledAt, iso('08:00'))
+  const ids = [booked.scheduled[0].id]
+  assert.deepEqual((await h.tools.get('valley_pause').execute({ ids })).changed, ids)
+  assert.deepEqual((await h.tools.get('valley_resume').execute({ ids })).changed, ids)
+  assert.equal(h.scheduled[0].scheduledAt, iso('08:00'))
+})
+
+test('out-of-order price refreshes cannot replace a newer policy with an older result', async () => {
+  const base = testing.resolveConfig({})
+  const live = { ...base }
+  let finish
+  const earlier = new Promise(resolve => { finish = resolve })
+  const refresh = meter => testing.refreshConfig({ get: () => meter }, live, base)
+  const delayed = refresh({ getLocalState: () => earlier })
+  await refresh(fakeMeter({ peakEnabled: true, peakWindows: [{ start: 0, end: 24 }] }))
+  assert.deepEqual(live.windows, [])
+  finish({ config: { peakEnabled: false } })
+  await delayed
+  assert.deepEqual(live.windows, [])
+})
+
+test('model setup through a changed price sheet must release the pin and keep the task unscheduled', async () => {
+  let peak = { peakEnabled: false }
+  const h = duringPreparation({ windowsSource: 'costMeter' }, () => {
+    peak = { peakEnabled: true, peakWindows: [{ start: 0, end: 24 }] }
+  })
+  h.ctx.get('costMeter').getLocalState = async () => ({ config: peak })
+  await new Promise(resolve => setImmediate(resolve))
+  await h.tools.get('valley_repair').execute({})
+  const snapshot = await h.tools.get('valley_window').execute({})
+  const reply = await h.tools.get('valley_enqueue').execute({
+    tasks: [{ prompt: 'pinned', model: 'deepseek/deepseek-chat' }], expectedPricing: snapshot.pricingKey,
+  }, { agent })
+  assert.equal(reply.code, 'pricing_changed')
+  assert.equal(h.created.length, 0)
+  assert.deepEqual(h.archived, ['session-new-1'])
+})
+
+test('a price change while verifying the conversation applies before a scheduled follow-up', async () => {
+  let peak = { peakEnabled: false }
+  const h = followupHarness({ windowsSource: 'costMeter' }, {
+    costMeter: { getLocalState: async () => ({ config: peak }) },
+  })
+  const controller = h.ctx.get('sessionController')
+  const list = controller.list
+  controller.list = async () => {
+    peak = { peakEnabled: true, peakWindows: [{ start: 0, end: 24 }] }
+    return list()
+  }
+  const reply = await h.submit({ mode: 'valley' })
+  assert.equal(reply.result.code, 'no_valley_window')
+  assert.equal(h.created.length, 0)
 })
 
 test('valley_repair refuses to infer non-delivery after the Host slept', async () => {
@@ -2719,6 +2939,39 @@ function retaskFixture() {
   })
   return { ctx, task, controller, permissions, updated, edit }
 }
+
+test('changing model, permission and text after a confirmed pause preserves one session and one reservation', async t => {
+  t.mock.method(Date, 'now', () => utc('08:00'))
+  const task = pending('review', '07:30', {
+    kind: 'at', status: 'paused', updatedAt: iso('07:00'), prompt: 'draft', target: { kind: 'new', create: {} },
+  })
+  const controller = fakeController()
+  const permissions = fakePermissions()
+  const h = harness({ windows: allDay, windowsSource: 'config', timeZone: 'UTC' }, {
+    sessionController: controller, permissionPresets: permissions, sessions: { get: id => ({ id }) },
+  }, [task])
+  const write = h.ctx.schedule.edit
+  h.ctx.schedule.edit = async request => {
+    assert.equal(request.expectedUpdatedAt, task.updatedAt)
+    const result = await write(request)
+    task.updatedAt = new Date(Date.now() + h.updated.length).toISOString()
+    return { ...result, updatedAt: task.updatedAt }
+  }
+  for (const change of [{ model: 'deepseek/deepseek-chat' }, { permission: 'read-only' }, { prompt: 'final' }]) {
+    const result = await h.tools.get('valley_retask').execute({ id: task.id, expectedUpdatedAt: task.updatedAt, ...change })
+    assert.equal(result.changed, true, result.code)
+    assert.equal(task.status, 'paused')
+    assert.equal(task.scheduledAt, iso('07:30'))
+  }
+  const resumed = await h.tools.get('valley_resume').execute({ ids: [task.id] })
+  assert.deepEqual(resumed.changed, ['review'])
+  assert.equal(task.scheduledAt, iso('08:01'))
+  assert.equal(task.prompt, 'final')
+  assert.equal(controller.created.length, 1)
+  assert.equal(permissions.applied.length, 1)
+  assert.equal(task.target.sessionId, 'session-new-1')
+  assert.equal(h.scheduled.length, 1)
+})
 
 test('a schedule conflict leaves the current session untouched', async () => {
   const { ctx, task, controller, permissions, edit } = retaskFixture()
@@ -3679,7 +3932,8 @@ test('an early start has no rendering or submission path for near, active execut
     const h = advanceHarness(changes)
     assert.equal((await h.preview()).ok, false)
     const item = (await h.tools.get('valley_queue').execute({ active: false })).items[0]
-    assert.equal(item.canAdvance, false)
+    if (changes.kind === 'daily') assert.equal(item, undefined)
+    else assert.equal(item.canAdvance, false)
     assert.equal(h.updated.length, 0)
   }
 })
