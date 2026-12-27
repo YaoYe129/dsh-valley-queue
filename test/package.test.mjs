@@ -35,11 +35,17 @@ test('the manifest only names paths that exist', async () => {
   }
 })
 
+test('the package version matches its release channel', () => {
+  if (manifest.private === true) {
+    assert.match(manifest.version, /^\d+\.\d+\.\d+-dev\.[1-9]\d*$/)
+  } else if (manifest.publishConfig?.tag === 'preview') {
+    assert.match(manifest.version, /^\d+\.\d+\.\d+-preview\.[1-9]\d*$/)
+  } else {
+    assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
+  }
+})
+
 test('the package exports and entry points resolve', async () => {
-  // Shared release artifacts keep a numeric version. Local test archives
-  // use a private prerelease to avoid impersonating the published build.
-  const version = manifest.private === true ? /^\d+\.\d+\.\d+-dev\.[1-9]\d*$/ : /^\d+\.\d+\.\d+$/
-  assert.match(manifest.version, version)
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.license, 'MIT')
   assert.ok(manifest.engines?.node, 'engines.node must be declared')
@@ -176,7 +182,7 @@ test('the bundle patch keeps the shipped defaults and documents them', async () 
 
 test('the changelog tops out at the shipped version', async () => {
   const changelog = await read('CHANGELOG.md')
-  const released = [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+(?:-dev\.\d+)?)\]/gm)].map(match => match[1])
+  const released = [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+(?:-(?:dev|preview)\.[1-9]\d*)?)\]/gm)].map(match => match[1])
   assert.ok(released.length > 0, 'CHANGELOG.md has no version section')
   assert.equal(released[0], manifest.version, 'the newest changelog entry must match package.json')
 })

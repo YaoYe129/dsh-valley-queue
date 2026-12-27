@@ -4,13 +4,24 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Preview the schedule, choose a workspace and execution identity, then open the target session to check the result.
 
-![Island dashboard with the current window, next start, seven days of spend and pending tasks](docs/panel-en.png)
+> **1.0.0-preview.1** opens with the timeline and shows task details alongside the schedule. This preview builds on 0.15.1. UI checks used a simulated host. Testing in a live DSH instance is pending.
+
+![Preview timeline with estimated starts and budget in the Chinese interface](docs/preview-timeline.png)
 
 > **Keep the host running.** Off-peak hours determine when a task is scheduled to start. Long tasks can continue into peak hours. The budget check and optional wrap-up reminder cannot stop a running session.
 
 ## Install
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
+
+**Try the preview** in a separate DSH profile. Both builds use the same plugin ID. Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.0-preview.1.tgz`. Leave the archive compressed. If your test profile is named `preview`, you can also run this command in the directory containing the archive.
+
+```sh
+dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
+```
+
+<details>
+<summary>Installation and compatibility for stable 0.15.1</summary>
 
 Version 0.15.1 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1). Check the main folder in **Add task** when upgrading to a multi-directory workspace.
 
@@ -34,6 +45,8 @@ You can also download the archive from the [GitHub release](https://github.com/Y
 dsh plugin --profile web add dsh-valley-queue
 ```
 
+</details>
+
 <details>
 <summary>Build and install from source</summary>
 
@@ -42,7 +55,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-0.15.1.tgz"
+dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
 ```
 
 </details>
@@ -51,7 +64,7 @@ The optional `dsh-cost-meter` provides pricing hours and billing data. If the pr
 
 ## Your first task
 
-1. Open **Valley Queue** to check the next available start and remaining capacity.
+1. Open **Valley Queue** to see the next available start. Expand **Today’s schedule** to see the countdown, remaining capacity and spending.
 2. Choose **Add task**. The first line becomes the title if you leave the name blank. Include the paths, constraints and acceptance criteria the new session will need. It cannot see this conversation.
 3. Verify the folder, model, thinking mode and permission. Choose **Queue task** or press `Ctrl / ⌘ + Enter` in the task instructions.
 4. Check the pending list for waiting and paused work. After delivery, expand the row and open the target session to verify the result. A delivery receipt confirms only that the host sent the task.
@@ -69,7 +82,15 @@ You can also ask in chat.
 
 ## Appearance
 
-Island is the default. Its coast changes from sunlight to moonlight as you switch modes. Select Aurora for northern lights over snow peaks or try dark Sunset for a sun setting behind the hills. The dashboard and task dialog share the scene. The palette, light or dark mode and display currency are stored separately on this device. The gallery uses illustrative tasks and spending.
+[Task list screenshot](docs/preview-tasks.png) · [Delivery review screenshot](docs/preview-verify.png)
+
+**Timeline** opens on first use. Enter a count from 1 to 50 and choose **Refresh preview** to check each start time. The first candidate still needs an admission check. Dashed slots reserve no capacity. Estimates use the available slots only. A dash indicates missing data.
+
+Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
+
+**Tasks** offers queue and session filters. Only confirmed ended sessions collapse under **All**. Open **Manage queue** for repair, preview or clearing pending tasks. Pricing and spending appear below both views.
+
+Use the header swatch to choose Island, Aurora or Sunset, switch modes or change currency. Island dark is the default. Sunset uses the same sun and three ridges in both modes and in the task dialog. View, palette, mode and currency are saved separately on this device. The gallery below shows the published 0.15.1 design, including its previous light Sunset background.
 
 <details>
 <summary>All six combinations</summary>

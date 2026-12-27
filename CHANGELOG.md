@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-preview.1] - 2026-12-27
+
+### Changed
+
+- Open the timeline on first use. Inspect a task alongside its schedule and
+  check individual trial starts, estimated cost and remaining budget.
+- Keep running and unresolved sessions visible in All. Expand completed
+  sessions and queue management separately.
+- Keep the three palettes and independent light and dark modes. Both Sunset
+  modes now share the same sun and ridges in the main panel and task dialog.
+
 ## [0.15.1] - 2026-12-27
 
 ### Fixed
@@ -169,7 +180,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.0-preview.1...HEAD
+[1.0.0-preview.1]: README.en.md#install
 [0.15.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1
 [0.15.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0
 [0.14.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1

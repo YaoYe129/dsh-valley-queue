@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.15.1'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.0-preview.1'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
     // shown the moment it arrives, so a fast read never looks like a stall.
     const SPIN_TURN_MS = 700
     const STYLE_ID = 'dsh-valley-queue-styles'
+    const VIEW_KEY = 'vq-view'
     const THEME_KEY = 'vq-theme'
     const PALETTE_KEY = 'vq-palette'
     const PALETTES = ['island', 'aurora', 'sunset']
@@ -50,6 +51,21 @@ window.__ModuleLoader__.load({
      */
     const COPY = {
       zh: {
+        timeline: '时间线', taskList: '任务列表', backPreview: '返回排期预览',
+        planHeading: '今日排期', localZone: '北京时间', leftToday: '今日剩余预算',
+        appearance: '配色、明暗和货币', manage: '队列管理', more: '更多操作',
+        trialCount: '试排数量', trialPosition: n => '试排位置 ' + n,
+        minus: '减少试排数量', plus: '增加试排数量', startTimes: '预计开始',
+        interval: '最小间隔', intervalMinutes: n => n + ' 分钟', intervalSeconds: n => n + ' 秒',
+        totalEstimate: '预计合计', leftEstimate: '试排后预计剩余', overEstimate: '预计超出今日余额',
+        candidate: '下一空位，刷新预览可核对限制', needsPreview: '刷新预览以获取可用时间',
+        previewOnly: '仅预览，不占用位置', updatePreview: '刷新预览',
+        seeReason: '查看原因', noReceipt: '未收到投递回执', originalSlot: '原预约', original: '原定',
+        verifyHost: '请先核对宿主记录，避免重复投递。',
+        differentDay: '余额按今天的预算估算。跨日任务以执行当天账单为准。',
+        deliveryRecord: '投递记录', hasDelivery: '已有记录', unconfirmed: '尚未确认',
+        sessionState: '会话状态', checkedDelivery: '我已核对，确认任务未投递',
+        doneGroup: n => '已结束的会话 ' + n,
         nav: '谷价队列',
         title: '谷价队列',
         subtitle: '提前排好的任务会在下一个谷价窗口开启后，逐个开新会话执行。',
@@ -176,7 +192,6 @@ window.__ModuleLoader__.load({
         colTime: '时间',
         colCost: '花费',
         colActions: '操作',
-        endedGroup: n => `历史任务 ${n} 个`,
         expand: '展开',
         collapse: '收起',
 
@@ -447,6 +462,21 @@ window.__ModuleLoader__.load({
         },
       },
       en: {
+        timeline: 'Timeline', taskList: 'Tasks', backPreview: 'Back to preview',
+        planHeading: 'Today’s schedule', localZone: 'Beijing time', leftToday: 'Remaining today',
+        appearance: 'Palette, theme and currency', manage: 'Manage queue', more: 'More actions',
+        trialCount: 'Task count', trialPosition: n => 'Trial slot ' + n,
+        minus: 'Decrease task count', plus: 'Increase task count', startTimes: 'Estimated starts',
+        interval: 'Minimum gap', intervalMinutes: n => n + ' min', intervalSeconds: n => n + ' s',
+        totalEstimate: 'Estimated total', leftEstimate: 'Estimated balance', overEstimate: 'Over today’s balance',
+        candidate: 'Next opening. Refresh to check limits.', needsPreview: 'Refresh to check availability.',
+        previewOnly: 'Preview only. No slots reserved.', updatePreview: 'Refresh preview',
+        seeReason: 'Review', noReceipt: 'No delivery receipt', originalSlot: 'Original slot', original: 'Planned',
+        verifyHost: 'Check schedules and sessions in the host to avoid a duplicate delivery.',
+        differentDay: 'Compared with today’s balance. Charges can fall on a different day.',
+        deliveryRecord: 'Delivery', hasDelivery: 'Recorded', unconfirmed: 'Unconfirmed',
+        sessionState: 'Session', checkedDelivery: 'I checked and confirmed the task was not delivered.',
+        doneGroup: n => 'Ended sessions ' + n,
         nav: 'Valley queue',
         title: 'Valley queue',
         subtitle: 'Queued work starts as a fresh session, one by one, once the next off-peak window opens.',
@@ -575,7 +605,6 @@ window.__ModuleLoader__.load({
         colTime: 'Time',
         colCost: 'Cost',
         colActions: 'Actions',
-        endedGroup: n => `${n} in history`,
         expand: 'Expand',
         collapse: 'Collapse',
 
@@ -849,31 +878,31 @@ window.__ModuleLoader__.load({
   --vq-a:#809dff;--vq-b:#4dc9f1;--vq-c:#5de4bc;--vq-d:#c3e776;--vq-e:#ffca68;
   --action:linear-gradient(110deg,#9db8ff,#7edbf5 48%,#9aefba);
   --bg:#111b20;--panel:#152127;--menu:#1c2e35;--accent:#86e0ee;--accent-alt:#a4e5b0;
-  --ink:#edf9fa;--ink-2:#bfdbdf;--ink-3:#a2bec4;--link:#8de6e4;--vq-glint:#d4fff3;
+  --ink:#edf9fa;--ink-2:#bfdbdf;--ink-3:#a2bec4;--link:#8de6e4;
 }
 .vq-page[data-theme="light"][data-palette="island"],.vq-page[data-theme="light"] .vq-palette[data-palette="island"]{
   --vq-a:#4476fa;--vq-b:#09afd8;--vq-c:#0cc398;--vq-d:#aed843;--vq-e:#ffb639;
   --action:linear-gradient(110deg,#3a4eb1,#096e9e 48%,#017860);
   --bg:#f5fafb;--panel:#fdffff;--menu:#fff;--accent:#056b8b;--accent-alt:#15744f;
-  --ink:#142c36;--ink-2:#324f5c;--ink-3:#49616c;--link:#006674;--vq-glint:#fff;
+  --ink:#142c36;--ink-2:#324f5c;--ink-3:#49616c;--link:#006674;
 }
 .vq-page[data-palette="aurora"],.vq-palette[data-palette="aurora"]{
   --vq-a:#40deb9;--vq-b:#779dff;--vq-c:#b090ff;--vq-d:#ff92b5;--vq-e:#ffbb72;
   --action:linear-gradient(110deg,#7ad9ff,#96acff 48%,#ddb2ff);
   --bg:#141622;--panel:#1a1d2e;--menu:#23283e;--accent:#95baff;--accent-alt:#dbb1fc;
-  --ink:#f3f5fc;--ink-2:#ccd1e9;--ink-3:#aeb8d6;--link:#b2c6ff;--vq-glint:#c2cdff;
+  --ink:#f3f5fc;--ink-2:#ccd1e9;--ink-3:#aeb8d6;--link:#b2c6ff;
 }
 .vq-page[data-theme="light"][data-palette="aurora"],.vq-page[data-theme="light"] .vq-palette[data-palette="aurora"]{
   --vq-a:#19c7b1;--vq-b:#4385fa;--vq-c:#915df3;--vq-d:#fb80af;--vq-e:#ffb35d;
   --action:linear-gradient(110deg,#1368c3,#4c50c9 48%,#9940b6);
   --bg:#f7f8ff;--panel:#fdfdff;--menu:#fff;--accent:#3558b8;--accent-alt:#7840af;
-  --ink:#1b2337;--ink-2:#404c65;--ink-3:#525f77;--link:#3547a5;--vq-glint:#fff;
+  --ink:#1b2337;--ink-2:#404c65;--ink-3:#525f77;--link:#3547a5;
 }
 .vq-page[data-palette="sunset"],.vq-palette[data-palette="sunset"]{
   --vq-a:#869fe0;--vq-b:#b2a1d8;--vq-c:#e393a4;--vq-d:#f5a17e;--vq-e:#fbd093;
   --action:linear-gradient(110deg,#ee9aa0,#ffb08d 56%,#f8c38f);
   --bg:#161821;--panel:#20232f;--menu:#2b2e3d;--accent:#f8b598;--accent-alt:#c7b4eb;
-  --ink:#f0eff3;--ink-2:#cccedc;--ink-3:#a7acc3;--link:#ffba98;--vq-glint:#ffe4dc;
+  --ink:#f0eff3;--ink-2:#cccedc;--ink-3:#a7acc3;--link:#ffba98;
 }
 .vq-page[data-theme="dark"][data-palette="sunset"]{
   --amber:#efc58f;--amber-dot:#e9af71;--mint:#93d6c6;--mint-dot:#81caba;--red:#ff9b9f;
@@ -884,7 +913,7 @@ window.__ModuleLoader__.load({
   --vq-a:#7669fb;--vq-b:#c14cc4;--vq-c:#f3517b;--vq-d:#ff8a34;--vq-e:#ffca40;
   --action:linear-gradient(110deg,#7041b4,#b32f71 48%,#bf461c);
   --bg:#fff8f6;--panel:#fffefd;--menu:#fff;--accent:#9c3771;--accent-alt:#99451d;
-  --ink:#302339;--ink-2:#593f51;--ink-3:#6a5363;--link:#92315f;--vq-glint:#fff8e9;
+  --ink:#302339;--ink-2:#593f51;--ink-3:#6a5363;--link:#92315f;
 }
 .vq-page{
   --font-sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
@@ -992,11 +1021,6 @@ window.__ModuleLoader__.load({
     radial-gradient(ellipse 18% 138% at 99% 0%,color-mix(in srgb,var(--vq-e) 43%,transparent),transparent),
     linear-gradient(var(--glass),var(--glass)),var(--spectrum);
 }
-.vq-grid .vq-waves,.vq-dialog-head .vq-waves{width:110%;max-width:none;height:94%;position:absolute;bottom:-6%;left:-5%;z-index:-1;
-  pointer-events:none;opacity:.56;transform-origin:bottom;transition:transform .7s var(--ease);
-  mask-image:linear-gradient(transparent 36%,rgba(0,0,0,.56) 65%,#000 94%)}
-.vq-grid:hover .vq-waves{transform:translateX(2.5%) scaleY(1.1)}
-
 /* Share a horizon below the numbers. Stretch the coastlines, not the trees or sky objects. */
 :is(.vq-grid,.vq-dialog-head):has(>.vq-scene){padding-bottom:39px}
 :is(.vq-grid,.vq-dialog-head):has(>.vq-scene)::before{content:none}
@@ -1043,14 +1067,25 @@ window.__ModuleLoader__.load({
   mask-composite:intersect;transform-origin:bottom;transition:transform 1.4s var(--ease)}
 .vq-grid:hover .vq-lights{transform:translateX(-2%) scaleY(1.08)}
 
-.vq-scene[data-scene="sunset"]{--glow:42px;
+/* Sunset keeps the same foreground, ridges and horizon in both modes. */
+.vq-scene[data-scene="sunset"]{--glow:var(--art);--horizon:57%;
+  --distant:#614665;--hills:#3c3b5c;--near-hills:#282c46;
+  --disc:linear-gradient(#ffe2af,#ffb278);--halo:#ff946b68;
   background:
-    radial-gradient(ellipse 19% var(--glow) at 57% 100%,#ffc078,#f58a65ad 48%,transparent),
-    radial-gradient(ellipse 48% calc(2 * var(--glow)) at 57% 111%,#dd6f65,#b75e798c 53%,transparent),
+    radial-gradient(ellipse 19% var(--glow) at var(--horizon) 100%,#ffc078,#f58a65ad 48%,transparent),
+    radial-gradient(ellipse 48% calc(2 * var(--glow)) at var(--horizon) 111%,#dd6f65,#b75e798c 53%,transparent),
     linear-gradient(164deg,#252f4b 2%,#363558 45%,#50364d 85%,#442f45)}
-.vq-scene[data-scene="sunset"]::before{content:"";position:absolute;left:57%;bottom:6px;transform:translateX(-50%);width:25px;height:25px;
-  border-radius:50%;background:linear-gradient(#ffe2af,#ffb278);box-shadow:0 0 calc(var(--glow) * .6) 4px #ff946b68}
-.vq-scene[data-scene="sunset"] svg{height:46px}
+.vq-page[data-theme="light"] .vq-scene[data-scene="sunset"]{
+  --distant:#e69eac;--hills:#bb93b5;--near-hills:#897bab;
+  --disc:linear-gradient(#fff9da 4%,#ffdc79 45%,#ff884e);--halo:#ffab42a8;
+  background:
+    radial-gradient(ellipse 21% var(--glow) at var(--horizon) 100%,#fff5b7 4%,#ffc279de 53%,transparent),
+    radial-gradient(ellipse 47% calc(2.2 * var(--glow)) at var(--horizon) 111%,#ffb179,#ffb39fbb 54%,transparent),
+    linear-gradient(169deg,#efe8ff 2%,#fff4ef 35%,#ffddd5 70%,#e4c3e3 100%)}
+.vq-scene[data-scene="sunset"]::before{content:"";position:absolute;left:var(--horizon);bottom:calc(var(--art) * .1);transform:translateX(-50%);
+  width:calc(var(--art) * .7);height:calc(var(--art) * .7);border-radius:50%;background:var(--disc);
+  box-shadow:0 0 calc(var(--glow) * .6) 4px var(--halo)}
+.vq-scene[data-scene="sunset"] svg{height:calc(var(--art) * 1.08)}
 .vq-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.09fr);align-self:stretch}
 .vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
   font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
@@ -1368,8 +1403,6 @@ window.__ModuleLoader__.load({
 @keyframes vqPop{from{opacity:0;transform:translateY(14px) scale(.976)}to{opacity:1;transform:none}}
 .vq-dialog-head{position:relative;isolation:isolate;overflow:hidden;flex:none;padding:18px var(--pad) 19px;
   border-bottom:1px solid var(--line)}
-.vq-dialog-head .vq-waves{height:73%;opacity:.63;animation:vqTide .8s var(--ease)}
-@keyframes vqTide{from{transform:translate(-4%,20%) scaleY(.65)}to{transform:none}}
 .vq-dialog-head h2{display:flex;align-items:center;gap:9px;margin:0;font-size:18px;line-height:26px;font-weight:650;
   letter-spacing:-.01em;padding-right:36px;color:var(--ink)}
 .vq-dialog-head h2 svg{color:var(--link);stroke-width:2}
@@ -1585,7 +1618,6 @@ window.__ModuleLoader__.load({
 }
 @container vqapp (max-width:660px){
   .vq-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px 0}
-  .vq-grid .vq-waves{height:65%;bottom:-3%}
   .vq-stat{gap:4px}
   .vq-budget{border-left:none;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:auto 1fr}
   .vq-money{justify-content:flex-end}
@@ -1721,10 +1753,373 @@ window.__ModuleLoader__.load({
 @media(pointer:coarse){
   .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link,.vq-page .vq-report{min-height:42px}
 }
+
+/* Layout follows the host panel, which may be narrower than the window. */
+.vq-page{--gutter:clamp(14px,3.5%,52px);--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--bg))}
+.vq-page[data-theme="light"]{--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--panel))}
+.vq-page .vq-app{max-width:1480px;padding:16px var(--gutter) 24px}
+.vq-app>*,.vq-layout>*{min-width:0}
+.vq-app>*,.vq-window,.vq-layout{
+  --unit:clamp(13px,min(1.64cqw,2.01vh),21px);
+  --title:clamp(16px,min(2.1cqw,2.5vh),27px);
+  --gap:clamp(15px,min(2.1cqw,2.42vh),28px);
+  --rule:color-mix(in srgb,var(--accent) 17%,var(--line))}
+.vq-page .vq-topbar{gap:10px;padding-bottom:0;position:relative;z-index:5}
+.vq-topbar .vq-h1{font-size:clamp(19px,min(2.6cqw,3.1vh),34px);gap:.46em}
+.vq-topbar .vq-mark{width:1.24em;height:1.24em}
+.vq-topbar .vq-actions{gap:clamp(7px,1.45cqw,20px);flex-wrap:nowrap}
+.vq-topbar .vq-actions>.vq-btn,.vq-topbar .vq-report,.vq-appearance>summary{
+  font-size:var(--unit);height:clamp(38px,min(4.3cqw,5vh),56px);border-radius:.68em}
+.vq-topbar .vq-btn--primary{padding-inline:1.05em}
+.vq-topbar .vq-btn--icon{width:2.1em}
+.vq-topbar .vq-btn svg{height:1.22em;width:1.22em}
+.vq-appearance,.vq-row-menu{position:relative}
+.vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary,.vq-window>summary{
+  list-style:none;cursor:pointer;color:var(--ink-2)}
+.vq-app summary::-webkit-details-marker{display:none}
+.vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary{
+  display:flex;align-items:center;justify-content:center;gap:.5em}
+.vq-appearance>summary::before,.vq-appearance>summary::after,.vq-jumps .vq-link+.vq-link::before{
+  content:"";height:1.1em;width:1px;background:var(--line-2)}
+.vq-appearance>summary::before{margin-right:.55em}
+.vq-appearance>summary::after{margin-left:.55em}
+.vq-swatch{width:2em;height:1em;border-radius:1em;background:var(--spectrum);box-shadow:0 0 0 2px var(--menu),0 0 0 3px var(--line)}
+.vq-appearance>summary svg,.vq-manage>summary svg,.vq-day-title svg{width:1.05em;height:1.05em;transform:rotate(90deg)}
+.vq-appearance[open]>summary svg,.vq-manage[open]>summary svg,.vq-window[open] .vq-day-title svg{transform:rotate(-90deg)}
+.vq-picker{position:absolute;z-index:4;top:100%;right:0;display:grid;gap:3px;min-width:156px;padding:7px;border:1px solid var(--line);
+  background:var(--menu);box-shadow:var(--shadow-pop);border-radius:13px}
+.vq-appearance .vq-picker{width:max-content;min-width:192px;max-width:calc(100vw - 32px)}
+.vq-picker .vq-palettes{display:grid;gap:1px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.vq-picker .vq-palette,.vq-picker .vq-btn,.vq-picker .vq-link{justify-content:flex-start;gap:10px;padding:0 12px;min-height:36px;font-size:14px}
+.vq-picker .vq-palette span{width:28px;height:14px}
+.vq-picker .vq-btn svg{width:16px;height:16px}
+.vq-page .vq-topbar+.vq-msg,.vq-topbar+.vq-sync-error{margin:14px 0 0}
+
+/* Continuous landscape, with the full window readings available on demand. */
+.vq-page .vq-app .vq-grid{
+  grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start;gap:10px;margin:0 -3.73%;
+  padding:clamp(21px,min(2.9cqw,3.4vh),40px) 3.73% clamp(42px,min(4.45cqw,5.2vh),60px);
+  border-radius:0;box-shadow:none;overflow:hidden}
+.vq-grid .vq-scene,.vq-grid::before{mask-image:linear-gradient(transparent,rgba(0,0,0,.26) 32%,#000 88%)}
+.vq-grid .vq-scene{--art:clamp(39px,min(5.2cqw,6vh),70px)}
+.vq-page[data-palette="sunset"] .vq-app .vq-grid{padding-bottom:clamp(46px,min(5.2cqw,6.2vh),70px)}
+.vq-grid .vq-scene .vq-lights{height:calc(var(--art) * 1.95)}
+.vq-page[data-theme="light"] .vq-grid .vq-scene[data-scene="aurora"]{
+  --rock:#9bb1ef;--ice:#fff;--range:#b7ceff;--ridge:#98aee8;
+  background:radial-gradient(ellipse 48% 65% at 62% 98%,#a6c5ff9c,transparent),linear-gradient(120deg,#f4f6ff,#e1eaff 58%,#f3f2ff)}
+.vq-page[data-theme="light"] .vq-grid .vq-scene .vq-lights{opacity:.74}
+.vq-grid .vq-scene[data-scene="aurora"]::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 29% 11% at 58% 46%,color-mix(in srgb,var(--polar) 62%,transparent),transparent),
+    radial-gradient(ellipse 36% 16% at 55% 56%,color-mix(in srgb,var(--blue) 55%,transparent),transparent),
+    radial-gradient(ellipse 30% 15% at 68% 61%,color-mix(in srgb,var(--violet) 29%,transparent),transparent);
+  transform:skewY(-13deg);filter:blur(4px)}
+.vq-window{min-width:0;grid-column:1/-1;grid-row:1}
+.vq-window>summary{width:60%;font-size:var(--unit);overflow-wrap:anywhere}
+.vq-window .vq-zone{white-space:nowrap}
+.vq-day-title,.vq-balance strong{display:block;color:var(--ink);font-size:clamp(24px,min(3.4cqw,4vh),44px);font-weight:700;line-height:1.3;letter-spacing:-.025em}
+.vq-day-title{margin-bottom:.15em}
+.vq-day-title svg{width:.52em;height:.52em;margin-left:.21em;color:var(--ink-3);vertical-align:middle}
+.vq-window>summary:hover .vq-day-title,.vq-appearance>summary:hover,.vq-balance:hover>span,.vq-manage>summary:hover{color:var(--link)}
+.vq-window .vq-hero{grid-template-columns:1fr 1fr 1.1fr;margin-top:16px;padding:14px 0;background:var(--glass);border-radius:12px}
+.vq-grid .vq-balance{grid-column:2;grid-row:1;justify-self:end;position:relative;max-width:100%;border:0;cursor:pointer;
+  background:transparent;color:var(--ink-2);font:inherit;font-size:var(--unit);text-align:right;overflow-wrap:anywhere;padding:.25em 0 0}
+.vq-balance>span{display:flex;align-items:center;justify-content:flex-end;gap:.35em}
+.vq-balance>span svg{order:-1;width:1em;height:1em;flex:none}
+.vq-balance strong{color:color-mix(in srgb,var(--link) 70%,var(--ink));margin-top:.06em}
+.vq-balance strong[data-empty="true"]{font-size:1.1em;margin-top:.35em}
+
+/* The two views use the same navigation baseline. */
+.vq-layout,.vq-queue{margin-top:var(--gap)}
+.vq-layout{display:grid;grid-template-columns:minmax(0,2.03fr) minmax(272px,1fr);column-gap:2.65%;
+  grid-template-rows:auto 1fr;grid-template-areas:"views inspector" "track inspector"}
+.vq-layout .vq-viewbar{grid-area:views}
+.vq-viewbar,.vq-views,.vq-jumps{display:flex;gap:10px;align-items:center}
+.vq-viewbar{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--rule)}
+.vq-views{gap:clamp(20px,4cqw,54px)}
+.vq-views button{position:relative;cursor:pointer;appearance:none;background:none;font:inherit;font-size:var(--title);font-weight:500;
+  line-height:1.45;color:var(--ink-2);border:0;padding:.05em .1em .6em}
+.vq-views button[aria-pressed="true"]{color:var(--ink);font-weight:700}
+.vq-views button[aria-pressed="true"]::after{content:"";position:absolute;inset:auto 0 -1px;height:max(3px,.19em);background:var(--accent)}
+.vq-views button:hover{color:var(--link)}
+.vq-layout .vq-link,.vq-viewbar .vq-link,.vq-queue .vq-row-actions>.vq-link{
+  min-height:2em;height:auto;font-size:var(--unit);padding:.16em .32em;gap:.4em;color:var(--link);font-weight:550}
+.vq-layout .vq-link svg,.vq-viewbar .vq-link svg,.vq-queue .vq-row-actions>.vq-link svg{height:1.12em;width:1.12em;flex:none}
+.vq-layout .vq-link--danger{color:var(--red)}
+.vq-jumps,.vq-viewbar>.vq-link{padding-bottom:.58em;font-size:var(--unit)}
+.vq-jumps .vq-link{color:var(--ink-2);font-weight:500;padding-inline:.1em}
+.vq-jumps .vq-link+.vq-link::before{margin-inline:.35em .5em}
+.vq-app .vq-link.vq-review-link,.vq-queue .vq-row-actions>.vq-review-link{color:var(--amber)}
+.vq-review-link svg:first-child,.vq-tag--amber svg,.vq-state[data-state="review"] svg,.vq-review-card>svg{color:var(--amber-dot);flex:none}
+
+/* Ordered list, fixed time column and one shared spine. */
+.vq-track{grid-area:track;--time:clamp(96px,11.5cqw,152px);--rail:clamp(39px,5.3cqw,70px);--node:clamp(12px,1.5cqw,20px)}
+.vq-track ol{position:relative;margin:var(--gap) 0;padding:0;list-style:none;isolation:isolate}
+.vq-track ol::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--time) + var(--rail) / 2 - .8px);
+  width:1.6px;background:var(--accent);opacity:.82}
+.vq-line{display:grid;grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;
+  position:relative;align-items:center;min-height:clamp(63px,min(7.5cqw,8.4vh),96px);padding:3px 0}
+.vq-line::before{content:"";position:absolute;inset:3px -.5em 3px var(--time);border-radius:.7em;z-index:-1}
+.vq-line:hover::before{background:var(--panel-hover)}
+.vq-line[data-selected="true"]::before{background:var(--selected);box-shadow:inset 4px 0 var(--accent)}
+.vq-line[data-selected="true"][data-kind="review"]::before{background:var(--notice);box-shadow:inset 4px 0 var(--amber-dot)}
+.vq-line time{text-align:right;padding-right:17%;color:var(--ink);font-size:calc(var(--title) * 1.07);font-weight:600;line-height:1.18;overflow-wrap:anywhere}
+.vq-node{width:var(--node);height:var(--node);border-radius:50%;justify-self:center;display:grid;place-content:center;
+  background:var(--accent);color:var(--amber-dot);box-shadow:0 0 0 3px var(--bg)}
+.vq-line[data-kind="running"] .vq-node{background:var(--mint-dot);box-shadow:0 0 0 5px color-mix(in srgb,var(--mint-dot) 24%,var(--bg))}
+.vq-line:is([data-kind="pending"],[data-kind="paused"],[data-kind="loading"]) .vq-node{background:var(--ink-3)}
+.vq-line[data-kind="review"] .vq-node{width:calc(var(--node)*1.5);height:calc(var(--node)*1.5);background:var(--bg)}
+.vq-line[data-kind="review"] .vq-node svg{width:calc(var(--node)*1.6);height:calc(var(--node)*1.6)}
+.vq-line-title{display:grid;gap:.05em;min-width:0;cursor:pointer;padding:.35em .5em .35em .65em;text-align:left;
+  border:0;background:none;font:inherit;color:var(--ink);font-size:var(--unit);line-height:1.45}
+.vq-line-title strong,.vq-line-title span,.vq-name-stack small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vq-line-title strong{font-size:var(--title);font-weight:650}
+.vq-line-title:hover strong{color:var(--link)}
+.vq-line-title span{color:var(--ink-2)}
+.vq-line-title .vq-line-caption{display:flex;align-items:center;white-space:pre}
+.vq-line-title .vq-line-caption>span{min-width:0;color:inherit;white-space:nowrap}
+.vq-line[data-kind="review"] .vq-line-title span{color:var(--amber)}
+.vq-line[data-kind="running"] .vq-line-title span{color:var(--mint);font-weight:550}
+.vq-running{display:inline-block;width:.94em;height:.94em;border:clamp(2px,.22cqw,3px) dotted var(--mint-dot);border-radius:50%;vertical-align:-.09em;flex:none}
+.vq-line-title .vq-running{margin-right:.55em}
+.vq-now{position:relative;display:flex;align-items:center;min-height:clamp(32px,4.1vh,47px)}
+.vq-now::after{content:"";flex:1;border-top:2px dashed var(--accent);opacity:.72}
+.vq-now span{width:var(--time);text-align:center;padding:.18em 0;background:var(--selected);color:var(--link);font-size:var(--unit);font-weight:650;border-radius:.44em}
+.vq-line.vq-ghost{min-height:clamp(52px,min(6.3cqw,7.25vh),82px)}
+.vq-ghost .vq-node{background:var(--bg);border:2px solid var(--accent)}
+.vq-ghost>div{grid-column:3/-1;display:flex;justify-content:space-between;gap:8px;align-items:center;padding:.54em 1em;
+  font-size:var(--unit);color:var(--ink-2);background:color-mix(in srgb,var(--accent) 4%,transparent);
+  margin-right:.45em;border:1.5px dashed color-mix(in srgb,var(--accent) 45%,transparent);border-radius:.46em}
+.vq-ghost>div span{color:var(--link);font-weight:550}
+/* Preview and task inspection share a stable right column. */
+.vq-inspector{grid-area:inspector;border-left:1px solid var(--rule);padding:0 0 var(--gap) 3cqw;overflow-wrap:anywhere;color:var(--ink-2);font-size:var(--unit)}
+.vq-inspector>section{position:sticky;top:12px;padding-top:.45em;scroll-margin-top:12px}
+.vq-inspector h2[tabindex="-1"]:focus{outline:none}
+.vq-inspector h2{margin:0;color:var(--ink);font-size:clamp(21px,min(2.55cqw,3vh),34px);font-weight:700;line-height:1.4}
+.vq-plan-line,.vq-inspect-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.vq-plan-line+.vq-plan-line{margin-top:.62em}
+.vq-plan-line strong{color:var(--ink);font-size:1.1em;font-weight:600;text-align:right}
+.vq-plan-line[data-tone="good"] strong{color:var(--mint)}
+.vq-plan-line[data-tone="warn"] strong,.vq-plan-hint[data-warn="true"]{color:var(--amber)}
+.vq-quantity{padding:1.35em 0 1em;border-bottom:1px solid var(--rule)}
+.vq-step{display:grid;grid-template-columns:1.9em minmax(0,2.65em) 1.9em;align-items:stretch;border:1px solid var(--line-2);
+  border-radius:.4em;color:var(--ink);font-size:1.16em;background:var(--control)}
+.vq-step button,.vq-step input{font:inherit;min-width:0;border:0;color:inherit;background:none;text-align:center;padding:0;min-height:max(34px,1.9em)}
+.vq-step button{color:var(--ink-2);background:color-mix(in srgb,var(--accent) 5%,transparent);border-radius:inherit;cursor:pointer}
+.vq-step button:disabled{opacity:.4;cursor:default}
+.vq-step button:enabled:hover{background:var(--selected);color:var(--link)}
+.vq-step input{appearance:textfield;font-weight:550;width:100%}
+.vq-step input::-webkit-inner-spin-button,.vq-step input::-webkit-outer-spin-button{appearance:none;margin:0}
+.vq-plan-block{padding:1.06em 0;border-bottom:1px solid var(--rule)}
+.vq-plan-starts{display:block;max-height:4.1em;overflow:auto;font-size:clamp(22px,min(2.97cqw,3.55vh),40px);font-weight:680;
+  line-height:1.35;color:color-mix(in srgb,var(--link) 72%,var(--ink));margin:.13em 0 .56em;letter-spacing:-.015em}
+.vq-plan-hint{margin:.5em 0 .8em;font-size:max(12px,.88em);color:var(--ink-3)}
+.vq-trial-meter{height:.68em;overflow:hidden;border-radius:1em;background:color-mix(in srgb,var(--mint-dot) 52%,var(--bg));margin:.9em 0 .2em}
+.vq-trial-meter i{background:var(--accent);height:100%;display:block;transition:width .22s var(--ease)}
+.vq-trial-meter[data-over="true"] i{background:var(--amber-dot)}
+.vq-plan-note{display:flex;gap:.6em;align-items:center;margin:.9em 0 1.34em}
+.vq-plan-note svg{width:1.17em;height:1.17em;flex:none}
+.vq-inspector .vq-refresh-plan{width:100%;font-size:1.06em;font-weight:600;gap:.65em;height:max(42px,3.1em);color:var(--link);
+  border:1.5px solid var(--link);border-radius:.48em}
+.vq-refresh-plan svg{width:1.2em;height:1.2em}
+.vq-inspect-head{margin-bottom:1.08em;color:var(--ink-3)}
+.vq-inspector .vq-inspect-head .vq-link{padding:0;min-height:1.5em}
+.vq-inspect-head svg{transform:rotate(180deg)}
+.vq-inspector .vq-inspect h2{font-size:1.7em;scroll-margin-top:4em}
+.vq-context{margin-top:.32em;display:flex;align-items:center;gap:.5em}
+.vq-context svg{flex:none;width:1.2em;height:1.2em}
+.vq-review-card{display:flex;gap:.6em;padding:.64em .8em;margin:1em 0 0 -.3em;border-radius:.52em;
+  border:1px solid color-mix(in srgb,var(--amber-dot) 42%,transparent);background:var(--notice)}
+.vq-review-card>svg{width:1.4em;height:1.4em;margin-top:.1em}
+.vq-review-card strong{color:var(--amber);font-size:1.14em}
+.vq-review-card p{margin:.17em 0 0;font-size:max(12px,.88em);color:var(--ink)}
+.vq-facts{display:grid;grid-template-columns:minmax(0,34%) 1fr;gap:.32em .6em;margin:.94em 0 0;padding-bottom:1.06em;border-bottom:1px solid var(--rule)}
+.vq-facts dd{margin:0;color:var(--ink)}
+.vq-verify{margin:1.14em 0 .7em}
+.vq-verify label{display:flex;align-items:center;gap:.72em;color:var(--ink);cursor:pointer}
+.vq-verify input{font:inherit;margin:0;width:1.1em;height:1.1em;flex:none;cursor:pointer}
+.vq-verify .vq-btn{margin-top:.95em;width:80%;height:2.8em;font-size:1em;border-radius:.5em}
+.vq-verify .vq-btn:disabled{opacity:1;color:var(--ink-3);background:color-mix(in srgb,var(--ink) 9%,var(--bg));box-shadow:none}
+.vq-inspector .vq-diag-trigger,.vq-inspect-more>summary{font-size:.94em;justify-content:flex-start;gap:.5em;padding:.4em 0;height:auto}
+.vq-diag-trigger[aria-expanded="true"] svg,.vq-inspect-more[open] summary svg{transform:rotate(90deg)}
+.vq-inspector .vq-detail{padding:0;margin-top:1em}
+.vq-inspector .vq-detail-prompt{font-size:max(13px,.92em)}
+.vq-inspector .vq-meta-grid{grid-template-columns:1fr;gap:9px}
+.vq-inspector .vq-meta-item{font-size:max(12px,.85em)}
+.vq-inspector .vq-compact-cost{display:block}
+.vq-inspector .vq-confirm,.vq-inspector .vq-editor-actions{display:flex;flex-wrap:wrap}
+.vq-inspector .vq-retask .vq-identity-fields{grid-template-columns:minmax(0,1fr)}
+.vq-inspector .vq-choice,.vq-inspector .vq-field{min-width:0;width:100%}
+.vq-inspector .vq-editor-title{min-width:0}
+.vq-inspector .vq-detail-actions .vq-btn{white-space:normal;min-height:34px;height:auto}
+.vq-inspector .vq-inspect .vq-link--danger{font-size:max(13px,.88em);color:var(--red)}
+
+/* List, secondary filters, queue management and shared usage summary */
+.vq-queue-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;padding:0;border:0}
+.vq-queue .vq-queue-head{justify-content:space-between;padding:1.12em 0 .8em;gap:6px 14px;font-size:var(--unit);border-bottom-color:var(--rule)}
+.vq-queue .vq-tabs{width:auto;display:flex;gap:.75em;min-height:0}
+.vq-queue .vq-tabs::after{content:none}
+.vq-queue .vq-tabs .vq-tab{font-size:inherit;padding:.25em .78em;gap:.45em;border-radius:.48em;min-height:max(34px,2em)}
+.vq-queue .vq-tab .vq-c,.vq-activity .vq-state strong{font:inherit;color:inherit}
+.vq-queue .vq-tabs .vq-tab[aria-selected="true"]{background:var(--selected);color:var(--link)}
+.vq-queue .vq-activity{padding:0;gap:.12em .6em;border-bottom:0;font-size:.9em}
+.vq-queue .vq-state{font-size:inherit;padding:.3em .48em}
+.vq-queue .vq-state svg{width:1.18em;height:1.18em}
+.vq-queue .vq-state[data-state="review"]{font-weight:600}
+.vq-queue .vq-tbody .vq-trow[data-review="true"]::before{transform:none;opacity:1;background:var(--amber-dot);top:16%;bottom:16%;max-height:60px}
+.vq-queue .vq-trow:has(.vq-row-menu[open]){z-index:3}
+.vq-name-stack{min-width:0;display:grid;text-align:left}
+.vq-name-stack small{color:var(--ink-2);font-size:max(12px,.95em)}
+.vq-queue .vq-task{gap:.65em}
+.vq-queue .vq-task .vq-chev{height:1.08em;width:1.08em}
+.vq-queue .vq-tid{font-size:max(11px,.74em)}
+.vq-queue .vq-tname{font-size:1.17em;font-weight:650;line-height:1.45}
+.vq-tag--waiting{color:var(--link)}
+.vq-tag--waiting .vq-dot{background:var(--accent)}
+.vq-queue .vq-tag{font-size:inherit;gap:.56em;font-weight:540}
+.vq-queue .vq-tag .vq-dot{width:.65em;height:.65em}
+.vq-queue .vq-tag svg{height:1.2em;width:1.2em}
+.vq-queue .vq-trow{font-size:var(--unit);border-color:var(--rule)}
+.vq-queue .vq-cell{font-size:inherit}
+.vq-queue .vq-thead{font-weight:500;color:var(--ink-2)}
+.vq-queue .vq-right{text-align:left}
+.vq-row-menu>summary{padding:0 .3em;min-height:max(32px,1.8em);min-width:32px;letter-spacing:.1em;line-height:1}
+.vq-row-menu>summary:hover,.vq-row-menu[open]>summary{background:var(--panel-hover);border-radius:.35em}
+.vq-row-menu .vq-picker{min-width:130px}
+.vq-queue .vq-row-actions{justify-content:space-between;gap:.3em;flex-wrap:nowrap}
+.vq-queue .vq-row-menu{margin-left:auto}
+.vq-queue .vq-group-head{font-size:var(--unit);padding:1em .42em;border-color:var(--rule)}
+.vq-queue .vq-group-head .vq-chev{width:1.05em;height:1.05em}
+.vq-queue .vq-group-head .vq-more{position:absolute;clip-path:inset(50%)}
+.vq-queue .vq-queue-foot{justify-content:flex-end;align-items:flex-start;padding:0;border-color:var(--rule);flex-wrap:wrap}
+.vq-queue-foot .vq-group-head{flex:1;width:auto;border:none;white-space:nowrap}
+.vq-manage{max-width:100%;font-size:var(--unit)}
+.vq-manage>summary{padding:1em .2em;justify-content:flex-end;width:fit-content;margin-left:auto}
+.vq-manage .vq-foot-tools{justify-content:flex-end}
+.vq-manage .vq-link{font-size:max(13px,.9em)}
+.vq-app>.vq-insights{border-top:1px solid var(--rule);padding-top:.48em;margin:var(--gap) 0 0;font-size:var(--unit)}
+.vq-app>.vq-insights>summary{font-size:1.18em;font-weight:650;color:var(--ink);gap:.55em}
+.vq-app>.vq-insights>summary>.vq-chev{width:1.05em;height:1.05em}
+.vq-app>.vq-insights>summary .vq-foot-side{margin-left:auto;font-size:.79em;font-weight:400;color:var(--ink-2)}
+.vq-app>.vq-insights .vq-hero-date{font-size:13px;margin:8px 0}
+.vq-app>.vq-insights .vq-charts{font-size:13px}
+@container vqapp (min-width:761px){
+  .vq-queue .vq-trow{grid-template-columns:minmax(0,2.12fr) minmax(112px,1fr) minmax(90px,1fr) minmax(92px,.86fr) minmax(146px,.94fr);
+    padding:.4em .85em;min-height:clamp(62px,min(7.5cqw,8.6vh),97px)}
+  .vq-queue .vq-thead{min-height:clamp(42px,min(5.1cqw,5.9vh),68px)}
+}
+
+@container vqapp (max-width:960px){
+  .vq-layout{grid-template-columns:minmax(0,1fr) 284px}
+  .vq-layout .vq-inspector{padding-left:2.3cqw}
+  .vq-grid .vq-balance strong{font-size:clamp(20px,3.5cqw,30px)}
+  .vq-line-title{padding-inline:.26em}
+  .vq-track{--rail:36px;--time:90px}
+  .vq-line time{font-size:15px}
+  .vq-jumps{gap:.3em}
+  .vq-jumps .vq-link+.vq-link::before{margin-inline:.1em}
+  .vq-queue .vq-activity{font-size:13px}
+}
+@container vqapp (max-width:760px){
+  .vq-layout{grid-template-columns:100%;grid-template-areas:"views" "track" "inspector";grid-template-rows:auto auto auto}
+  .vq-layout .vq-inspector{border-left:0;border-top:1px solid var(--rule);padding:var(--gap) 0 0}
+  .vq-inspector>section{position:relative;top:auto}
+  .vq-inspector .vq-trial,.vq-inspector .vq-inspect{font-size:15px}
+  .vq-inspector .vq-plan-block,.vq-quantity{padding:.9em 0}
+  .vq-inspector .vq-refresh-plan,.vq-verify .vq-btn{max-width:360px}
+  .vq-queue .vq-row-actions{justify-content:flex-end}
+  .vq-window .vq-hero{grid-template-columns:1fr 1fr;gap:12px 0}
+  .vq-window .vq-hero .vq-budget{grid-column:1/-1;border:0;padding-top:10px;border-top:1px solid var(--line-2)}
+  .vq-queue .vq-tabs .vq-tab{font-size:14px}
+  .vq-topbar .vq-actions .vq-report{font-size:0;padding:0 6px}
+  .vq-topbar .vq-actions .vq-report svg{width:17px;height:17px;display:block}
+  .vq-topbar .vq-appearance>summary::before,.vq-topbar .vq-appearance>summary::after{display:none}
+  .vq-topbar .vq-actions{gap:8px}
+  .vq-topbar .vq-actions>.vq-btn--primary{padding-inline:.8em}
+  .vq-window .vq-stat{flex-direction:column;align-items:flex-start}
+}
+@container vqapp (max-width:600px){
+  .vq-queue .vq-trow:not(.vq-thead){grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"task task" "time actions" "status actions";gap:2px 8px;padding:9px 9px 9px 14px}
+  .vq-queue .vq-trow>.vq-k-time,.vq-queue .vq-trow .vq-detail{padding-left:0}
+  .vq-queue .vq-trow>.vq-k-status{min-width:0}
+  .vq-queue .vq-trow .vq-row-actions{max-width:none}
+  .vq-queue .vq-trow .vq-tname{font-size:15px}
+  .vq-queue .vq-trow>.vq-task{gap:.45em}
+  .vq-queue .vq-trow>.vq-row-actions>.vq-link:has(svg){font-size:13px;gap:.25em;padding:0 .3em}
+  .vq-window .vq-hero .vq-stat+.vq-stat{border-left:0}
+  .vq-window .vq-hero{display:grid;grid-template-columns:1fr}
+  .vq-window .vq-hero .vq-stat{padding:0 14px}
+  .vq-topbar .vq-actions{gap:5px}
+  .vq-topbar .vq-h1{font-size:18px;gap:6px}
+  .vq-topbar .vq-appearance>summary{gap:5px}
+  .vq-topbar .vq-swatch{width:1.55em;height:.8em}
+  .vq-viewbar{gap:5px 10px}
+  .vq-jumps svg:last-child,.vq-viewbar>.vq-link svg:last-child{display:none}
+  .vq-views{gap:14px}
+  .vq-app>.vq-insights>summary .vq-foot-side{gap:4px;font-size:12px}
+  .vq-queue .vq-tabs{gap:3px}
+}
+@container vqapp (max-width:455px){
+  .vq-appearance .vq-picker{right:-58px}
+  .vq-topbar .vq-actions .vq-appearance>summary{font-size:0;gap:4px;min-width:34px}
+  .vq-appearance>summary .vq-swatch{width:20px;height:11px}
+  .vq-appearance>summary svg{width:12px;height:12px}
+  .vq-topbar .vq-actions .vq-report{padding:0;width:25px}
+  .vq-topbar .vq-actions{gap:3px}
+  .vq-topbar .vq-h1{font-size:16px}
+  .vq-topbar .vq-actions>.vq-btn--primary{padding-inline:9px;gap:3px}
+  .vq-topbar .vq-actions>.vq-btn--icon{width:26px}
+  .vq-page .vq-app .vq-grid{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);margin-inline:-12px;padding-inline:12px}
+  .vq-window>summary{width:54%;font-size:12px}
+  .vq-grid .vq-balance{font-size:12px}
+  .vq-grid .vq-balance strong[data-empty="true"]{font-size:13px}
+  .vq-track{--time:76px;--rail:29px;--node:11px}
+  .vq-track .vq-line{grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;min-height:62px}
+  .vq-now span{font-size:12px}
+  .vq-track .vq-ghost{min-height:48px}
+  .vq-line-title strong{font-size:15px}
+  .vq-line-title span{font-size:12px}
+  .vq-track .vq-line>.vq-link{font-size:12px;gap:2px;padding-inline:1px;min-height:34px}
+  .vq-track .vq-line>.vq-link svg{display:none}
+  .vq-track .vq-ghost>div{padding:.5em .65em}
+  .vq-track .vq-line time{padding-right:6%;font-size:14px}
+  .vq-app>.vq-insights>summary .vq-foot-side{margin-left:0;flex-basis:100%;padding-left:22px}
+  .vq-line[data-kind="review"] .vq-node{box-shadow:0 0 0 1px var(--bg)}
+}
+@container vqapp (max-width:350px){
+  .vq-page .vq-topbar{gap:5px 4px}
+  .vq-topbar .vq-h1{font-size:15px;gap:4px}
+  .vq-topbar .vq-actions>.vq-btn--primary{font-size:12px;padding-inline:7px}
+  .vq-topbar .vq-actions .vq-report{width:22px}
+  .vq-topbar .vq-actions .vq-btn--primary svg{display:none}
+  .vq-views button{font-size:15px}
+  .vq-jumps .vq-link{font-size:12px}
+  .vq-jumps svg{display:none}
+  .vq-topbar .vq-appearance .vq-picker{right:-52px}
+  .vq-track{--time:71px;--rail:25px}
+  .vq-track .vq-line:not(.vq-ghost){grid-template-columns:var(--time) var(--rail) minmax(0,1fr);padding:5px 0}
+  .vq-track .vq-line:not(.vq-ghost)>time,.vq-track .vq-line:not(.vq-ghost)>.vq-node{grid-row:1/3}
+  .vq-track .vq-line>.vq-link{grid-column:3;justify-self:start;min-height:29px;padding-inline:.35em}
+}
+
+
+@media(max-height:800px){
+  @container vqapp (min-width:761px){
+    .vq-page .vq-app .vq-grid{padding-top:14px;padding-bottom:36px}
+    .vq-track ol{margin-block:10px}
+    .vq-layout,.vq-app>.vq-insights{margin-top:12px}
+    .vq-layout .vq-inspector{padding-bottom:12px}
+    .vq-trial .vq-quantity{padding-block:.9em}
+    .vq-trial .vq-plan-block{padding-block:.88em}
+    .vq-plan-note{margin:.8em 0 1.14em}
+    .vq-layout .vq-line{min-height:58px}
+    .vq-layout .vq-ghost{min-height:46px}
+  }
+}
 @media (prefers-reduced-motion:reduce){
   .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
-  .vq-grid:hover :is(.vq-waves,.vq-ripples,.vq-lights),.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
+  .vq-grid:hover :is(.vq-ripples,.vq-lights),.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
   .vq-dialog-foot .vq-btn--primary:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph,.vq-report:hover svg{transform:none}
   .vq-choice .vq-select::picker(select){animation:none!important}
 }
@@ -2151,6 +2546,7 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const IconWarning = icon(['M10.4 4a1.82 1.82 0 0 1 3.2 0l8 14a1.85 1.85 0 0 1-1.6 2.8H4A1.85 1.85 0 0 1 2.4 18Z', 'M12 9v5m0 3v.1'])
     const IconMoon = icon(['M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z'])
     const IconSun = icon([
       'M12 4.2v2.1M12 17.7v2.1M4.2 12h2.1M17.7 12h2.1M6.5 6.5l1.5 1.5M16 16l1.5 1.5M17.5 6.5 16 8M8 16l-1.5 1.5',
@@ -2260,14 +2656,15 @@ window.__ModuleLoader__.load({
     function StatusTag(props) {
       const { status, activity, t } = props
       const tone = activity === 'running' ? 'mint' : activity === 'review' ? 'amber'
-        : activity || status === 'paused' ? 'muted' : 'amber'
+        : activity || status === 'paused' ? 'muted' : 'waiting'
       const label = (activity === 'review' && t.reviewReasons[props.reason]) ||
         t.activity[activity] || (status === 'paused' ? t.statusPaused : t.statusActive)
       const note = t.receiptNote[props.reason]
       return h('span', {
         key: status, className: `vq-tag vq-tag--${tone}`, title: note,
         'aria-label': activity === 'review' ? t.activity.review + ' · ' + label : undefined,
-      }, h('span', { className: 'vq-dot' }), label)
+      }, activity === 'review' ? h(IconWarning, { size: 17 })
+        : activity === 'running' ? h('i', { className: 'vq-running' }) : h('span', { className: 'vq-dot' }), label)
     }
 
     function Field(props) {
@@ -2732,31 +3129,12 @@ window.__ModuleLoader__.load({
     function Dusk() {
       return scenery('sunset',
         h('svg', { className: 'vq-land', viewBox: '0 0 1000 46', preserveAspectRatio: 'none', focusable: 'false' },
-          h('path', { fill: '#614665', opacity: .62,
+          h('path', { fill: 'var(--distant)', opacity: .62,
             d: 'M0 27Q49 12 103 16T224 21Q297 7 365 17T482 25Q511 26 550 33T628 27Q656 17 706 23T825 12Q892 3 1000 24V46H0Z' }),
-          h('path', { fill: '#3c3b5c', opacity: .87,
+          h('path', { fill: 'var(--hills)', opacity: .87,
             d: 'M0 9Q66 11 118 25T225 29Q287 22 344 28T459 33Q503 31 560 39L608 36Q674 23 713 26T794 22Q865 9 925 19T1000 20V46H0Z' }),
-          h('path', { fill: '#282c46',
+          h('path', { fill: 'var(--near-hills)',
             d: 'M0 20C86 25 83 15 170 28S309 30 386 37S473 35 552 41Q631 43 693 34T801 32C901 37 911 10 1000 11V46H0Z' })))
-    }
-
-    function Waves({ id = 'vq-tide' }) {
-      const crest = 'M-80 95C65 168 166 28 316 87S490 134 619 77S874 170 1080 34'
-      return h('svg', {
-        className: 'vq-waves', viewBox: '0 0 1000 120', preserveAspectRatio: 'none', 'aria-hidden': 'true',
-      },
-        h('defs', null, h('linearGradient', { id },
-          ['a', 'b', 'c', 'd', 'e'].map((key, i) => h('stop', {
-            key, offset: [0, .32, .61, .89, 1][i], stopColor: 'var(--vq-' + key + ')',
-          })))),
-        h('g', { fill: 'url(#' + id + ')' },
-          h('path', { d: 'M-80 68C59 22 143 161 278 89S481 135 588 92S768 64 871 85Q987 111 1080 17V136H-80Z', opacity: .15 }),
-          h('path', { d: crest + 'V136H-80Z', opacity: .24 }),
-          h('path', { d: 'M-80 128C101 134 192 30 362 109S601 49 755 99S959 77 1080 45V145H-80Z', opacity: .2 })),
-        h('g', { fill: 'none', stroke: 'var(--vq-glint)' },
-          h('path', { d: crest, opacity: .8 }),
-          h('path', { d: crest, transform: 'translate(20 6)', opacity: .5 }),
-          h('path', { d: crest, transform: 'translate(38 12)', opacity: .26 })))
     }
 
     function isFullDay(start, end) {
@@ -2810,7 +3188,15 @@ window.__ModuleLoader__.load({
         : start ? clockText(start) : inside ? t.opened : '—'
       const nextTime = slotText(t, nextSlotWhen, info?.nowLocal)
       const countdown = remainMs === null ? '--:--:--' : countdownText(remainMs)
-      return h('section', { className: 'vq-hero', 'aria-label': inside ? t.opened : t.nextWindow },
+      const zone = info?.timeZone === 'Asia/Shanghai' ? t.localZone : info?.timeZone
+      const day = start && now && dayNumber(start) !== dayNumber(now)
+        ? slotText(t, inside ? current?.startLocal : next?.startLocal, info.nowLocal).split(' ')[0] : ''
+      const subtitle = [inside ? t.valley : t.nextWindow, day, range].filter(Boolean).join(' ')
+      return h('details', { className: 'vq-window' },
+        h('summary', null,
+          h('span', { className: 'vq-day-title' }, t.planHeading, h(IconChevron, { size: 16 })),
+          h('span', null, subtitle, zone ? h('span', { className: 'vq-zone' }, ' · ', zone) : null)),
+        h('section', { className: 'vq-hero', 'aria-label': inside ? t.opened : t.nextWindow },
         h('div', { className: 'vq-stat' },
           h(Pill, { tone: inside ? 'mint' : 'amber' }, inside ? t.inside : t.outside),
           h('strong', { className: 'vq-stat-value' }, range),
@@ -2819,7 +3205,8 @@ window.__ModuleLoader__.load({
           h('span', { className: 'vq-stat-title' }, t.slotLabel),
           h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
           h('span', null, roomLabel, ' ', room === null ? '—' : String(room),
-            h('span', { className: 'vq-stat-unit' }, t.unitTask))))
+            h('span', { className: 'vq-stat-unit' }, t.unitTask))),
+        props.budgetCard))
     }
 
     // The editor sits below the complete summary so its height doesn't
@@ -2879,13 +3266,7 @@ window.__ModuleLoader__.load({
       }
 
       const budgetCard = h('section', { className: 'vq-budget vq-stat', 'aria-label': t.budgetTitle },
-        h('div', { className: 'vq-budget-head' },
-          h('span', { className: 'vq-stat-title' }, t.budgetTitle),
-          h('button', {
-            type: 'button', ref: trigger, className: 'vq-btn vq-btn--icon', onClick: saving ? undefined : editing ? cancelEdit : openEdit,
-            'aria-expanded': editing, 'aria-disabled': saving, 'aria-controls': editing ? 'vq-budget-edit' : undefined,
-            'aria-label': t.budgetEdit, title: t.budgetEdit,
-          }, h(IconSliders, { size: 15 }))),
+        h('span', { className: 'vq-stat-title' }, t.budgetTitle),
         h('div', { className: 'vq-money vq-stat-value' },
           h('strong', null, spent === null ? '—' : curSymbol + money(spent, currency)),
           h('span', { className: 'vq-total' }, hasBudget ? '/' + curSymbol + money(daily, currency) : t.noBudget)),
@@ -2895,7 +3276,16 @@ window.__ModuleLoader__.load({
           bar,
           remaining === null ? null : h('span', null, t.leftMoney(money(remaining, currency), curSymbol))))
       return h('div', null,
-        h('div', { className: 'vq-grid' }, h(props.backdrop), h(WindowHero, props), budgetCard),
+        h('div', { className: 'vq-grid' }, h(props.backdrop), h(WindowHero, { ...props, budgetCard }),
+          h('button', {
+            type: 'button', ref: trigger, className: 'vq-balance', onClick: saving ? undefined : editing ? cancelEdit : openEdit,
+            'aria-expanded': editing, 'aria-disabled': saving, 'aria-controls': editing ? 'vq-budget-edit' : undefined,
+            'aria-label': t.budgetEdit, title: t.budgetEdit,
+          },
+          h('span', null, hasBudget ? t.leftToday : t.budgetTitle, h(IconSliders, { size: 16 })),
+          h('strong', { 'data-empty': !hasBudget }, remaining !== null ? curSymbol + money(remaining, currency) : hasBudget ? '—' : t.noBudget),
+          hasBudget && !measured ? h('small', null, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null)),
+
         editing ? h('section', {
           id: 'vq-budget-edit', className: 'vq-editor vq-budget-edit', 'aria-label': t.budgetEdit,
           onKeyDown: event => { if (!saving) onEscape(event, cancelEdit) },
@@ -2949,7 +3339,12 @@ window.__ModuleLoader__.load({
         h('summary', null,
           h(IconChevron, { className: 'vq-chev', size: 15 }), t.insights,
           warning ? h('span', { className: 'vq-warning' }, warning) : null,
-          h('span', { className: 'vq-hero-date' }, today)),
+          h('span', { className: 'vq-foot-side' },
+            h('span', { className: 'vq-sync-status', 'data-failed': props.stale,
+              title: props.stale ? undefined : t.refreshRate(props.pollSeconds) },
+              h('span', { className: 'vq-dot' }), props.stale ? t.syncFailed : t.footConnected),
+            h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--')))),
+        h('div', { className: 'vq-hero-date' }, today),
         h('div', { className: 'vq-charts' },
           h(PriceBand, { t, info, nowMs: props.nowMs, syncedMs: props.syncedMs }),
           h('section', { className: 'vq-chart vq-spend', 'aria-label': t.spendTitle },
@@ -3126,17 +3521,295 @@ window.__ModuleLoader__.load({
         t.advancePrices[plan.price], limit]
     }
 
+    // One snapshot drives the clock, price labels, timeline and the trial seats.
+    // A new clock sample alone must not cancel a preview on every poll.
+    function previewKey(snapshot) {
+      const { window: info, queue } = snapshot
+      const budget = queue.summary?.budget ?? info.budget
+      return JSON.stringify([
+        info.timeZone, info.windowZone, info.pricingKey ?? info.windows, info.policy ?? queue.policy,
+        info.nowLocal?.slice(0, 10), info.insideValley, info.currentValley?.endsAtLocal,
+        budget?.dailyBudgetUsd, budget?.spentTodayUsd, budget?.remainingUsd, queue.estimate?.costUsd,
+        queue.items.map(item => [item.id, item.status, item.updatedAt, item.scheduledAt, item.scheduledAtLocal]),
+      ])
+    }
+
+    function compactTime(t, local, nowLocal) {
+      const parts = parseLocal(local)
+      const today = parseLocal(nowLocal)
+      return parts && today && dayNumber(parts) === dayNumber(today)
+        ? clockText(parts) : slotText(t, local, nowLocal) || '—'
+    }
+
+    function trialSeats(props) {
+      const { previewResult: result, previewCount: count, previewing, stale, nextSlot } = props
+      if (stale || previewing || !validPreviewCount(count) || result?.error) return []
+      if (result) return result.slots
+      // /state supplies only one candidate. Never fill in additional appointments
+      // locally: the next free minute depends on the host's other reservations.
+      return Number(count) === 1 && nextSlot && parseLocal(nextSlot.atLocal) ? [nextSlot] : []
+    }
+
+    function TrialPanel(props) {
+      const { t, previewCount, previewResult: result, busy, stale, seats, nowLocal, policy, currency, curSymbol } = props
+      const valid = validPreviewCount(previewCount)
+      const count = Number(previewCount)
+      const limit = result?.maxTasksPerBatch ?? props.maxTasks
+      const batches = valid && limit > 0 ? result?.requiredBatches ?? Math.ceil(count / limit) : 1
+      const budget = result?.budget ?? props.budget
+      const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(policy?.dailyBudgetUsd)
+      const spent = hostNumber(budget?.spentTodayUsd)
+      const remaining = daily > 0 && spent !== null
+        ? hostNumber(budget?.remainingUsd) ?? Math.max(0, daily - spent) : null
+      const total = props.estimatePerTask !== null && seats.length ? props.estimatePerTask * seats.length : null
+      const left = total !== null && remaining !== null ? remaining - total : null
+      const over = left !== null && left < -1e-8
+      const percent = left === null || remaining <= 0 ? null : Math.min(100, total * 100 / remaining)
+      const estimate = amount => amount === null ? '—' : t.estimateCost(money(Math.abs(amount), currency), curSymbol)
+      const seconds = hostNumber(policy?.staggerSeconds)
+      const interval = seconds === null ? '—' : seconds >= 60 && seconds % 60 === 0
+        ? t.intervalMinutes(seconds / 60) : t.intervalSeconds(Math.max(1, seconds))
+      const hint = !valid ? t.previewInvalid : stale ? t.stale : props.previewing ? t.working
+        : result?.error || (result?.shortfall ? t.previewShortfall(result.total, result.shortfall)
+          : !result ? seats.length ? t.candidate : t.needsPreview : '')
+      const adjust = delta => props.onPreviewCount(String(valid ? count + delta : 1))
+      const starts = seats.map(seat => compactTime(t, seat.atLocal, nowLocal))
+      const today = parseLocal(nowLocal)
+      const otherDay = today && seats.some(seat => dayNumber(parseLocal(seat.atLocal)) !== dayNumber(today))
+      const line = (name, value, tone) => h('div', { className: 'vq-plan-line', 'data-tone': tone },
+        h('span', null, name), h('strong', null, value))
+      return h('section', { className: 'vq-trial', 'aria-label': t.preview },
+        h('h2', { tabIndex: -1 }, t.preview),
+        h('div', { className: 'vq-plan-line vq-quantity' },
+          h('label', { htmlFor: 'vq-plan-count', title: t.previewHint }, t.trialCount),
+          h('div', { className: 'vq-step' },
+            h('button', { type: 'button', disabled: busy || (valid && count <= 1), 'aria-label': t.minus, onClick: () => adjust(-1) }, '−'),
+            h('input', {
+              type: 'number', min: 1, max: 50, step: 1, inputMode: 'numeric', readOnly: busy,
+              id: 'vq-plan-count', value: previewCount, 'aria-invalid': !valid,
+              onChange: event => props.onPreviewCount(event.target.value),
+              onKeyDown: event => { if (event.key === 'Enter' && valid && !busy && !stale) props.onPreview() },
+            }),
+            h('button', { type: 'button', disabled: busy || (valid && count >= 50), 'aria-label': t.plus, onClick: () => adjust(1) }, '+'))),
+        h('div', { className: 'vq-plan-block', 'aria-live': 'polite' },
+          h('span', null, t.startTimes),
+          h('strong', { className: 'vq-plan-starts', tabIndex: starts.length > 6 ? 0 : undefined }, starts.join(' · ') || '—'),
+          hint ? h('p', { className: 'vq-plan-hint', 'data-warn': Boolean(!valid || result?.error || result?.shortfall || stale) }, hint) : null,
+          batches > 1 ? h('p', { className: 'vq-plan-hint' }, t.previewSplit(limit, batches)) : null,
+          line(t.interval, interval)),
+        h('div', { className: 'vq-plan-block' },
+          line(t.totalEstimate, estimate(total)),
+          line(over ? t.overEstimate : t.leftEstimate, estimate(left), left === null ? undefined : over ? 'warn' : 'good'),
+          percent === null ? null : h('div', { className: 'vq-trial-meter', 'aria-hidden': true, 'data-over': over },
+            h('i', { style: { width: percent + '%' } })),
+          otherDay && left !== null ? h('p', { className: 'vq-plan-hint' }, t.differentDay) : null,
+          seats.length && !props.estimatePerTask
+            ? h('p', { className: 'vq-plan-hint' }, props.pendingCosts ? t.readingCosts : t.costsMissing)
+            : remaining === null && daily > 0 ? h('p', { className: 'vq-plan-hint' }, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null),
+        h('p', { className: 'vq-plan-note' }, h(IconInfo, { size: 18 }), t.previewOnly),
+        h(Button, { icon: IconRefresh, spin: props.previewing, className: 'vq-refresh-plan', disabled: !valid || busy || stale, onClick: props.onPreview }, t.updatePreview))
+    }
+
+    function titleFor(item, labelOf) {
+      return item.editTitle || labelOf(item.title) || labelOf(item.prompt) || '—'
+    }
+
+    function sessionFor(item) {
+      return item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId || item.sessionId || ''
+    }
+
+    function canToggleTask(item) {
+      return !item.lastDelivery && !item.delivery && !item.executionActive && !item.verifyBeforeResume &&
+        (item.status === 'active' || item.status === 'paused')
+    }
+
+    function workspaceFor(t, item) {
+      return item.workspaceMissing ? t.workspaceMissing : item.workspaceTitle || item.cwd?.split(/[\\/]/).filter(Boolean).pop() || ''
+    }
+
+    function ViewBar({ t, view, onView, review, counts, onList, onPreview }) {
+      const timeline = view === 'timeline'
+      return h('div', { className: 'vq-viewbar' },
+        h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
+          ['timeline', 'list'].map(key => h('button', {
+            key, type: 'button', 'aria-pressed': view === key, onClick: () => onView(key),
+          }, key === 'timeline' ? t.timeline : t.taskList))),
+        timeline ? h('div', { className: 'vq-jumps' },
+          review > 0 ? h(LinkButton, { icon: IconWarning, className: 'vq-review-link', onClick: () => onList('all', 'review') },
+            t.activity.review, ' ', String(review)) : null,
+          h(LinkButton, { icon: IconLayers, onClick: () => onList('ended', '') }, t.tabEnded, ' ', String(counts.ended), h(IconChevron, { size: 15 })))
+          : h(LinkButton, { icon: IconClock, onClick: onPreview }, t.backPreview, h(IconChevron, { size: 15 })))
+    }
+
+    // Use absolute instants when available (including repeated wall times at a
+    // DST transition). Older hosts only supplied local strings for some rows.
+    function Timeline(props) {
+      const { t, states, nowLocal, hostNow, seats, visible, expandedId, onInspect } = props
+      const now = parseLocal(nowLocal)
+      const offset = now && Number.isFinite(hostNow) ? clockMs(now) - hostNow : 0
+      const position = (utc, local) => {
+        const instant = Date.parse(utc)
+        const parts = parseLocal(local)
+        return Number.isFinite(instant) ? instant + offset : parts ? clockMs(parts) : Infinity
+      }
+      const events = visible.map(item => {
+        const delivered = item.status === 'ended' ? item.delivery ?? item.lastDelivery : null
+        const local = delivered?.deliveredAtLocal || item.scheduledAtLocal
+        return { key: 'task-' + item.id, item, local, at: position(delivered?.deliveredAt || item.scheduledAt, local) }
+      })
+      if (now) events.push({ key: 'now', now: true, at: clockMs(now) })
+      seats.forEach((seat, index) => events.push({ key: 'seat-' + index, index, local: seat.atLocal, at: position(seat.at, seat.atLocal) }))
+      events.sort((a, b) => a.at - b.at)
+      const nodeFor = event => {
+        const { item, key, local } = event
+        if (event.now) return h('li', { className: 'vq-now', key },
+          h('span', null, t.nowMark(pad2(now.h) + ':' + pad2(now.mi))))
+        const time = h('time', { title: slotText(t, local, nowLocal) }, compactTime(t, local, nowLocal))
+        if (!item) return h('li', { className: 'vq-line vq-ghost', key }, time,
+          h('span', { className: 'vq-node' }),
+          h('div', null, t.trialPosition(event.index + 1), h('span', null, t.previewRun)))
+        const state = states.get(item.id)
+        const title = titleFor(item, props.labelOf)
+        const reviewing = state?.kind === 'review'
+        const session = sessionFor(item)
+        const paused = item.status === 'paused'
+        const workspace = workspaceFor(t, item)
+        const selected = expandedId === item.id
+        const select = () => onInspect(selected ? '' : item.id)
+        const status = state ? t.activity[state.kind] : paused ? t.statusPaused : t.statusActive
+        const context = reviewing && paused ? t.statusPaused : !state ? workspace : ''
+        const caption = [context, status].filter(Boolean).join(' · ')
+        const primary = reviewing
+          ? h(LinkButton, { className: 'vq-review-link', onClick: () => onInspect(item.id) }, t.seeReason, h(IconChevron, { size: 16 }))
+          : canToggleTask(item)
+            ? h(LinkButton, { icon: paused ? IconPlay : IconPause, disabled: props.busy, onClick: () => props.onFlip(item.id, paused ? 'resume' : 'pause') }, paused ? t.resume : t.pause)
+            : session ? h(LinkButton, { icon: IconExternal, onClick: () => props.onOpenSession(session) }, t.openSession)
+              : h(LinkButton, { onClick: select }, selected ? t.detailHide : t.detail)
+        return h('li', {
+          key, className: 'vq-line', 'data-id': item.id, 'data-selected': selected,
+          'data-kind': state?.kind || item.status,
+        }, time,
+        h('span', { className: 'vq-node' }, reviewing ? h(IconWarning, { size: 22 }) : null),
+        h('button', {
+          type: 'button', className: 'vq-line-title', onClick: select, title, 'aria-pressed': selected,
+          'aria-controls': 'vq-inspector',
+        }, h('strong', null, title),
+        h('span', { className: 'vq-line-caption', title: state?.reason ? t.receiptNote[state.reason] : caption },
+          state?.kind === 'running' ? h('i', { className: 'vq-running' }) : null,
+          context ? h('span', null, context) : null, context ? ' · ' : null, status)),
+        primary)
+      }
+      return h('section', { className: 'vq-track', 'aria-label': t.timeline },
+        visible.length ? null : h(EmptyState, { t, kind: props.items.length ? 'live' : 'all', onAdd: props.onAdd }),
+        events.length ? h('ol', null, events.map(nodeFor)) : null)
+    }
+
+
+    function focusPanel(node) {
+      if (!node) return
+      node.focus({ preventScroll: true })
+      const panel = node.parentElement
+      const { top, bottom } = panel.getBoundingClientRect()
+      const bounds = node.closest('.vq-page')?.getBoundingClientRect()
+      if (bounds && (top < bounds.top || bottom > bounds.bottom)) panel.scrollIntoView({ block: 'start' })
+    }
+
+    function Inspector({ row, detail, title, actions, canRequeue, requeuing, confirm }) {
+      const { t, item, activity, nowLocal, onInspect, busy, stale } = row
+      const review = activity?.kind === 'review'
+      const reason = activity?.reason
+      const delivery = item.delivery ?? item.lastDelivery
+      const workspace = workspaceFor(t, item)
+      const session = sessionFor(item)
+      const locked = busy || stale
+      const heading = useRef(null)
+      useEffect(() => focusPanel(heading.current), [item.id])
+      const back = () => onInspect('')
+      const diagnostic = h(Button, {
+        variant: 'ghost', icon: IconChevron, 'aria-expanded': row.showDiagnostic, className: 'vq-diag-trigger',
+        onClick: row.showDiagnostic ? row.onDismiss : row.onDiagnostic,
+      }, t.diagnostic)
+      return h('section', {
+        className: 'vq-inspect', 'aria-label': title,
+        onKeyDown: event => { if (!busy) onEscape(event, row.timingAction || row.showDiagnostic ? row.onDismiss : back) },
+      },
+        h('div', { className: 'vq-inspect-head' },
+          h(LinkButton, { icon: IconChevron, onClick: back }, t.backPreview), shortTaskId(item.id)),
+        h('h2', { ref: heading, tabIndex: -1 }, title),
+        h('div', { className: 'vq-context' }, workspace ? h(IconFolder, { size: 17 }) : null,
+          [workspace, activity && !review ? t.activity[activity.kind]
+            : item.status === 'paused' ? t.statusPaused : item.status === 'ended' ? t.statusEnded : t.statusActive].filter(Boolean).join(' · ')),
+        review ? h('div', { className: 'vq-review-card' },
+          h(IconWarning, { size: 22 }),
+          h('div', null,
+            h('strong', null, ['verify', 'missing'].includes(reason) ? t.noReceipt : t.reviewReasons[reason]),
+            h('p', null, ['verify', 'missing'].includes(reason) ? t.verifyHost : t.receiptNote[reason]),
+            !canRequeue && ['verify', 'missing'].includes(reason) ? h('p', null, t.checkAtHost) : null)) : null,
+        review ? h('dl', { className: 'vq-facts' },
+          h('dt', null, t.originalSlot), h('dd', null, slotText(t, item.scheduledAtLocal, nowLocal) || '—'),
+          h('dt', null, t.deliveryRecord), h('dd', null, delivery ? slotText(t, delivery.deliveredAtLocal, nowLocal) || t.hasDelivery : t.unconfirmed),
+          h('dt', null, t.sessionState), h('dd', null, t.receipt[item.receipt?.state] || t.receipt.unknown)) : null,
+        review && session ? h(LinkButton, { icon: IconExternal, onClick: () => row.onOpenSession(session) }, t.openSession) : null,
+        canRequeue ? h('div', { className: 'vq-verify' },
+          h('label', null, h('input', {
+            type: 'checkbox', checked: Boolean(requeuing), disabled: locked,
+            onChange: event => event.target.checked ? row.onTiming(event, 'requeue') : row.onDismiss(),
+          }), t.checkedDelivery),
+          requeuing ? h('p', { className: 'vq-plan-hint', role: 'status' }, t.requeueQuestion.slice(1).join(' ')) : null,
+          h(Button, { variant: 'primary', disabled: !requeuing || locked,
+            onClick: requeuing && !locked ? row.onConfirmTiming : undefined }, t.requeue)) : null,
+        review && canToggleTask(item) ? actions[0] : null,
+        review ? h('details', { className: 'vq-inspect-more' },
+          h('summary', null, h(IconChevron, { size: 15 }), t.detail), detail, actions[1])
+          : h('div', null, detail, h('div', { className: 'vq-detail-actions' }, actions)),
+        confirm,
+        diagnostic,
+        row.showDiagnostic ? h(DiagnosticPanel, { t, text: diagnosticText(item, activity, row.info, row.failure) }) : null)
+    }
+
+    function closeOutside(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+    }
+
+    function closeOptions(event) {
+      const menu = event.currentTarget
+      onEscape(event, () => {
+        menu.open = false
+        menu.querySelector('summary')?.focus()
+      })
+    }
+
+    function Appearance({ t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency }) {
+      return h('details', { className: 'vq-appearance', onBlur: closeOutside, onKeyDown: closeOptions },
+        h('summary', { title: t.appearance, 'aria-label': t.appearance + ' · ' + t.colors[palette] },
+          h('span', { className: 'vq-swatch' }), t.colors[palette], h(IconChevron, { size: 14 })),
+        h('div', { className: 'vq-picker' },
+          h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
+            PALETTES.map(value => h('button', {
+              key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
+              'aria-pressed': palette === value, onClick: () => choosePalette(value),
+            }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
+          h(Button, { variant: 'ghost', icon: theme === 'dark' ? IconSun : IconMoon,
+            'aria-label': theme === 'dark' ? t.toLight : t.toDark,
+            onClick: toggleTheme }, theme === 'dark' ? t.toLight : t.toDark),
+          h(Button, { variant: 'ghost', onClick: toggleCurrency, 'aria-label': currency === 'cny' ? t.toUSD : t.toCNY },
+            currency === 'cny' ? '¥  ' + t.toUSD : '$  ' + t.toCNY)))
+    }
+
+
     function TaskRow(props) {
       const { t, item, nowLocal, curSymbol, currency, activity } = props
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
-      const sessionId = delivery?.targetSessionId || item?.lastDelivery?.targetSessionId || item?.sessionId || ''
-      const title = item?.editTitle || props.labelOf(item?.title) || props.labelOf(item?.prompt) || '—'
-      const canFlip = !item.lastDelivery && !delivery && !item.executionActive && !item.verifyBeforeResume &&
-        (status === 'active' || status === 'paused')
+      const sessionId = sessionFor(item)
+      const title = titleFor(item, props.labelOf)
+      const workspace = workspaceFor(t, item)
+      const reviewing = activity?.kind === 'review'
+      const canFlip = canToggleTask(item)
       const editable = canFlip && activity?.reason !== 'overdue'
-      const canRequeue = item.canRequeue && (activity?.reason === 'verify' || activity?.reason === 'missing')
+      const canRequeue = Boolean(item.canRequeue && item.updatedAt && !delivery && !item.lastDelivery &&
+        !item.executionActive && (activity?.reason === 'verify' || activity?.reason === 'missing'))
       const requeuing = canRequeue && props.timingAction?.kind === 'requeue'
       const canAdvance = Boolean(editable && status === 'active' && item.canAdvance && item.updatedAt)
       const advancing = canAdvance && props.timingAction?.kind === 'advance'
@@ -3156,7 +3829,7 @@ window.__ModuleLoader__.load({
       if (ended) {
         const actual = hostNumber(receipt?.costUsd)
         cost = actual === null ? '' : `${curSymbol}${money(actual, currency)}`
-      } else if (typeof props.estimatePerTask === 'number' && Number.isFinite(props.estimatePerTask)) {
+      } else if (!reviewing && !paused && typeof props.estimatePerTask === 'number' && Number.isFinite(props.estimatePerTask)) {
         cost = t.estimateCost(money(props.estimatePerTask, currency), curSymbol)
       }
 
@@ -3199,28 +3872,12 @@ window.__ModuleLoader__.load({
         }, ended ? t.del : t.remove),
       ]
 
-      return h('div', {
-        className: `vq-trow${expanded ? ' is-open' : ''}${props.isNew ? ' vq-new' : ''}`,
-        'data-id': item?.id ?? '',
-      },
-        h('button', {
-          type: 'button', className: 'vq-task', 'aria-expanded': expanded,
-          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title + (overlap ? ' · ' + t.overlapTag : ''),
-          title, onClick: props.onToggle,
-        }, h(IconChevron, { className: 'vq-chev' }),
-        h('span', { className: 'vq-tname' }, title),
-        overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null,
-        h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
-        h('div', { className: 'vq-cell vq-mono vq-k-time' }, when),
-        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status, activity: activity?.kind, reason: activity?.reason })),
-        h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
-        h('div', { className: 'vq-row-actions' }, actions),
-        confirming ? h(ConfirmAction, {
+      const confirm = confirming ? h(ConfirmAction, {
           t, busy: props.busy, question: ended ? t.deleteQuestion(title) : t.removeQuestion(title),
           label: ended ? t.confirmDelete : t.confirmRemove,
           onCancel: props.onAskCancelBack, onConfirm: props.onConfirmCancel,
-        }) : null,
-        expanded
+        }) : null
+      const detail = expanded
           ? h('div', { className: 'vq-detail' },
             h('p', { className: 'vq-detail-prompt' }, item?.prompt ?? '—'),
             meta.length > 0
@@ -3229,13 +3886,13 @@ window.__ModuleLoader__.load({
                 h('span', { className: `vq-v${entry.mono ? ' vq-mono' : ''}` }, entry.v))))
               : null,
             overlap ? h(WorkspaceNotice, { t, group: props.workspaceGroup, ownId: item.id, labelOf: props.labelOf }) : null,
-            activity?.reason ? h('p', {
+            activity?.reason && !(props.inspector && reviewing) ? h('p', {
               className: 'vq-receipt-note', 'data-review': activity.kind === 'review',
             }, h(IconInfo, { size: 14 }), t.receiptNote[activity.reason]) : null,
-            !canRequeue && ['verify', 'missing'].includes(activity?.reason)
+            !props.inspector && !canRequeue && ['verify', 'missing'].includes(activity?.reason)
               ? h('p', { className: 'vq-receipt-note' }, t.checkAtHost) : null,
             h('div', { className: 'vq-detail-actions' },
-              sessionId
+              sessionId && !(props.inspector && reviewing)
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
               canAdvance
@@ -3244,7 +3901,7 @@ window.__ModuleLoader__.load({
                   'aria-expanded': Boolean(advancing),
                   onClick: advancing ? props.onDismiss : event => props.onTiming(event, 'advance'),
                 }, t.advance) : null,
-              canRequeue
+              canRequeue && !props.inspector
                 ? h(Button, {
                   variant: 'ghost', icon: IconRepair, disabled: props.busy || props.stale,
                   'aria-expanded': Boolean(requeuing),
@@ -3256,7 +3913,7 @@ window.__ModuleLoader__.load({
               editable
                 ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
                 : null,
-              h(Button, {
+              props.inspector ? null : h(Button, {
                 icon: IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
                 onClick: props.showDiagnostic ? props.onDismiss : props.onDiagnostic,
               }, t.diagnostic)),
@@ -3264,7 +3921,7 @@ window.__ModuleLoader__.load({
               t, text: diagnosticText(item, activity, props.info, props.failure),
             }) : null,
             advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
-            requeuing || plan ? h(ConfirmAction, {
+            (!props.inspector && requeuing) || plan ? h(ConfirmAction, {
               t, busy: props.busy || props.stale,
               question: plan ? advanceQuestion(t, plan, nowLocal, curSymbol, currency) : t.requeueQuestion,
               label: plan ? t.advanceAccept : t.requeueAccept, icon: plan ? IconPlay : IconRepair,
@@ -3284,7 +3941,39 @@ window.__ModuleLoader__.load({
                   h(Button, { variant: 'ghost', onClick: props.onCancelRetask }, t.retaskCancel),
                   h(Button, { variant: 'primary', icon: IconTick, onClick: props.onSaveRetask }, t.retaskSave)))
               : null)
-          : null,
+          : null
+
+      if (props.inspector) return h(Inspector, { row: props, detail, title, actions, canRequeue, requeuing, confirm })
+      const primary = reviewing
+        ? h(LinkButton, { className: 'vq-review-link', onClick: () => props.onInspect(item.id) }, t.seeReason)
+        : actions[0] || (sessionId ? h(LinkButton, { onClick: () => props.onOpenSession(sessionId) }, t.openSession) : null)
+
+      return h('div', {
+        className: `vq-trow${expanded ? ' is-open' : ''}${props.isNew ? ' vq-new' : ''}`,
+        'data-id': item?.id ?? '', 'data-review': reviewing,
+      },
+        h('button', {
+          type: 'button', className: 'vq-task', 'aria-expanded': expanded,
+          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title + (overlap ? ' · ' + t.overlapTag : ''),
+          title, onClick: props.onToggle,
+        }, h(IconChevron, { className: 'vq-chev' }),
+        h('span', { className: 'vq-name-stack' },
+          h('span', { className: 'vq-tname' }, title),
+          workspace ? h('small', null, workspace) : null),
+        overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null,
+        h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
+        h('div', { className: 'vq-cell vq-mono vq-k-time' }, reviewing && paused && item.scheduledAtLocal
+          ? t.original + ' ' + compactTime(t, item.scheduledAtLocal, nowLocal) : when),
+        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status, activity: activity?.kind, reason: activity?.reason })),
+        h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
+        h('div', { className: 'vq-row-actions' }, primary,
+          h('details', { className: 'vq-row-menu', onBlur: closeOutside, onKeyDown: closeOptions },
+            h('summary', { 'aria-label': t.more + ' · ' + title, title: t.more }, '•••'),
+            h('div', { className: 'vq-picker' },
+              h(LinkButton, { onClick: props.onToggle }, expanded ? t.detailHide : t.detail),
+              reviewing ? actions[0] : null, actions[1]))),
+        confirm,
+        detail,
       )
     }
 
@@ -3371,7 +4060,7 @@ window.__ModuleLoader__.load({
     }
 
     function QueueTable(props) {
-      const { t, items, counts, tab, endedOpen, curSymbol, currency } = props
+      const { t, items, counts, tab, endedOpen } = props
       const { live, ended } = props
       const states = new Map()
       const totals = { review: 0, running: 0, pending: 0, done: 0 }
@@ -3381,10 +4070,13 @@ window.__ModuleLoader__.load({
         states.set(item.id, state)
         if (state.kind !== 'loading') totals[state.kind]++
       }
+      const done = ended.filter(item => states.get(item.id)?.kind === 'done')
+      const visible = live.concat(ended.filter(item => states.get(item.id)?.kind !== 'done'))
+        .sort((a, b) => Number(states.get(b.id)?.kind === 'review') - Number(states.get(a.id)?.kind === 'review'))
       const filters = Object.entries(totals).filter(([, n]) => n > 0)
       const filter = totals[props.activityFilter] ? props.activityFilter : ''
       const shown = filter ? items.filter(item => states.get(item.id)?.kind === filter)
-        : tab === 'ended' ? ended : live
+        : tab === 'ended' ? ended : tab === 'live' ? live : visible
       const emptyKind = tab === 'ended' ? 'ended' : tab === 'live' ? 'live' : 'all'
       const showEmpty = tab === 'ended' ? ended.length === 0 : tab === 'live' ? live.length === 0 : items.length === 0
       const tabs = [
@@ -3393,7 +4085,8 @@ window.__ModuleLoader__.load({
         { key: 'ended', label: t.tabEnded, count: counts.ended },
       ]
 
-      const rowFor = item => h(TaskRow, {
+      const rowFor = (item, inspector = false) => h(TaskRow, {
+        inspector, onInspect: props.onInspect,
         key: item.id,
         t,
         item,
@@ -3439,7 +4132,20 @@ window.__ModuleLoader__.load({
         onCancelRetask: props.onCancelRetask,
       })
 
+      const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review,
+        onView: props.onView, onList: props.onList, onPreview: () => props.onInspect('') })
+      if (props.view === 'timeline') {
+        const selected = visible.find(item => item.id === props.expandedId)
+        const seats = trialSeats(props)
+        return h('section', { className: 'vq-layout' },
+          viewBar,
+          h(Timeline, { ...props, visible, states, seats }),
+          h('aside', { className: 'vq-inspector', id: 'vq-inspector', ref: props.inspectorRef },
+            selected ? rowFor(selected, true) : h(TrialPanel, { ...props, seats })))
+      }
+
       return h('section', { className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
+        viewBar,
         h('div', { className: 'vq-queue-head' },
           h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
           h('div', { className: 'vq-tabs', role: 'tablist', style: { '--vq-tab': tabs.findIndex(entry => entry.key === tab) } },
@@ -3450,7 +4156,7 @@ window.__ModuleLoader__.load({
               className: 'vq-tab',
               'aria-selected': tab === entry.key ? 'true' : 'false',
               onClick: () => props.onTab(entry.key),
-            }, entry.label, h('span', { className: 'vq-c' }, String(entry.count)))))),
+            }, entry.label, h('span', { className: 'vq-c' }, String(entry.count))))),
         filters.length ? h('div', {
           className: 'vq-activity', role: 'group', 'aria-label': t.activityLabel, 'aria-live': 'polite',
         },
@@ -3459,8 +4165,8 @@ window.__ModuleLoader__.load({
             'aria-pressed': filter === kind ? 'true' : 'false',
             title: kind === 'review' ? t.reviewHint : undefined,
             onClick: () => props.onFilter(filter === kind ? '' : kind),
-          }, h('span', { className: 'vq-dot', 'aria-hidden': 'true' }), t.activity[kind], h('strong', null, String(n)))),
-          filter ? h(LinkButton, { icon: IconClose, onClick: () => props.onFilter('') }, t.activityClear) : null) : null,
+          }, kind === 'review' ? h(IconWarning, { size: 17 }) : h('span', { className: 'vq-dot', 'aria-hidden': 'true' }), t.activity[kind], h('strong', null, String(n)))),
+          filter ? h(LinkButton, { icon: IconClose, onClick: () => props.onFilter('') }, t.activityClear) : null) : null),
         filter === 'review' ? h('p', { className: 'vq-receipt-note', 'data-review': true },
           h(IconInfo, { size: 14 }), t.reviewHint) : null,
         h('div', { className: 'vq-table', role: 'table' },
@@ -3472,39 +4178,34 @@ window.__ModuleLoader__.load({
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colActions)),
           showEmpty
             ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd })
-            : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(rowFor)),
-          !filter && tab === 'all' && ended.length > 0
-            ? h('div', null,
-              h('button', {
-                type: 'button',
-                className: 'vq-group-head',
-                'aria-expanded': endedOpen ? 'true' : 'false',
-                'aria-controls': 'vq-ended-rows',
-                onClick: props.onToggleEnded,
-              },
-                h(IconChevron, { size: 13, className: 'vq-chev' }),
-                h('span', null, t.endedGroup(ended.length)),
-                h('span', { className: 'vq-spacer' }),
-                h('span', { className: 'vq-more' }, endedOpen ? t.collapse : t.expand)),
-              endedOpen
-                ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, ended.map(rowFor))
-                : null)
-            : null),
+            : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(item => rowFor(item)))),
         h('div', { className: 'vq-queue-foot' },
-          h('div', { className: 'vq-foot-side' },
-            h('span', { className: 'vq-sync-status', 'data-failed': props.stale,
-              title: props.stale ? undefined : t.refreshRate(props.pollSeconds) },
-              h('span', { className: 'vq-dot' }), props.stale ? t.syncFailed : t.footConnected),
-            h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--'))),
-          h('div', { className: 'vq-foot-tools' },
-            h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
-            h(LinkButton, {
-              icon: IconClock, onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen,
-            }, t.preview),
-            h(LinkButton, {
-              icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
-              disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
-            }, t.clear))),
+          !filter && tab === 'all' && done.length > 0 ?
+            h('button', {
+              type: 'button',
+              className: 'vq-group-head',
+              'aria-expanded': endedOpen ? 'true' : 'false',
+              'aria-controls': 'vq-ended-rows',
+              onClick: props.onToggleEnded,
+            },
+              h(IconChevron, { size: 13, className: 'vq-chev' }),
+              h('span', null, t.doneGroup(done.length)),
+              h('span', { className: 'vq-spacer' }),
+              h('span', { className: 'vq-more' }, endedOpen ? t.collapse : t.expand)) : null,
+          h('details', { className: 'vq-manage' },
+            h('summary', null, t.manage, h(IconChevron, { size: 15 })),
+            h('div', { className: 'vq-foot-tools' },
+              h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
+              h(LinkButton, {
+                icon: IconClock, onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen,
+              }, t.preview),
+              h(LinkButton, {
+                icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
+                disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
+              }, t.clear)))),
+        !filter && tab === 'all' && done.length > 0 && endedOpen
+          ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, done.map(item => rowFor(item)))
+          : null,
         props.previewOpen ? h(SlotPreview, props) : null,
         props.clearing && counts.live ? h(ConfirmAction, {
           t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(counts.live),
@@ -3799,6 +4500,14 @@ window.__ModuleLoader__.load({
     /* §5 page — state, polling, and the two halves of the DOM             */
     /* ------------------------------------------------------------------ */
 
+    function readView() {
+      try {
+        return window.localStorage?.getItem(VIEW_KEY) === 'list' ? 'list' : 'timeline'
+      } catch {
+        return 'timeline'
+      }
+    }
+
     function readPalette() {
       try {
         const stored = window.localStorage?.getItem(PALETTE_KEY)
@@ -3954,6 +4663,7 @@ window.__ModuleLoader__.load({
       const [pinOpen, setPinOpen] = useState(false)
       const [promptInvalid, setPromptInvalid] = useState(false)
 
+      const [view, setView] = useState(readView)
       const [tab, setTab] = useState('all')
       const [activityFilter, setActivityFilter] = useState('')
       const [endedOpen, setEndedOpen] = useState(false)
@@ -3972,12 +4682,11 @@ window.__ModuleLoader__.load({
       const [previewCount, setPreviewCount] = useState('1')
       const [previewResult, setPreviewResult] = useState(null)
       const actionTrigger = useRef(null)
-      // A row confirmation, a bulk confirmation and a preview are mutually exclusive.
+      // A row confirmation, a bulk confirmation and the list editor are mutually exclusive.
       const timingPending = useRef(false)
       const openAction = (event, kind, id, details) => {
         actionTrigger.current = event?.currentTarget
         setQueueAction({ kind, id, ...details })
-        setPreviewResult(null)
       }
       const dismissAction = () => {
         setQueueAction(null)
@@ -4039,6 +4748,19 @@ window.__ModuleLoader__.load({
           const previous = payloadRef.current
           payloadRef.current = next
           setPayload(next)
+          setExpandedId(id => id && next.queue.items.some(item => item.id === id) ? id : '')
+          if (previous && !next.pendingCosts) {
+            setPreviewResult(last => {
+              if (!last || last.key !== previewKey(next)) return null
+              const seat = last.slots?.[0]
+              const first = parseLocal(seat?.atLocal)
+              const now = parseLocal(next.window.nowLocal)
+              const expired = seat?.at && next.window.nowUtc
+                ? Date.parse(seat.at) <= Date.parse(next.window.nowUtc)
+                : first && now && clockMs(first) <= clockMs(now)
+              return expired ? null : last
+            })
+          }
           if (!next.pendingCosts) {
             const now = Date.parse(next.window.nowUtc)
             setActivityFilter(value => value && next.queue.items.some(item =>
@@ -4097,6 +4819,8 @@ window.__ModuleLoader__.load({
             // A network failure carries the browser's own English message and no
             // code, so the generic wording is the honest thing to show.
             setFetchError(failureText(t, failure))
+            setQueueAction(action => action?.expectedUpdatedAt ? null : action)
+            setPreviewResult(null)
             setNotice(current => current?.text === t.refreshed ? null : current)
             // Back off to the calm cadence: a Host that is failing should not be
             // hammered, and the panel already says it could not read.
@@ -4677,6 +5401,10 @@ window.__ModuleLoader__.load({
       const runPreview = async () => {
         if (busy || !validPreviewCount(previewCount)) return
         const count = Number(previewCount)
+        const key = previewKey(payload)
+        const commit = value => {
+          if (key === previewKey(payloadRef.current)) setPreviewResult({ ...value, key })
+        }
         setBusy('preview')
         setPreviewResult(null)
         try {
@@ -4684,19 +5412,20 @@ window.__ModuleLoader__.load({
           // The Host can return tentative slots even when admission was refused.
           const { code, admissionRefused, slots, maxTasksPerBatch, requiredBatches } = response?.result ?? {}
           const refusal = admissionRefused?.code || code
-          if (refusal || !Array.isArray(slots) || !slots.length) {
-            const reason = refusal || (Array.isArray(slots) ? 'capacity_exceeded' : '')
-            setPreviewResult({ maxTasksPerBatch, requiredBatches, error: t.previewRefused(describeFailure(t, reason)) })
+          if (refusal || response?.ok === false || !Array.isArray(slots) || !slots.length ||
+              slots.some(seat => !parseLocal(seat?.atLocal))) {
+            const reason = refusal || (Array.isArray(slots) && !slots.length ? 'capacity_exceeded' : 'request_failed')
+            commit({ maxTasksPerBatch, requiredBatches, error: t.previewRefused(describeFailure(t, reason)) })
             return
           }
           const first = slotText(t, slots[0]?.atLocal, info?.nowLocal)
           const last = slotText(t, slots[slots.length - 1]?.atLocal, info?.nowLocal)
-          setPreviewResult({
-            maxTasksPerBatch, requiredBatches, total: slots.length, shortfall: Math.max(0, count - slots.length),
+          commit({
+            slots, budget: response.result.budget, maxTasksPerBatch, requiredBatches, total: slots.length, shortfall: Math.max(0, count - slots.length),
             time: slots.length > 1 ? first + ' → ' + last : first,
           })
         } catch (failure) {
-          setPreviewResult({ error: t.previewRefused(failureText(t, failure)) })
+          commit({ error: t.previewRefused(failureText(t, failure)) })
         } finally {
           setBusy('')
         }
@@ -4800,32 +5529,31 @@ window.__ModuleLoader__.load({
 
       /* -- render ----------------------------------------------------- */
 
-      const backdrop = { island: Island, aurora: Aurora, sunset: theme === 'dark' ? Dusk : Waves }[palette]
+      const inspectorRef = useRef(null)
+      const returning = useRef(false)
+      useEffect(() => {
+        if (returning.current && view === 'timeline' && !expandedId) {
+          focusPanel(inspectorRef.current?.querySelector('h2'))
+          returning.current = false
+        }
+      }, [view, expandedId])
+      const switchView = (next, id = '', tabKey = 'all', filter = '') => {
+        setQueueAction(null)
+        setRetaskId('')
+        setExpandedId(id)
+        setActivityFilter(filter)
+        setTab(tabKey)
+        if (next !== view) {
+          setView(next)
+          rememberPreference(VIEW_KEY, next)
+        }
+      }
+      const backdrop = { island: Island, aurora: Aurora, sunset: Dusk }[palette]
       const header = h('header', { className: 'vq-topbar' },
         h('h1', { className: 'vq-h1', title: t.subtitle }, h(PanelMark), t.title),
-        h('div', { className: 'vq-options' },
-          h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
-            PALETTES.map(value => h('button', {
-              key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
-              'aria-pressed': palette === value, onClick: () => choosePalette(value),
-            }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
-          h(ReportLink, { t })),
         h('div', { className: 'vq-actions' },
-          h('button', {
-            type: 'button',
-            className: 'vq-btn vq-btn--icon',
-            'aria-label': currency === 'cny' ? t.toUSD : t.toCNY,
-            title: currency === 'cny' ? t.toUSD : t.toCNY,
-            onClick: toggleCurrency,
-            style: { fontWeight: 700, fontSize: '13px', width: '28px', height: '28px' },
-          }, currency === 'cny' ? '¥' : '$'),
-          h('button', {
-            type: 'button',
-            className: 'vq-btn vq-btn--icon',
-            'aria-label': theme === 'dark' ? t.toLight : t.toDark,
-            title: theme === 'dark' ? t.toLight : t.toDark,
-            onClick: toggleTheme,
-          }, theme === 'dark' ? h(IconSun, { size: 15 }) : h(IconMoon, { size: 15 })),
+          h(ReportLink, { t }),
+          h(Appearance, { t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency }),
           h(Button, {
             variant: 'ghost',
             className: 'vq-btn--icon',
@@ -4872,16 +5600,17 @@ window.__ModuleLoader__.load({
             pendingCosts: payload.pendingCosts,
             onBudgetSaved: refresh, onToast: showToast, curSymbol, currency,
           }) : null,
-          payload && h(UsageDetails, {
-            t, info, items, activeCount, pausedCount: liveItems.length - activeCount,
-            perTask, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
-            pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable,
-            estimate: node?.estimate, nowMs: displayNow, syncedMs, curSymbol, currency,
-          }),
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
-            items, folderGroups,
+            items, folderGroups, view, budget, policy, inspectorRef,
+            nextSlot: nextSlotWhen ? { ...nextSlot, atLocal: nextSlotWhen } : null,
+            onView: next => switchView(next),
+            onList: (key, filter) => switchView('list', '', key, filter),
+            onInspect: id => {
+              returning.current = !id
+              switchView('timeline', id)
+            },
             live: liveItems, ended: endedItems, pendingChoices: payload.pendingChoices,
             hostNow: Date.parse(info?.nowUtc), pendingCosts: payload.pendingCosts, activityFilter,
             onFilter: value => { setQueueAction(null); setTab('all'); setActivityFilter(value) },
@@ -4910,11 +5639,10 @@ window.__ModuleLoader__.load({
             estimatePerTask: perTask,
             curSymbol,
             currency,
-            lastSync, pollSeconds: pollDelay(payload) / 1000,
             previewOpen: queueAction?.kind === 'preview',
             previewCount,
             maxTasks: policy?.maxTasks,
-            previewResult,
+            previewResult: fetchError ? null : previewResult,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
             onTab: key => { setQueueAction(null); setActivityFilter(''); setTab(key) },
@@ -4953,7 +5681,15 @@ window.__ModuleLoader__.load({
             onPreviewCount: value => { setPreviewCount(value); setPreviewResult(null) },
             onPreview: runPreview,
             onAdd: openForm,
-          })),
+          }),
+          payload && h(UsageDetails, {
+            stale: Boolean(fetchError), lastSync, pollSeconds: pollDelay(payload) / 1000,
+            t, info, items, activeCount, pausedCount: liveItems.length - activeCount,
+            perTask, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
+            pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable,
+            estimate: node?.estimate, nowMs: displayNow, syncedMs, curSymbol, currency,
+          }),
+        ),
         h(TaskDialog, {
           backdrop,
           open: formOpen,

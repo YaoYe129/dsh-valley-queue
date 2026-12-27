@@ -40,7 +40,7 @@ body:
     attributes:
       label: 谷价队列版本 / Plugin version
       description: 请核对实际安装的版本，安装失败可写尝试安装的版本。Check the installed version or the version you tried to install.
-      placeholder: 0.15.1
+      placeholder: 1.0.0-preview.1
     validations:
       required: true
   - type: dropdown
