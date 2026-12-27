@@ -15,6 +15,7 @@
         maxTasksPerDay: 0
         dailyBudgetUsd: 0
         defaultModel: ''
+        defaultReasoningEffort: ''
         defaultPermission: ''
         windowEndReminder: false
         repairOnStart: true

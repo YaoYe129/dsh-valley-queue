@@ -43,6 +43,7 @@ function harness(config, services = {}, seed = []) {
           // re-pin that only reported success would let a test pass while the
           // stored task still said the old thing.
           if (typeof patch.title === 'string') task.title = patch.title
+          if (typeof patch.prompt === 'string') task.prompt = patch.prompt
           if (patch.target !== undefined) task.target = patch.target
           if (patch.timing !== undefined) task.scheduledAt = patch.timing.at ?? task.scheduledAt
           if (patch.active !== undefined) task.status = patch.active === false ? 'paused' : 'active'
@@ -715,7 +716,7 @@ test('sequential and simultaneous calls share active window reservations with th
 
 test('a resume and two enqueues cannot all take the same last queue place', async () => {
   const { tools, scheduled } = trackCreated(harness({ windows: allDay, maxQueued: 1 }))
-  scheduled.push(pending('sleeping', '00:50', { status: 'paused' }))
+  scheduled.push(pending('sleeping', '00:50', { status: 'paused', updatedAt: iso('00:40') }))
   const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'x' }] }, { agent })
   const resume = () => tools.get('valley_resume').execute({ ids: ['sleeping'] })
   const results = await Promise.all([enqueue(), resume(), enqueue()])
@@ -728,7 +729,7 @@ test('a resume and two enqueues cannot all take the same last queue place', asyn
 
 test('an unconfirmed Host reply does not consume the next resume slot', async () => {
   const { ctx, tools, scheduled } = harness({ windows: allDay, maxQueued: 1 })
-  scheduled.push(pending('missing', '00:50', { status: 'paused' }), pending('valid', '00:50', { status: 'paused' }))
+  scheduled.push(pending('missing', '00:50', { status: 'paused', updatedAt: iso('00:40') }), pending('valid', '00:50', { status: 'paused', updatedAt: iso('00:40') }))
   const edit = ctx.schedule.edit
   ctx.schedule.edit = request => request.id === 'missing' ? { updated: false } : edit(request)
   const result = await tools.get('valley_resume').execute({ ids: ['missing', 'valid'] })
@@ -952,11 +953,11 @@ test('a real closing margin protects pending work even with reminders off', asyn
   assert.deepEqual(host.requests, [])
   assert.equal(host.updated.length, 1)
   await host.tick('08:30')
-  assert.deepEqual(host.updated.map(r => r.id), ['late', 'safe'])
-  assert.equal(host.updated[1].patch.timing.at, iso('12:10'))
-  assert.equal(host.config.lastRepair.moved, 1)
+  assert.deepEqual(host.updated.map(r => r.id), ['late'])
+  assert.equal(host.config.lastRepair.moved, 0)
+  assert.equal(host.config.lastRepair.rejected, 1)
   await host.tick('08:31')
-  assert.equal(host.updated.length, 2)
+  assert.equal(host.updated.length, 1)
 })
 
 test('automatic rollover never re-arms a task the Host just paused or delivered', async () => {
@@ -999,11 +1000,12 @@ test('price changes apply before the monitor decides whether a reminder is due',
   assert.match(host.requests[0].content[0].text, /09:00:00/)
 })
 
-test('the Host can sleep over the cutoff and recover missed tasks without late prompts', async () => {
+test('sleep across the cutoff requires verification without a late prompt or blind re-arm', async () => {
   const host = clockHost({ tasks: [pending('late', '08:16'), delivered('live')],
     sessions: [{ sessionId: 'live', status: 'busy' }], settings: { windowEndReminder: true } })
   await host.tick('08:40')
-  assert.equal(host.updated[0].patch.timing.at, iso('12:00'))
+  assert.equal(host.updated.length, 0)
+  assert.equal(host.config.lastRepair.rejected, 1)
   assert.equal(host.requests.length, 0)
 })
 
@@ -1012,7 +1014,8 @@ test('a user can disable the 15-minute tail without disabling the boundary check
   await host.tick('08:29')
   assert.equal(host.updated.length, 0)
   await host.tick('08:30')
-  assert.equal(host.updated[0].patch.timing.at, iso('12:00'))
+  assert.equal(host.updated.length, 0)
+  assert.equal(host.config.lastRepair.rejected, 1)
 })
 
 test('only explicitly running sessions delivered in this valley get one queued five-minute notice', async () => {
@@ -1117,7 +1120,7 @@ test('continuous and overlapping cheap windows only remind at the true transitio
 
 test('an unavailable automatic price table suppresses messages while manual scheduling still works', async () => {
   const host = clockHost({ settings: { windowEndReminder: true, windowsSource: 'costMeter' },
-    tasks: [delivered('a'), pending('late', '08:20')], sessions: [{ id: 'a', running: true }] })
+    tasks: [delivered('a'), pending('late', '08:26')], sessions: [{ id: 'a', running: true }] })
   await host.tick('08:25')
   assert.equal(host.config.peakSource, 'unavailable')
   assert.equal(host.updated.length, 1)
@@ -1164,6 +1167,7 @@ function apiOf(tools) {
     repair: tools.get('valley_repair'),
     options: tools.get('valley_options'),
     budget: tools.get('valley_budget'),
+    retask: tools.get('valley_retask'),
   }
 }
 
@@ -1713,18 +1717,15 @@ test('a price policy with no off-peak hour refuses to arm a task', async () => {
   assert.equal(result.code, 'no_valley_window')
 })
 
-test('valley_repair moves a task the Host slept through', async () => {
+test('valley_repair refuses to infer non-delivery after the Host slept', async () => {
   const { tools, scheduled, updated } = harness({ windows: allDay })
   const past = new Date(Date.now() - 3_600_000).toISOString()
   scheduled.push({ id: 'r1', title: '\u3010\u8c37\u4ef7\u3011late', status: 'active', scheduledAt: past, target: { kind: 'new', create: {} } })
   const report = await tools.get('valley_repair').execute({})
-  assert.equal(report.moved.length, 1)
-  assert.equal(report.moved[0].id, 'r1')
-  assert.equal(report.moved[0].from, past)
-  assert.deepEqual(report.rejected, [])
-  assert.equal(updated.length, 1)
-  assert.ok(Date.parse(updated[0].patch.timing.at) > Date.now())
-  assert.equal(updated[0].patch.active, true)
+  assert.equal(report.moved.length, 0)
+  assert.deepEqual(report.rejected, [{ id: 'r1', reason: 'verify_delivery' }])
+  assert.equal(updated.length, 0)
+  assert.equal(scheduled[0].scheduledAt, past)
 })
 
 test('valley_repair leaves a task that still has a seat alone', async () => {
@@ -1738,11 +1739,11 @@ test('valley_repair leaves a task that still has a seat alone', async () => {
 })
 
 test('valley_repair only touches the ids it was given', async () => {
-  const { tools, scheduled, updated } = harness({ windows: allDay })
-  const past = new Date(Date.now() - 3_600_000).toISOString()
+  const { tools, scheduled, updated } = harness({ windows: openFromNow(10, 120) })
+  const outside = new Date(Date.now() + 120_000).toISOString()
   scheduled.push(
-    { id: 'r3', title: '\u3010\u8c37\u4ef7\u3011a', status: 'active', scheduledAt: past, target: { kind: 'new', create: {} } },
-    { id: 'r4', title: '\u3010\u8c37\u4ef7\u3011b', status: 'active', scheduledAt: past, target: { kind: 'new', create: {} } },
+    { id: 'r3', title: '\u3010\u8c37\u4ef7\u3011a', status: 'active', scheduledAt: outside, target: { kind: 'new', create: {} } },
+    { id: 'r4', title: '\u3010\u8c37\u4ef7\u3011b', status: 'active', scheduledAt: outside, target: { kind: 'new', create: {} } },
   )
   const report = await tools.get('valley_repair').execute({ ids: ['r4'] })
   assert.deepEqual(report.moved.map(entry => entry.id), ['r4'])
@@ -1751,18 +1752,18 @@ test('valley_repair only touches the ids it was given', async () => {
 })
 
 test('valley_repair ignores paused tasks', async () => {
-  const { tools, scheduled, updated } = harness({ windows: allDay })
-  scheduled.push({ id: 'r5', title: '\u3010\u8c37\u4ef7\u3011paused', status: 'paused', scheduledAt: new Date(Date.now() - 3_600_000).toISOString(), target: { kind: 'new', create: {} } })
+  const { tools, scheduled, updated } = harness({ windows: openFromNow(10, 120) })
+  scheduled.push({ id: 'r5', title: '\u3010\u8c37\u4ef7\u3011paused', status: 'paused', scheduledAt: new Date(Date.now() + 120_000).toISOString(), target: { kind: 'new', create: {} } })
   const report = await tools.get('valley_repair').execute({})
   assert.deepEqual(report.moved, [])
   assert.equal(updated.length, 0)
 })
 
 test('panel repair endpoint reports the moves', async () => {
-  const { tools, scheduled } = harness({ windows: allDay })
-  scheduled.push({ id: 'r6', title: '\u3010\u8c37\u4ef7\u3011late', status: 'active', scheduledAt: new Date(Date.now() - 3_600_000).toISOString(), target: { kind: 'new', create: {} } })
+  const { tools, scheduled } = harness({ windows: openFromNow(10, 120) })
+  scheduled.push({ id: 'r6', title: '\u3010\u8c37\u4ef7\u3011late', status: 'active', scheduledAt: new Date(Date.now() + 120_000).toISOString(), target: { kind: 'new', create: {} } })
   const response = fakeResponse()
-  await testing.handleHttp(testing.resolveConfig({ windows: allDay }), apiOf(tools), fakeRequest({
+  await testing.handleHttp(testing.resolveConfig({ windows: openFromNow(10, 120) }), apiOf(tools), fakeRequest({
     method: 'POST',
     url: '/api/valley-queue/repair',
     body: {},
@@ -1773,12 +1774,12 @@ test('panel repair endpoint reports the moves', async () => {
   assert.equal(payload.result.moved.length, 1)
 })
 
-test('the start-up sweep repairs stale tasks when repairOnStart is on', async () => {
-  const past = new Date(Date.now() - 3_600_000).toISOString()
+test('the start-up sweep repairs future tasks outside the window when repairOnStart is on', async () => {
+  const outside = new Date(Date.now() + 120_000).toISOString()
   const { updated } = harness(
-    { windows: allDay, repairOnStart: true },
+    { windows: openFromNow(10, 120), repairOnStart: true },
     {},
-    [{ id: 's1', title: '\u3010\u8c37\u4ef7\u3011stale', status: 'active', scheduledAt: past, target: { kind: 'new', create: {} } }],
+    [{ id: 's1', title: '\u3010\u8c37\u4ef7\u3011stale', status: 'active', scheduledAt: outside, target: { kind: 'new', create: {} } }],
   )
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(updated.length, 1)
@@ -1845,8 +1846,8 @@ test('valley_repair leaves a task that is due within the lead time alone', async
 })
 
 test('valley_repair records the last repair on the window report', async () => {
-  const { tools, scheduled } = harness({ windows: allDay })
-  scheduled.push({ id: 'r8', title: '\u3010\u8c37\u4ef7\u3011late', status: 'active', scheduledAt: new Date(Date.now() - 3_600_000).toISOString(), target: { kind: 'new', create: {} } })
+  const { tools, scheduled } = harness({ windows: openFromNow(10, 120) })
+  scheduled.push({ id: 'r8', title: '\u3010\u8c37\u4ef7\u3011late', status: 'active', scheduledAt: new Date(Date.now() + 120_000).toISOString(), target: { kind: 'new', create: {} } })
   const before = await tools.get('valley_window').execute({})
   assert.equal(before.lastRepair, null)
   await tools.get('valley_repair').execute({})
@@ -2718,4 +2719,983 @@ test('a measured estimate decides whether the budget admits a batch', async () =
   assert.equal(result.code, 'budget_exceeded')
   assert.equal(result.averageRunCostUsd, 4)
   assert.equal(result.estimatedCostUsd, 8)
+})
+
+// A pinned task must keep its original Session, even when a legacy prefix is used.
+test('editing task text in place preserves timing, identity, pause state and the original prefix', async () => {
+  for (const status of ['active', 'paused']) {
+    const task = {
+      id: 'keep', title: '[old]Original ·[demo/small · reader]', prompt: 'old', status,
+      scheduledAt: new Date(Date.now() + 3600000).toISOString(), updatedAt: 'v1',
+      target: { kind: 'session', sessionId: 'pinned' },
+    }
+    const h = harness({ titlePrefixHistory: ['[old]'] }, {}, [task])
+    const before = structuredClone(task)
+    const query = await h.tools.get('valley_queue').execute({ active: false, detail: true })
+    assert.equal(query.items[0].editTitle, 'Original')
+    assert.equal(query.items[0].updatedAt, 'v1')
+    const res = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig({}), apiOf(h.tools), fakeRequest({
+      method: 'POST', url: '/api/valley-queue/retask',
+      body: { id: 'keep', expectedUpdatedAt: 'v1', title: 'Updated', prompt: '  New task  ', cwd: '/ignored' },
+    }), res, h.ctx)
+    const reply = JSON.parse(res.record.body)
+    assert.equal(reply.result.changed, true)
+    const patch = { title: '[old]Updated ·[demo/small · reader]', prompt: 'New task' }
+    assert.deepEqual(h.updated, [{ action: 'update', id: task.id, expectedUpdatedAt: 'v1', patch }])
+    assert.deepEqual(task, { ...before, ...patch })
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('text edits keep omitted fields and never import an identity tag from user text', async () => {
+  const task = {
+    id: 'text', title: '【谷价】One', prompt: 'Original', status: 'active',
+    scheduledAt: new Date(Date.now() + 3600000).toISOString(),
+    target: { kind: 'new', create: { cwd: 'D:/demo', agentPreset: 'reviewer' } },
+  }
+  const h = harness({}, {}, [task])
+  const edit = input => h.tools.get('valley_retask').execute({ id: task.id, ...input })
+  for (const [args, code] of [
+    [{ title: 'Faux ·[provider/other]' }, 'invalid_title'], [{ title: 'Faux ·[]' }, 'invalid_title'],
+    [{ title: 'X'.repeat(180) }, 'title_too_long'], [{ prompt: '  ' }, 'invalid_input'],
+    [{ prompt: null }, 'invalid_input'], [{ title: 1 }, 'invalid_input'], [{ title: 'a', model: 'b/c' }, 'invalid_input'],
+  ]) assert.equal((await edit(args)).code, code)
+  assert.equal((await edit({ prompt: 'Original' })).changed, false)
+  assert.equal(h.updated.length, 0)
+  assert.equal((await edit({ prompt: 'First\nSecond' })).changed, true)
+  assert.deepEqual(h.updated[0].patch, { prompt: 'First\nSecond' })
+  assert.equal(h.updated[0].expectedUpdatedAt, null)
+  assert.equal((await edit({ title: '' })).changed, true)
+  assert.deepEqual(h.updated[1].patch, { title: '【谷价】First' })
+  assert.equal(task.target.create.cwd, 'D:/demo')
+})
+
+test('text edits do not mutate or retry when an entry changes, fires, disappears or loses its response', async () => {
+  for (const [change, code] of [
+    [{ updatedAt: 'v2' }, 'edit_conflict'], [{ executionActive: true }, 'edit_conflict'],
+    [{ title: 'not ours' }, 'not_queued'], [{ status: 'ended' }, 'ended'], [{ lastDelivery: {} }, 'ended'],
+  ]) {
+    const { task, ctx, updated } = retaskFixture()
+    Object.assign(task, change)
+    const result = await testing.retaskPin(ctx, testing.resolveConfig(), { id: task.id, prompt: 'changed', expectedUpdatedAt: 'v1' })
+    assert.equal(result.code, code)
+    assert.equal(updated.length, 0)
+  }
+  for (const mode of ['conflict', 'missing', 'timeout']) {
+    const { ctx, task } = retaskFixture()
+    let attempts = 0
+    ctx.schedule.edit = async () => {
+      attempts++
+      if (mode === 'timeout') throw Error('lost response')
+      return mode === 'conflict' ? { code: 'schedule_conflict' } : { id: task.id }
+    }
+    const r = await testing.retaskPin(ctx, testing.resolveConfig(), { id: task.id, prompt: 'changed' })
+    assert.equal(r.code, mode === 'conflict' ? 'edit_conflict' : 'edit_unconfirmed')
+    assert.equal(attempts, 1)
+  }
+})
+
+/** A real Host versions each schedule edit even when the clock has not advanced. */
+function timingHarness(changes = {}, settings = {}, services = {}) {
+  const now = Date.now()
+  const item = {
+    id: 'timing', title: '【谷价】Review', prompt: 'Do not change', kind: 'at', status: 'paused',
+    scheduledAt: new Date(now - 120000).toISOString(), updatedAt: new Date(now - 1000).toISOString(),
+    createdAt: new Date(now - 3600000).toISOString(),
+    target: { kind: 'new', create: { cwd: '/project' } }, ...changes,
+  }
+  const options = { windowsSource: 'config', windows: allDay, repairOnStart: false, ...settings }
+  const h = harness(options, services, [item])
+  const baseConfig = testing.resolveConfig(options)
+  const config = { ...baseConfig, staticBase: baseConfig }
+  const { schedule } = h.ctx
+  schedule.history = async ({ id }) => ({ id, records: [], earlierRecordsPruned: false, earlierRecordsUnavailable: false })
+  const edit = schedule.edit
+  schedule.edit = async request => {
+    if (request.expectedUpdatedAt !== item.updatedAt) return { code: 'schedule_conflict' }
+    const entry = await edit(request)
+    item.updatedAt = new Date(Math.max(Date.now(), Date.parse(item.updatedAt) + 1)).toISOString()
+    return { ...entry, updatedAt: item.updatedAt }
+  }
+  const original = structuredClone(item)
+  const request = { action: 'requeue', id: item.id, expectedUpdatedAt: item.updatedAt, confirmedUndelivered: true }
+  const post = async (body = request) => {
+    const res = fakeResponse()
+    await testing.handleHttp(config, apiOf(h.tools), fakeRequest({
+      url: '/api/valley-queue/reschedule', method: 'POST', body,
+    }), res, h.ctx)
+    assert.equal(res.record.status, 200)
+    return JSON.parse(res.record.body)
+  }
+  return { ...h, item, config, original, post, request, schedule }
+}
+
+test('one verified re-seat updates the same unarmed record once, preserving content, target and daily allowance', async () => {
+  for (const status of ['paused', 'ended']) {
+    const h = timingHarness({ status }, { maxTasksPerDay: 1 })
+    const [first, second] = await Promise.all([h.post(), h.post()])
+    assert.equal(first.ok, true)
+    assert.equal(first.result.id, h.item.id)
+    assert.equal(first.result.from, h.original.scheduledAt)
+    assert.equal(h.item.scheduledAt, first.result.to)
+    assert.ok(Date.parse(first.result.to) > Date.now())
+    assert.equal(second.result.code, 'edit_conflict')
+    assert.equal(h.item.status, 'active')
+    assert.deepEqual(h.item.target, h.original.target)
+    assert.equal(h.item.prompt, h.original.prompt)
+    assert.equal(h.updated.length, 1)
+    assert.equal(h.updated[0].expectedUpdatedAt, h.original.updatedAt)
+    assert.deepEqual(Object.keys(h.updated[0].patch).sort(), ['active', 'timing'])
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('missing receipts alone cannot trigger re-delivery through tool, startup, bulk repair or single POST', async () => {
+  const h = timingHarness()
+  for (const patch of [{ action: '' }, { expectedUpdatedAt: '' }, { confirmedUndelivered: false }, { confirmedUndelivered: 'true' }]) {
+    assert.equal((await h.post({ ...h.request, ...patch })).result.code, 'confirmation_required')
+  }
+  assert.equal((await h.tools.get('valley_resume').execute({ ids: ['timing'] })).code, 'verify_delivery')
+  for (const change of [
+    { status: 'active' }, { executionActive: true }, { lastDelivery: { targetSessionId: 'sent' } },
+    { title: 'Not ours' }, { kind: 'daily' }, { scheduledAt: new Date(Date.now() + 180000).toISOString() },
+    { updatedAt: new Date(Date.now() - 600000).toISOString() },
+  ]) {
+    const blocked = timingHarness(change)
+    assert.equal((await blocked.post()).ok, false)
+    assert.equal(blocked.updated.length, 0)
+  }
+  const active = timingHarness({ status: 'active' }, { repairOnStart: true })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(active.updated.length, 0)
+  const repaired = await active.tools.get('valley_repair').execute({})
+  assert.deepEqual(repaired.rejected, [{ id: 'timing', reason: 'verify_delivery' }])
+  assert.equal(h.updated.length, 0)
+})
+
+test('even confirmed re-seating refuses incomplete, pruned, unavailable or conflicting history', async () => {
+  for (const page of [null, {}, { records: [{}] }, { nextBefore: 'more' }, { earlierRecordsUnavailable: true },
+    { earlierRecordsPruned: true }, { id: 'other' }, { code: 'schedule_not_found' }]) {
+    const h = timingHarness()
+    const history = h.schedule.history
+    h.schedule.history = page && (async req => Object.keys(page).length ? { ...await history(req), ...page } : page)
+    assert.equal((await h.post()).result.code, 'history_uncertain')
+    assert.equal(h.updated.length, 0)
+  }
+  const changed = timingHarness()
+  const history = changed.schedule.history
+  changed.schedule.history = async req => {
+    changed.item.lastDelivery = { targetSessionId: 'delivered' }
+    return history(req)
+  }
+  assert.equal((await changed.post()).result.code, 'edit_conflict')
+  assert.equal(changed.updated.length, 0)
+})
+
+test('re-seating checks the latest budget, queue occupancy and stored version before writing', async () => {
+  const noMeter = timingHarness({}, { dailyBudgetUsd: 1 })
+  assert.equal((await noMeter.post()).result.code, 'budget_unavailable')
+  const full = timingHarness({}, { dailyBudgetUsd: 1 }, { costMeter: { getState: async () => ({ today: { cost: 1 } }) } })
+  assert.equal((await full.post()).result.code, 'budget_exceeded')
+  const race = timingHarness({}, { maxQueued: 1, dailyBudgetUsd: 3 }, {
+    costMeter: { getState: async () => {
+      race.scheduled.push({ ...race.item, id: 'took-place', status: 'active' })
+      return { today: { cost: 0 } }
+    } },
+  })
+  assert.equal((await race.post()).result.code, 'queue_full')
+  const conflict = timingHarness()
+  conflict.schedule.edit = () => ({ code: 'schedule_conflict' })
+  assert.equal((await conflict.post()).result.code, 'edit_conflict')
+  for (const h of [noMeter, full, race, conflict]) assert.deepEqual(h.item, h.original)
+})
+
+test('lost timing acknowledgement is checked against durable state and never retried', async () => {
+  for (const committed of [true, false]) {
+    const h = timingHarness()
+    let writes = 0
+    const edit = h.schedule.edit
+    h.schedule.edit = async request => {
+      writes++
+      if (committed) await edit(request)
+      throw new Error('lost')
+    }
+    const reply = await h.post()
+    assert.equal(writes, 1)
+    assert.equal(reply.ok, committed)
+    if (!committed) {
+      assert.equal(reply.result.code, 'edit_unconfirmed')
+      assert.deepEqual(h.item, h.original)
+    }
+  }
+})
+
+test('a missing, broken or malformed price sheet explains fallback and clears its reason on recovery', async () => {
+  const source = testing.resolveConfig({ windows: [{ start: '23:00', end: '06:00' }] })
+  const live = { ...source }
+  for (const [meter, reason] of [
+    [undefined, 'meter_missing'], [{ getLocalState: () => { throw Error('private details') } }, 'read_failed'],
+    [fakeMeter({}), 'invalid_policy'], [fakeMeter({ peakEnabled: true, peakWindows: [{ start: 1 }] }), 'invalid_policy'],
+    [fakeMeter({ peakEnabled: true, peakWindows: [] }), null], [fakeMeter({ peakEnabled: false }), null],
+    [fakeMeter(deepseekPeak), null],
+  ]) {
+    await testing.refreshConfig({ get: () => meter }, live, live)
+    assert.equal(live.fallbackReason, reason)
+    if (reason) {
+      assert.deepEqual(live.windows, source.windows)
+      assert.equal(live.peakSource, 'unavailable')
+    } else assert.equal(live.peakSource, 'costMeter')
+  }
+})
+
+test('a stale panel quote is refused before creating any session, even when the hours happen to agree', async () => {
+  let sheet = { peakEnabled: false }
+  const options = { windows: allDay }
+  const h = harness(options, { costMeter: { getLocalState: () => ({ config: sheet }) } })
+  await new Promise(resolve => setImmediate(resolve))
+  const old = await h.tools.get('valley_window').execute({})
+  assert.equal(old.hoursOrigin, 'auto')
+  sheet = {}
+  const request = async expectedPricing => {
+    const response = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig(options), apiOf(h.tools), fakeRequest({
+      url: '/api/valley-queue/enqueue', method: 'POST',
+      body: { tasks: [{ prompt: 'Keep the draft' }], expectedPricing },
+    }), response, h.ctx)
+    return JSON.parse(response.record.body)
+  }
+  const stale = await request(old.pricingKey)
+  assert.equal(stale.result.code, 'pricing_changed')
+  assert.equal(h.created.length, 0)
+  const latest = await h.tools.get('valley_window').execute({})
+  assert.equal(latest.hoursOrigin, 'fallback')
+  assert.equal(latest.fallbackReason, 'invalid_policy')
+  assert.equal((await request(latest.pricingKey)).ok, true)
+  assert.equal(h.created.length, 1)
+})
+
+test('a changed price sheet reports only affected reservations and distinguishes moves from retained starts', async () => {
+  for (const repairOnWindowChange of [true, false]) {
+    let start = 10
+    const meter = { getLocalState: async () => ({ config: {
+      peakEnabled: true, peakSchedule: 'utc-weekdays', peakWindows: [{ start, end: 12 }],
+    } }) }
+    const host = clockHost({
+      settings: { windowsSource: 'costMeter', repairOnWindowChange },
+      tasks: [pending('changed', '09:00'), pending('safe', '13:30'), pending('paused', '09:00', { status: 'paused' })],
+      services: { costMeter: meter },
+    })
+    await host.ready
+    start = 8.5
+    await host.tick('08:11')
+    assert.deepEqual(host.config.lastPriceChange.changes, [{
+      id: 'changed', fromLocal: '2026-11-18 09:00:00 (UTC)', toLocal: repairOnWindowChange ? '2026-11-18 12:00:00 (UTC)' : null,
+    }])
+    assert.equal(host.updated.length, repairOnWindowChange ? 1 : 0)
+  }
+})
+
+test('the add preview identifies a holiday in the schedule zone across midnight in the display zone', async t => {
+  t.mock.method(Date, 'now', () => utc('16:30'))
+  const costMeter = fakeMeter({
+    peakEnabled: true, peakWindows: [{ start: 0, end: 24 }], peakHolidays: ['2026-11-19'],
+  })
+  const h = harness({ timeZone: 'UTC' }, { costMeter })
+  await new Promise(resolve => setImmediate(resolve))
+  const queue = await h.tools.get('valley_queue').execute({})
+  assert.equal(queue.nextSlot.holiday, true)
+  assert.match(queue.nextSlot.atLocal, /^2026-11-18/)
+})
+
+test('pinned folders use one header list after restart without activating agents or reading unrelated paths', async () => {
+  let lists = 0
+  let activations = 0
+  const service = {
+    list: async () => {
+      lists++
+      return { items: [
+        { id: 'a', cwd: '/repo' }, { sessionId: 'b', cwd: '/repo' }, { id: 'c' },
+        { id: 'elsewhere', cwd: '/private' },
+      ] }
+    },
+    resolveAgent: () => { activations++ },
+  }
+  const tasks = ['a', 'b', 'c'].map(id =>
+    pending(id, '09:00', { target: { kind: 'session', sessionId: id } }))
+  const h = harness({ windows: allDay }, { sessionController: service }, tasks)
+  const queue = await h.tools.get('valley_queue').execute({ active: false })
+  assert.deepEqual(queue.items.map(item => item.cwd), ['/repo', '/repo', null])
+  assert.equal(lists, 1)
+  assert.equal(activations, 0)
+  assert.doesNotMatch(JSON.stringify(queue), /private|elsewhere/)
+})
+
+test('running and queued sessions reuse the same receipt snapshot for workspace notices', async () => {
+  let lists = 0
+  const sessionController = { list: async () => {
+    lists++
+    return { items: [{ id: 'live', running: true, cwd: '/repo' }, { id: 'waiting', cwd: '/repo' }] }
+  } }
+  const h = harness({ windows: allDay }, { sessionController }, [
+    delivered('live'), pending('pin', '09:00', { target: { kind: 'session', sessionId: 'waiting' } }),
+  ])
+  const queue = await h.tools.get('valley_queue').execute({ active: false })
+  assert.equal(lists, 1)
+  assert.equal(queue.items[0].receipt.state, 'running')
+  assert.deepEqual(queue.items.map(item => item.cwd), ['/repo', '/repo'])
+})
+
+function advanceHarness(changes, options, services) {
+  const h = timingHarness({ status: 'active', scheduledAt: new Date(Date.now() + 600000).toISOString(), ...changes }, options, services)
+  const base = { id: h.item.id, expectedUpdatedAt: h.item.updatedAt }
+  return {
+    ...h,
+    preview: () => h.post({ ...base, action: 'preview_advance' }),
+    advance: (quote, extra) => h.post({ ...base, action: 'advance', confirmedPrice: true, quote, ...extra }),
+  }
+}
+
+test('starting early requires a fresh single-use quote and atomically replaces the original future time', async t => {
+  t.mock.method(Date, 'now', () => utc('08:00'))
+  const h = advanceHarness({}, { maxQueued: 1, maxTasksPerDay: 1 })
+  const preview = await h.preview()
+  assert.equal(preview.result.price, 'unknown')
+  assert.equal(preview.result.delaySeconds, 10)
+  assert.equal(h.updated.length, 0)
+  const token = preview.result.quote
+  assert.equal((await h.advance(token, { confirmedPrice: false })).result.code, 'confirmation_required')
+  assert.equal((await h.advance('guessed')).result.code, 'confirmation_required')
+  const results = await Promise.all([h.advance(token), h.advance(token)])
+  assert.deepEqual(results.map(reply => reply.ok), [true, false])
+  assert.equal(h.updated.length, 1)
+  assert.equal(h.scheduled.length, 1)
+  assert.equal(h.created.length, 0)
+  assert.equal(h.item.scheduledAt, '2026-11-18T08:00:10.000Z')
+  assert.deepEqual(h.item.target, h.original.target)
+  assert.equal(h.item.prompt, h.original.prompt)
+  assert.equal(h.updated[0].expectedUpdatedAt, h.original.updatedAt)
+  // A new instance has no quote and may see a peak-only period at startup.
+  const restart = testing.resolveConfig({ timeZone: 'UTC', windows: [{ start: '09:00', end: '17:00' }] })
+  const check = await testing.repairSeats(h.ctx, restart)
+  assert.deepEqual(check.kept, [h.item.id])
+  assert.equal(h.updated.length, 1)
+})
+
+test('an early start has no rendering or submission path for near, active execution, delivered or recurring tasks', async t => {
+  t.mock.method(Date, 'now', () => utc('08:00'))
+  for (const changes of [
+    { scheduledAt: new Date(utc('08:00') + 30000).toISOString() },
+    { status: 'paused' }, { status: 'ended' }, { executionActive: true }, { updatedAt: null },
+    { lastDelivery: { targetSessionId: 'sent' } }, { kind: 'daily' }, { deliveryFloorEndsAt: iso('08:02') },
+  ]) {
+    const h = advanceHarness(changes)
+    assert.equal((await h.preview()).ok, false)
+    const item = (await h.tools.get('valley_queue').execute({ active: false })).items[0]
+    assert.equal(item.canAdvance, false)
+    assert.equal(h.updated.length, 0)
+  }
+})
+
+test('pricing, a shrinking budget, t-minus-30s, intervening delivery, expiry and version drift invalidate early starts', async t => {
+  let now = utc('08:00')
+  t.mock.method(Date, 'now', () => now)
+  for (const [cause, code] of [
+    ['price', 'quote_changed'], ['spend', 'quote_changed'], ['exhausted', 'budget_exceeded'],
+    ['expired', 'quote_changed'], ['version', 'edit_conflict'], ['delivery', 'edit_conflict'],
+    ['time', 'edit_conflict'], ['collision', 'start_collision'], ['replaced', 'confirmation_required'],
+  ]) {
+    now = utc('08:00')
+    let cost = 1
+    let price = { peakEnabled: false }
+    const meter = { getLocalState: () => ({ config: price }), getState: () => ({ today: { cost } }) }
+    const h = advanceHarness({}, { windowsSource: 'costMeter', dailyBudgetUsd: 3 }, { costMeter: meter })
+    const result = (await h.preview()).result
+    assert.equal(result.price, 'valley')
+    assert.equal(result.remainingUsd, 2)
+    if (cause === 'price') price = { peakEnabled: true, peakWindows: [{ start: 0, end: 24 }] }
+    if (cause === 'spend') cost = 1.5
+    if (cause === 'exhausted') cost = 3
+    if (cause === 'expired') now += 60000
+    if (cause === 'version') h.item.updatedAt = iso('08:01')
+    if (cause === 'delivery') h.item.lastDelivery = { targetSessionId: 'another' }
+    if (cause === 'time') now += 575000
+    if (cause === 'collision') h.scheduled.push(pending('other', '08:01'))
+    if (cause === 'replaced') await h.preview()
+    assert.equal((await h.advance(result.quote)).result.code, code, cause)
+    assert.equal(h.updated.length, 0)
+    assert.equal(h.item.scheduledAt, h.original.scheduledAt)
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('the early-start quote distinguishes peak, closing, unknown and budget rollover without making a booking', async t => {
+  let now = utc('08:00')
+  t.mock.method(Date, 'now', () => now)
+  for (const [start, expected] of [[7, 'peak'], [8.1, 'closing'], [9, 'valley']]) {
+    const meter = fakeMeter({ peakEnabled: true, peakSchedule: 'utc-weekdays', peakWindows: [{ start, end: 14 }] })
+    const h = advanceHarness({}, { windowsSource: 'costMeter' }, { costMeter: meter })
+    assert.equal((await h.preview()).result.price, expected)
+    assert.deepEqual(h.item, h.original)
+  }
+  const none = advanceHarness({}, { windowsSource: 'costMeter' })
+  assert.equal((await none.preview()).result.price, 'unknown')
+  const capped = advanceHarness({}, { maxPerWindow: 1, timeZone: 'UTC' })
+  capped.scheduled.push(pending('occupied', '15:00'))
+  assert.equal((await capped.preview()).result.code, 'capacity_exceeded')
+  now = utc('23:59') + 55000
+  const budget = advanceHarness({}, { dailyBudgetUsd: 2, timeZone: 'UTC' }, {
+    costMeter: { getState: () => ({ today: { cost: 0.25 } }) },
+  })
+  assert.equal((await budget.preview()).result.code, 'budget_day_change')
+})
+
+test('refused and uncertain early-start writes never cancel, recreate or submit another request', async () => {
+  for (const cause of ['failed', 'conflict', 'lost', 'after-write']) {
+    const h = advanceHarness()
+    const edit = h.schedule.edit
+    let requests = 0
+    h.schedule.edit = async request => {
+      requests++
+      if (cause === 'conflict') return { code: 'schedule_conflict' }
+      if (cause === 'failed') return { code: 'invalid_rule' }
+      if (cause === 'after-write') await edit(request)
+      throw Error('transport offline')
+    }
+    const quote = (await h.preview()).result.quote
+    const result = await h.advance(quote)
+    assert.equal(result.ok, cause === 'after-write')
+    assert.equal((await h.advance(quote)).ok, false)
+    assert.equal(requests, 1)
+    if (cause !== 'after-write') assert.deepEqual(h.item, h.original)
+    assert.equal(h.scheduled.length, 1)
+    assert.equal(h.created.length, 0)
+  }
+})
+
+test('an incomplete session row is unknown, even when a charge exists', async () => {
+  const sessionController = { list: async () => ({ items: [
+    { id: 'no-flags' }, { id: 'unavailable', running: 'invalid', blank: false },
+    { id: 'no-blank', running: false }, { id: 'empty', blank: true, running: false },
+  ] }) }
+  const tasks = ['no-flags', 'unavailable', 'no-blank', 'empty'].map(id => delivered(id))
+  const h = harness({}, { sessionController, costMeter: {
+    getTopSessions: async () => ({ sessions: [{ id: 'no-flags', cost: 0.25 }] }),
+  } }, tasks)
+  const queue = await h.tools.get('valley_queue').execute({ active: false })
+  assert.equal(queue.items[0].receipt.costUsd, 0.25)
+  assert.deepEqual(queue.items.map(item => item.receipt.state), ['unknown', 'unknown', 'unknown', 'pending'])
+})
+
+test('renaming retains the longest matching historical prefix and all untouched instruction whitespace', async () => {
+  const task = { id: 'prefix', title: 'Q-old:Old', prompt: '  keep this\n    indentation  ',
+    updatedAt: 'v1', status: 'active', scheduledAt: new Date(Date.now() + 1200000).toISOString() }
+  const h = harness({ titlePrefix: 'Q', titlePrefixHistory: ['Q-old:'] }, {}, [task])
+  const before = (await h.tools.get('valley_queue').execute({ detail: true })).items[0]
+  assert.equal(before.editTitle, 'Old')
+  assert.equal(before.titleLimit, 114)
+  const result = await h.tools.get('valley_retask').execute({ id: task.id, title: 'New', expectedUpdatedAt: 'v1' })
+  assert.equal(result.changed, true)
+  assert.deepEqual(h.updated[0].patch, { title: 'Q-old:New' })
+  assert.equal(task.prompt, '  keep this\n    indentation  ')
+})
+
+test('ordinary tool calls cannot substitute a confirmation or silently fall back to bulk repair', async () => {
+  const h = timingHarness()
+  const tool = h.tools.get('valley_repair')
+  assert.equal((await tool.execute(h.request, { confirmed: true })).code, 'confirmation_required')
+  assert.equal((await tool.execute({ ...h.request, action: 'advance', confirmedPrice: true })).code, 'confirmation_required')
+  assert.equal(h.updated.length, 0)
+  assert.equal((await h.post()).ok, true)
+  assert.equal(h.updated.length, 1)
+})
+
+const reasoner = 'deepseek/deepseek-reasoner'
+
+function reasoningController() {
+  const controller = fakeController()
+  controller.selectModel = async request => {
+    controller.models.push(request)
+    return { selected: request }
+  }
+  const sources = controller.modelCatalog
+  controller.modelCatalog = async () => {
+    const raw = await sources()
+    raw.default = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }
+    raw.groups[0].models[1].reasoning.efforts.push({ id: 'off', name: 'Off' }, { id: 'max', name: 'Max' })
+    return raw
+  }
+  return controller
+}
+
+test('an effort-only task resolves the host route and persists the exact selection through a reload', async () => {
+  const controller = reasoningController()
+  const { tools, created } = harness({ windows: allDay }, { sessionController: controller })
+  const options = await tools.get('valley_options').execute({})
+  assert.equal(options.defaultReasoningEffort, 'high')
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'plan', reasoningEffort: 'off' }] })
+  assert.equal(result.scheduled[0].reasoningEffort, 'off')
+  assert.deepEqual(controller.models[0], { sessionId: 'session-new-1', provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'off' })
+  const task = { ...created[0], id: 'f', status: 'active', scheduledAt: created[0].timing.at }
+  const reloaded = harness({ windows: allDay }, {}, [task])
+  const [item] = (await reloaded.tools.get('valley_queue').execute({})).items
+  assert.equal(item.title, '【谷价】plan')
+  assert.equal(item.model, reasoner)
+  assert.equal(item.reasoningEffort, 'off')
+  assert.equal(item.permission, null)
+  assert.equal((await reloaded.tools.get('valley_retask').execute({ id: 'f', title: 'after' })).changed, true)
+  assert.equal(testing.parsePin(task.title).reasoningEffort, 'off')
+})
+
+test('default effort follows its own route only, with explicit effort and automatic mode overrides', async () => {
+  const controller = reasoningController()
+  const { tools } = harness({ windows: allDay, defaultModel: reasoner, defaultReasoningEffort: 'max' }, { sessionController: controller })
+  const result = await tools.get('valley_enqueue').execute({ tasks: [
+    { prompt: 'use default' }, { prompt: 'override', reasoningEffort: 'off' },
+    { prompt: 'automatic', reasoningEffort: '' }, { prompt: 'other', model: 'deepseek/deepseek-chat' },
+  ] })
+  assert.equal(result.scheduled.length, 4)
+  assert.deepEqual(controller.models.map(item => item.reasoningEffort), ['max', 'off', undefined, undefined])
+})
+
+test('unsupported or unverifiable effort rejects a whole batch without preparing a session', async () => {
+  const controller = reasoningController()
+  const { tools, created } = harness({ windows: allDay }, { sessionController: controller })
+  const queue = tools.get('valley_enqueue')
+  for (const reasoningEffort of ['ultra', 'max', 'off', true]) {
+    const result = await queue.execute({ tasks: [{ prompt: 'first', model: reasoner }, { prompt: 'other', model: 'deepseek/deepseek-chat', reasoningEffort }] })
+    assert.equal(result.code, reasoningEffort === true ? 'invalid_input' : 'unknown_effort')
+  }
+  assert.equal((await harness({}).tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'x', reasoningEffort: 'off' }] })).code, 'unknown_effort')
+  assert.equal(created.length + controller.created.length, 0)
+})
+
+test('re-pinning just the effort keeps the reservation, restores the prior effort on failure and clears on route switch', async () => {
+  const controller = reasoningController()
+  const task = {
+    id: 'stable', title: '【谷价】plan ·[deepseek/deepseek-reasoner · read-only · effort=off]',
+    status: 'paused', prompt: 'plan', scheduledAt: new Date(Date.now() + 3600000).toISOString(),
+    target: { kind: 'session', sessionId: 'live' }, updatedAt: 'v1',
+  }
+  const services = { sessionController: controller, permissionPresets: fakePermissions(), sessions: { get: id => ({ id }) } }
+  const { tools, updated } = harness({ windows: allDay }, services, [task])
+  const edit = request => tools.get('valley_retask').execute({ id: task.id, ...request })
+  const originalTime = task.scheduledAt
+  const first = await edit({ reasoningEffort: 'max' })
+  assert.equal(first.reasoningEffort, 'max')
+  assert.equal(testing.parsePin(task.title).permission, 'read-only')
+  assert.equal(controller.models[0].reasoningEffort, 'max')
+  assert.equal((await edit({ reasoningEffort: 'max' })).changed, false)
+  assert.equal((await edit({ reasoningEffort: 'nope' })).code, 'unknown_effort')
+  assert.equal((await edit({ title: 'abc', reasoningEffort: 'high' })).code, 'invalid_input')
+  assert.equal(updated.length, 1)
+  services.permissionPresets.set = async () => false
+  assert.equal((await edit({ reasoningEffort: 'high', permission: 'read-write' })).code, 'pin_failed')
+  assert.deepEqual(controller.models.map(m => m.reasoningEffort), ['max', 'high', 'max'])
+  assert.equal(testing.parsePin(task.title).reasoningEffort, 'max')
+  await edit({ reasoningEffort: '' })
+  assert.equal(controller.models.at(-1).reasoningEffort, undefined)
+  await edit({ reasoningEffort: 'high' })
+  await edit({ model: 'deepseek/deepseek-chat' })
+  assert.equal(testing.parsePin(task.title).reasoningEffort, undefined)
+  assert.equal(task.target.sessionId, 'live')
+  assert.equal(task.scheduledAt, originalTime)
+  assert.equal(task.status, 'paused')
+})
+
+function queueSettingsFixture(settings = {}, withEditor = true) {
+  let handler, onUpdate
+  const sessionController = reasoningController()
+  const api = { sessionController, webServer: { register: route => { handler = route.handler } } }
+  const entry = { options: { config: { windows: allDay, windowsSource: 'config', repairOnStart: false, ...settings } } }
+  const { ctx } = harness({}, api)
+  ctx.fiber = { entry }
+  ctx.on = (event, listener) => { if (event === 'internal/update') onUpdate = listener }
+  if (withEditor) api.configEditor = {
+    async edit(target, change) {
+      assert.equal(target, entry)
+      entry.options.config = change(structuredClone(entry.options.config))
+      onUpdate(entry.options.config, () => assert.fail('must not restart'))
+    },
+  }
+  apply(ctx, entry.options.config)
+  const send = async (path = 'state', body) => {
+    const res = fakeResponse()
+    await new Promise(resolve => {
+      const finish = res.end
+      res.end = text => { finish(text); resolve() }
+      handler(fakeRequest({ url: '/api/valley-queue/' + path, method: body ? 'POST' : 'GET', body }), res)
+    })
+    return JSON.parse(res.record.body)
+  }
+  return { send, entry, api, onUpdate, sessionController }
+}
+
+test('saving and resetting queue defaults survives reload, keeps other settings and guards concurrent edits', async () => {
+  const { send, entry, sessionController, onUpdate } = queueSettingsFixture({ cwd: 'C:/repo', dailyBudgetUsd: 0 })
+  assert.equal((await send()).canSaveDefaults, true)
+  const save = { model: reasoner, reasoningEffort: 'max', expectedModel: '', expectedReasoningEffort: '' }
+  assert.equal((await send('model-default', save)).ok, true)
+  assert.equal(entry.options.config.defaultReasoningEffort, 'max')
+  assert.equal(entry.options.config.cwd, 'C:/repo')
+  assert.equal((await send('model-default', { ...save, reasoningEffort: 'off' })).result.code, 'defaults_changed')
+  const state = await send()
+  assert.equal(state.taskDefaults.model, reasoner)
+  assert.equal(state.taskDefaults.reasoningEffort, 'max')
+  await send('enqueue', { tasks: [{ prompt: 'test' }] })
+  assert.equal(sessionController.models[0].reasoningEffort, 'max')
+  const reloaded = queueSettingsFixture(entry.options.config)
+  assert.equal((await reloaded.send()).choices.configuredReasoningEffort, 'max')
+  const reset = { model: '', reasoningEffort: '', expectedModel: reasoner, expectedReasoningEffort: 'max' }
+  assert.equal((await reloaded.send('model-default', reset)).ok, true)
+  assert.equal((await reloaded.send()).taskDefaults.model, '')
+  let restarts = 0
+  onUpdate({ ...entry.options.config, cwd: 'C:/other' }, () => { restarts++ })
+  assert.equal(restarts, 1)
+})
+
+test('default changes reject stale, unsupported and unpersisted settings instead of announcing success', async () => {
+  const { send, entry, api } = queueSettingsFixture()
+  const save = { model: reasoner, reasoningEffort: 'max', expectedModel: '', expectedReasoningEffort: '' }
+  assert.equal((await send('model-default', { ...save, reasoningEffort: 'fake' })).result.code, 'unknown_effort')
+  assert.equal((await send('model-default', { ...save, model: 'x/not-there' })).result.code, 'unknown_model')
+  entry.options.config.defaultModel = 'other/model'
+  assert.equal((await send('model-default', save)).result.code, 'defaults_changed')
+  api.configEditor.edit = async () => { throw new Error('read only') }
+  assert.equal((await send('model-default', save)).result.code, 'defaults_save_failed')
+  assert.equal((await send()).taskDefaults.model, '')
+  const minimal = queueSettingsFixture({}, false)
+  assert.equal((await minimal.send()).canSaveDefaults, false)
+  assert.equal((await minimal.send('model-default', save)).result.code, 'defaults_unavailable')
+})
+
+function workspaceFixture() {
+  const controller = reasoningController()
+  const workspace = {
+    id: 'project-A', title: 'Selected', path: 'D:\\Project', sessionIds: [],
+    async attachSession(id) { this.sessionIds.push(id) },
+  }
+  const registry = {
+    get: id => id === workspace.id ? workspace : undefined,
+    list: () => [workspace],
+    async create() { assert.fail('must reuse the registered workspace') },
+  }
+  const { tools, ctx, scheduled, created } = harness({ windows: allDay }, {
+    sessionController: controller, workspaceRegistry: registry,
+    sessions: { get: id => ({ id }) }, permissionPresets: fakePermissions(),
+  })
+  const post = async (route, body) => {
+    const response = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig({ windows: allDay }), apiOf(tools),
+      fakeRequest({ method: 'POST', url: '/api/valley-queue/' + route, body }), response, ctx)
+    return JSON.parse(response.record.body)
+  }
+  return { controller, workspace, registry, tools, scheduled, created, post }
+}
+
+test('a chosen workspace id and its canonical cwd survive both session paths without creating a workspace', async () => {
+  const { workspace, controller, created, post } = workspaceFixture()
+  const body = { cwd: 'd:/project/', workspaceId: workspace.id, tasks: [
+    { prompt: 'ordinary' }, { prompt: 'pinned', model: reasoner, reasoningEffort: 'max' },
+    { prompt: 'permission only', permission: 'read-only' },
+  ] }
+  const { result } = await post('enqueue', body)
+  assert.equal(result.scheduled.length, 3)
+  assert.deepEqual(created[0].target, { kind: 'new', create: { cwd: workspace.path } })
+  assert.deepEqual(controller.created, [{ workspaceId: workspace.id }, { workspaceId: workspace.id }])
+  assert.deepEqual(workspace.sessionIds, ['session-new-1', 'session-new-2'])
+  assert.equal(created[1].target.sessionId, workspace.sessionIds[0])
+  assert.equal(created[2].target.sessionId, workspace.sessionIds[1])
+  assert.equal(controller.models[0].reasoningEffort, 'max')
+  const existing = await post('workspace', { path: 'D:/PROJECT', title: 'Do not rename' })
+  assert.equal(existing.reused, true)
+  assert.equal(existing.workspace.title, 'Selected')
+})
+
+test('an already joined session is not attached twice and editing an old path-only reservation joins by id', async () => {
+  const { scheduled, workspace, controller, post } = workspaceFixture()
+  const create = controller.create
+  controller.create = async request => {
+    const response = await create(request)
+    workspace.sessionIds.push(response.sessionId)
+    return response
+  }
+  workspace.attachSession = () => assert.fail('already attached')
+  scheduled.push({
+    id: 'follow', status: 'active', title: '【谷价】choose', prompt: 'choose',
+    scheduledAt: new Date(Date.now() + 900000).toISOString(), updatedAt: '1',
+    target: { kind: 'new', create: { cwd: 'd:/project', agentPreset: 'plan' } },
+  })
+  const changed = await post('retask', { id: 'follow', model: reasoner, reasoningEffort: 'off', expectedUpdatedAt: '1' })
+  assert.equal(changed.result.changed, true)
+  assert.deepEqual(controller.created[0], { workspaceId: workspace.id, agentPreset: 'plan' })
+  assert.equal(scheduled[0].target.sessionId, workspace.sessionIds[0])
+  assert.equal(controller.models[0].reasoningEffort, 'off')
+})
+
+test('deleted or replaced workspace blocks a stale form without defaulting or creating any task', async () => {
+  const { post, controller, created } = workspaceFixture()
+  for (const location of [
+    { cwd: 'D:/Project', workspaceId: 'deleted' }, { cwd: 'D:/other', workspaceId: 'project-A' },
+    { workspaceId: 'project-A' }, { cwd: 'D:/Project', workspaceId: 12 },
+  ]) {
+    const response = await post('enqueue', { ...location, tasks: [{ prompt: 'one' }, { prompt: 'two', model: reasoner }] })
+    assert.equal(response.result.code, 'workspace_changed')
+  }
+  assert.equal(controller.created.length + created.length, 0)
+})
+
+test('a failed workspace attachment prevents scheduling or applying a pin', async () => {
+  const { post, workspace, controller, created } = workspaceFixture()
+  workspace.attachSession = async () => { throw new Error('not a member') }
+  const response = await post('enqueue', {
+    cwd: workspace.path, workspaceId: workspace.id, tasks: [{ prompt: 'private', model: reasoner }],
+  })
+  assert.equal(response.result.code, 'workspace_changed')
+  assert.equal(controller.models.length + created.length, 0)
+})
+
+test('pins validate the model on the live agent and leave the Host-wide default alone', async () => {
+  for (const modern of [false, true]) {
+    const controller = reasoningController()
+    let active, saves = 0, validated = 0
+    controller.resolveAgent = async id => ({ agent: { id, status: 'idle', model: {
+      select: value => { active = value },
+      current: () => active,
+    } } })
+    const llm = {
+      async resolveCallConfig(selection) { validated++; assert.equal(selection.reasoningEffort, 'off') },
+      ...(modern ? { isModelInCatalog: async () => true } : { listModels: async () => [{ id: 'deepseek-reasoner' }] }),
+    }
+    const { tools } = harness({ windows: allDay }, {
+      sessionController: controller, llm, agentDefaultModel: { saveSelection: () => { saves++ } },
+    })
+    const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'own session', model: reasoner, reasoningEffort: 'off' }] })
+    assert.equal(result.scheduled.length, 1)
+    assert.deepEqual(active, { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'off' })
+    assert.equal(validated, 1)
+    assert.equal(saves + controller.models.length, 0)
+  }
+})
+
+test('a host that drops an explicit effort cannot report a successful pin', async () => {
+  const controller = fakeController()
+  const { tools, created } = harness({ windows: allDay }, { sessionController: controller })
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'do not downgrade', model: reasoner, reasoningEffort: 'high' }] })
+  assert.equal(result.code, 'pin_failed')
+  assert.equal(created.length, 0)
+})
+
+test('a live receipt changes immediately through every panel read, while a manual refresh bypasses cached costs', async () => {
+  let lists = 0
+  let bills = 0
+  const states = [{ blank: true }, { status: 'running', blank: false }, { running: false, blank: false }]
+  const { ctx, tools } = harness({ windows: allDay }, {
+    sessionController: { list: async () => ({ data: { items: [{ sessionId: 'moving', ...states[lists++] }] } }) },
+    costMeter: { getTopSessions: async () => ({ sessions: [{ id: 'moving', cost: ++bills }] }) },
+  }, [delivered('moving')])
+  const read = async (headers = {}) => {
+    const res = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest({ headers }), res, ctx)
+    return JSON.parse(res.record.body).queue.items[0].receipt
+  }
+  assert.equal((await read()).state, 'pending')
+  assert.equal((await read()).state, 'running')
+  assert.equal(bills, 1)
+  assert.deepEqual(await read({ 'x-valley-refresh': '1' }), { state: 'done', costUsd: 2, apiCostUsd: null })
+  assert.equal(lists, 3)
+})
+
+test('a stalled ledger does not discard an available live receipt or workspace', async t => {
+  const waiting = () => new Promise(() => {})
+  const { ctx, tools } = harness({ windowsSource: 'config', windows: allDay }, {
+    sessionController: { list: async () => ({ items: [{ sessionId: 'run', running: true, cwd: '/work' }] }) },
+    costMeter: { getTopSessions: waiting },
+  }, [delivered('run')])
+  const timers = []
+  const original = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 4_000) return original(fn, ms, ...args)
+    timers.push(fn)
+    return { unref() {} }
+  })
+  const response = fakeResponse()
+  const reading = testing.handleHttp(testing.resolveConfig({}), apiOf(tools), fakeRequest(), response, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  for (const finish of timers) finish()
+  await reading
+  const { queue } = JSON.parse(response.record.body)
+  assert.equal(queue.costsUnavailable, true)
+  assert.equal(queue.items[0].receipt.state, 'running')
+  assert.equal(queue.items[0].receipt.costUsd, null)
+  assert.equal(queue.items[0].cwd, '/work')
+})
+
+test('a stalled model lookup never schedules an unverified effort or blocks later edits', async t => {
+  const controller = reasoningController()
+  const liveCatalog = controller.modelCatalog
+  controller.modelCatalog = () => new Promise(() => {})
+  const task = {
+    id: 'slow', status: 'paused', title: '【谷价】slow', prompt: 'plan',
+    scheduledAt: new Date(Date.now() + 3600000).toISOString(),
+    target: { kind: 'new', create: {} },
+  }
+  const { tools, created, updated } = harness({ windows: allDay }, { sessionController: controller }, [task])
+  const original = globalThis.setTimeout
+  const deadlines = []
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 4_000) return original(fn, ms, ...args)
+    deadlines.push(fn)
+    return { unref() {} }
+  })
+  for (const [name, args] of [
+    ['valley_enqueue', { tasks: [{ prompt: 'test', model: reasoner, reasoningEffort: 'max' }] }],
+    ['valley_retask', { id: 'slow', model: reasoner, reasoningEffort: 'off' }],
+  ]) {
+    const pending = tools.get(name).execute(args)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(deadlines.length, 1)
+    deadlines.shift()()
+    assert.equal((await pending).code, 'unknown_effort')
+  }
+  assert.equal(created.length + updated.length + controller.created.length, 0)
+  controller.modelCatalog = liveCatalog
+  const next = await tools.get('valley_retask').execute({ id: 'slow', model: reasoner, reasoningEffort: 'max' })
+  assert.equal(next.changed, true)
+  assert.equal(controller.models.at(-1).reasoningEffort, 'max')
+})
+
+function environmentFixture() {
+  const controller = reasoningController()
+  const projects = ['alpha', 'beta'].map(id => ({
+    id, title: 'Project ' + id, defaultEnvironmentId: 'env-' + id, sessionIds: [],
+    async attachSession(sessionId) { this.sessionIds.push(sessionId) },
+  }))
+  const roots = new Map([['env-alpha', ['/shared']], ['env-beta', ['/shared', '/more']]])
+  const registry = {
+    list: () => projects,
+    get: id => projects.find(entry => entry.id === id),
+    environments: {
+      mainDirectory(id) {
+        if (!roots.has(id)) throw new Error('unavailable')
+        return roots.get(id)[0]
+      },
+      get: id => ({ resources: [
+        { kind: 'other', path: '/hidden' }, ...roots.get(id).map(path => ({ kind: 'dir', path })),
+      ] }),
+    },
+    resolveBySession: id => projects.find(project => project.sessionIds.includes(id)),
+    findByMainDirectory: async path => projects.filter(project => roots.get(project.defaultEnvironmentId)?.[0] === path),
+    async create(path, title) {
+      const entry = { id: 'new', title, defaultEnvironmentId: 'env-new', sessionIds: [] }
+      roots.set(entry.defaultEnvironmentId, [path])
+      projects.push(entry)
+      return entry
+    },
+  }
+  const test = harness({ windows: allDay }, { sessionController: controller, workspaceRegistry: registry })
+  const request = async (action = 'state', body) => {
+    const res = fakeResponse()
+    await testing.handleHttp(testing.resolveConfig({ windows: allDay }), apiOf(test.tools),
+      body ? fakeRequest({ method: 'POST', url: '/api/valley-queue/' + action, body }) : fakeRequest(), res, test.ctx)
+    return JSON.parse(res.record.body)
+  }
+  return { ...test, request, controller, projects, roots, registry }
+}
+
+test('0.4 workspace list reads main folders and directories, tolerating an inaccessible environment', async () => {
+  const { request, roots, projects } = environmentFixture()
+  const first = await request()
+  assert.deepEqual(first.workspaces, [
+    { id: 'alpha', title: 'Project alpha', path: '/shared', directories: ['/shared'] },
+    { id: 'beta', title: 'Project beta', path: '/shared', directories: ['/shared', '/more'] },
+  ])
+  roots.delete('env-alpha')
+  assert.deepEqual((await request()).workspaces, first.workspaces.slice(1))
+  const reuse = await request('workspace', { path: '/shared', title: 'Ignored' })
+  assert.equal(reuse.reused, true)
+  assert.deepEqual(reuse.workspace, first.workspaces[1])
+  const added = await request('workspace', { path: '/third', title: 'Third' })
+  assert.deepEqual(added.workspace, { id: 'new', title: 'Third', path: '/third', directories: ['/third'] })
+  assert.equal(projects.length, 3)
+})
+
+test('0.4 preserves the chosen id for a shared main folder at booking, session creation and re-pinning', async () => {
+  const { request, created, scheduled, controller, projects, roots } = environmentFixture()
+  const reply = await request('enqueue', { cwd: '/shared', workspaceId: 'beta', agentPreset: 'plan', tasks: [
+    { prompt: 'later' }, { prompt: 'now', model: reasoner, reasoningEffort: 'high' },
+    { prompt: 'different', cwd: '/shared', workspaceId: 'alpha' },
+  ] })
+  assert.equal(reply.ok, true)
+  const target = workspaceId => ({ kind: 'new', create: { workspaceId, agentPreset: 'plan' } })
+  assert.deepEqual(created[0].target, target('beta'))
+  assert.deepEqual(created[2].target, target('alpha'))
+  assert.equal(reply.result.scheduled[0].cwd, '/shared')
+  assert.deepEqual(controller.created, [{ workspaceId: 'beta', agentPreset: 'plan' }])
+  assert.equal(projects[0].sessionIds.length, 0)
+  assert.deepEqual(projects[1].sessionIds, [created[1].target.sessionId])
+  scheduled.push(...created.map((entry, i) => ({
+    ...entry, id: 'schedule-' + (i + 1), status: 'active', scheduledAt: entry.timing.at, updatedAt: '1',
+  })))
+  const queue = async id => (await request()).queue.items.find(item => item.id === id)
+  assert.equal((await queue('schedule-1')).workspaceTitle, 'Project beta')
+  assert.equal((await queue('schedule-2')).workspaceId, 'beta')
+  roots.set('env-beta', ['/more', '/shared'])
+  assert.equal((await queue('schedule-1')).cwd, '/more')
+  assert.equal((await queue('schedule-2')).cwd, '/shared')
+  const repin = await request('retask', { id: 'schedule-1', model: reasoner, reasoningEffort: 'off' })
+  assert.equal(repin.result.changed, true)
+  assert.deepEqual(controller.created[1], { workspaceId: 'beta', agentPreset: 'plan' })
+  assert.equal((await queue('schedule-1')).cwd, '/more')
+  assert.equal(projects[1].sessionIds.length, 2)
+  assert.equal(projects[0].sessionIds.length, 0)
+})
+
+test('0.4 rejects ambiguous or stale workspace destinations before preparing any session', async () => {
+  const { request, controller, projects, created } = environmentFixture()
+  const result = await request('workspace', { path: '/shared' })
+  assert.equal(result.reason, 'ambiguous')
+  assert.equal(projects.length, 2)
+  for (const [workspaceId, cwd, code] of [
+    [undefined, '/shared', 'workspace_ambiguous'], ['missing', '/shared', 'workspace_changed'],
+    ['beta', '/more', 'workspace_changed'], ['alpha', '', 'workspace_changed'],
+  ]) {
+    const batch = await request('enqueue', { tasks: [
+      { prompt: 'first', cwd: '/shared', workspaceId: 'alpha', model: reasoner },
+      { prompt: 'second', cwd, workspaceId },
+    ] })
+    assert.equal(batch.result.code, code)
+    assert.equal(batch.result.taskNumber, 2)
+  }
+  assert.equal(controller.created.length + created.length, 0)
+})
+
+test('0.4 reuses the originating session workspace and distinguishes registered and unregistered directories', async () => {
+  const { projects, roots, tools, created } = environmentFixture()
+  projects[1].sessionIds.push('original')
+  const queue = tools.get('valley_enqueue')
+  const caller = { session: { id: 'original', header: { cwd: '/shared' } } }
+  const result = await queue.execute({ tasks: [{ prompt: 'here' }] }, { agent: caller })
+  assert.equal(result.scheduled[0].workspaceId, 'beta')
+  assert.deepEqual(created[0].target.create, { workspaceId: 'beta' })
+  roots.set('env-alpha', ['/unique'])
+  await queue.execute({ tasks: [{ prompt: 'one', cwd: '/unique' }, { prompt: 'two', cwd: '/outside' }] })
+  assert.deepEqual(created[1].target.create, { workspaceId: 'alpha' })
+  assert.deepEqual(created[2].target.create, { cwd: '/outside' })
+})
+
+test('0.4 a missing scheduled workspace cannot turn into a host-default task when changing models', async () => {
+  const { request, scheduled, controller, updated } = environmentFixture()
+  scheduled.push({
+    id: 'orphan', status: 'active', title: '【谷价】orphan', prompt: 'orphan',
+    scheduledAt: new Date(Date.now() + 900000).toISOString(), updatedAt: '1',
+    target: { kind: 'new', create: { workspaceId: 'gone' } },
+  })
+  const item = (await request()).queue.items[0]
+  assert.equal(item.workspaceMissing, true)
+  assert.equal(item.usesHostDirectory, false)
+  assert.equal(item.cwd, null)
+  const changed = await request('retask', { id: item.id, model: reasoner })
+  assert.equal(changed.result.code, 'workspace_changed')
+  assert.equal(controller.created.length + updated.length, 0)
 })

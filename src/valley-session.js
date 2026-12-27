@@ -23,8 +23,8 @@
  * still queue and run tasks.
  */
 
-/** How long one receipt snapshot is reused. The panel polls far more often than this. */
-const RECEIPT_TTL_MS = 20_000
+/** A ledger sample can be reused. A session may change on every poll. */
+const BILLING_TTL_MS = 20_000
 
 /** How long the model catalogue is reused. Model routes do not change between two polls. */
 const CATALOG_TTL_MS = 60_000
@@ -33,9 +33,10 @@ const CATALOG_TTL_MS = 60_000
  * Caches keyed by the plugin context they were read through.
  * A WeakMap rather than one module-wide slot: two contexts (tests, or two Host
  * profiles in one process) must never read each other's Sessions or billing.
- * @type {WeakMap<object, {at: number, traces: object}>}
+ * @type {WeakMap<object, {at: number, billing: Map}>}
  */
-const traceCache = new WeakMap()
+const billingCache = new WeakMap()
+const billingRequests = new WeakMap()
 
 /** @type {WeakMap<object, {at: number, catalog: object}>} */
 const catalogCache = new WeakMap()
@@ -129,7 +130,11 @@ export function flattenCatalog(catalog) {
       })
     }
   }
-  return { defaultModel: modelLabel(catalog?.default), models }
+  const defaultReasoningEffort = catalog?.default?.reasoningEffort
+  return {
+    defaultModel: modelLabel(catalog?.default), models,
+    ...(typeof defaultReasoningEffort === 'string' && defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+  }
 }
 
 /**
@@ -139,11 +144,12 @@ export function flattenCatalog(catalog) {
  * catalogue to offer, which is a different answer from an empty catalogue:
  * callers use `null` to mean "do not show a picker at all".
  * @param {object} ctx - Host context.
+ * @param {boolean} [fresh] - Validate writes against the current Host catalogue.
  * @returns {Promise<{defaultModel: string, models: object[]} | null>}
  */
-export async function readModelCatalog(ctx) {
+export async function readModelCatalog(ctx, fresh = false) {
   const key = ctx ?? null
-  if (key !== null) {
+  if (!fresh && key !== null) {
     const cached = catalogCache.get(key)
     if (cached !== undefined && Date.now() - cached.at < CATALOG_TTL_MS) return cached.catalog
   }
@@ -197,6 +203,33 @@ export function readPermissionCatalog(ctx) {
   }
 }
 
+/** Read the already listed session headers without activating a session. */
+export async function readSessionIndex(ctx) {
+  const sessions = new Map()
+  try {
+    const controller = ctx?.get?.('sessionController')
+    if (typeof controller?.list === 'function') {
+      const page = await controller.list({}, AbortSignal.timeout(3800))
+      const items = [page?.items, page?.sessions, page?.data?.items, page?.data?.sessions, page].find(Array.isArray)
+      for (const item of items ?? []) {
+        const id = item?.sessionId ?? item?.id
+        if (typeof id !== 'string' || id === '') continue
+        const status = item.status ?? item.state
+        const active = ['running', 'agent-busy', 'busy'].includes(status)
+        const entry = {
+          running: typeof item.running === 'boolean' ? item.running : active ? true : status === 'idle' ? false : null,
+          blank: typeof item.blank === 'boolean' ? item.blank : null,
+        }
+        if (typeof item.cwd === 'string' && item.cwd) entry.cwd = item.cwd
+        sessions.set(id, entry)
+      }
+    }
+  } catch {
+    // Optional Host services may fail during lookup as well as during a read.
+  }
+  return sessions
+}
+
 /**
  * Take one snapshot of Session state and Session billing.
  *
@@ -205,44 +238,27 @@ export function readPermissionCatalog(ctx) {
  * each one cost. Doing it this way keeps a fifty-row panel from issuing fifty
  * billing calls.
  * @param {object} ctx - Host context.
- * @returns {Promise<{sessions: Map<string, {running: boolean, blank: boolean}>,
+ * @param {{sessionIndex?: Promise<Map>, freshBilling?: boolean}} [options] - Share a single live list per request.
+ * @returns {Promise<{sessions: Map<string, {running: boolean | null, blank: boolean | null, cwd?: string}>,
  *   billing: Map<string, {costUsd: number | null, apiCostUsd: number | null}>}>}
  */
-export async function readSessionTraces(ctx) {
-  const key = ctx ?? null
-  if (key !== null) {
-    const cached = traceCache.get(key)
-    if (cached !== undefined && Date.now() - cached.at < RECEIPT_TTL_MS) return cached.traces
+export async function readSessionTraces(ctx, { sessionIndex = readSessionIndex(ctx), freshBilling = false } = {}) {
+  const cached = ctx && billingCache.get(ctx)
+  if (!freshBilling && cached && Date.now() - cached.at < BILLING_TTL_MS) {
+    return { sessions: await sessionIndex, billing: cached.billing }
   }
-  const sessions = new Map()
   const billing = new Map()
+  if (ctx) billingRequests.set(ctx, billing)
   // Neither receipt source depends on the other. A missing service only
   // removes its own part of the result.
-  const readSessions = async () => {
-    try {
-      const controller = ctx?.get?.('sessionController')
-      if (typeof controller?.list === 'function') {
-        const page = await controller.list({})
-        const items = Array.isArray(page?.items)
-          ? page.items
-          : Array.isArray(page?.sessions) ? page.sessions : []
-        for (const item of items) {
-          const id = item?.sessionId ?? item?.id
-          if (typeof id !== 'string' || id === '') continue
-          sessions.set(id, { running: item?.running === true, blank: item?.blank === true })
-        }
-      }
-    } catch {
-      // Optional Host services may fail during lookup as well as during a read.
-    }
-  }
+
   const readBilling = async () => {
     try {
       const meter = ctx?.get?.('costMeter')
       if (typeof meter?.getTopSessions === 'function') {
         const top = await meter.getTopSessions(300, 'recent', 'desc')
-        const rows = Array.isArray(top?.sessions) ? top.sessions : []
-        for (const row of rows) {
+        if (!Array.isArray(top?.sessions)) return
+        for (const row of top.sessions) {
           const id = row?.id ?? row?.sessionId
           if (typeof id !== 'string' || id === '') continue
           billing.set(id, {
@@ -250,15 +266,15 @@ export async function readSessionTraces(ctx) {
             apiCostUsd: typeof row?.apiCost === 'number' && Number.isFinite(row.apiCost) ? row.apiCost : null,
           })
         }
+        // Do not overwrite a newer manual refresh with an older slow response.
+        if (ctx && billingRequests.get(ctx) === billing) billingCache.set(ctx, { at: Date.now(), billing })
       }
     } catch {
       // A missing receipt must not prevent the panel from displaying the queue.
     }
   }
-  await Promise.all([readSessions(), readBilling()])
-  const traces = { sessions, billing }
-  if (key !== null) traceCache.set(key, { at: Date.now(), traces })
-  return traces
+  const [sessions] = await Promise.all([sessionIndex, readBilling()])
+  return { sessions, billing }
 }
 
 /**
@@ -282,7 +298,7 @@ export function receiptFor(traces, sessionId) {
     // Delivered but nothing has consumed the prompt yet: the task is still
     // waiting for its Session to pick the message up, not finished.
     else if (session.blank === true) state = 'pending'
-    else state = 'done'
+    else if (session.running === false && session.blank === false) state = 'done'
   }
   return {
     state,
@@ -390,6 +406,44 @@ async function sessionObject(ctx, sessionId) {
   return lookup()
 }
 
+// sessionController.selectModel also changes the profile-wide default on
+// both supported Hosts. Queue pins belong to this Session only. Use the same
+// catalogue and call-config checks before recording a durable selection on
+// the resolved Agent. Never replay a failed write through the global picker.
+async function selectTaskModel(ctx, controller, sessionId, model) {
+  const selection = { provider: model.provider, model: model.model }
+  if (model.reasoningEffort) selection.reasoningEffort = model.reasoningEffort
+  const llm = ctx?.get?.('llm')
+  const matches = actual => actual?.provider === selection.provider && actual.model === selection.model &&
+    (actual.reasoningEffort ?? undefined) === selection.reasoningEffort
+  if (typeof controller?.resolveAgent === 'function' && typeof llm?.resolveCallConfig === 'function') {
+    const found = await controller.resolveAgent(sessionId)
+    const agent = found?.agent
+    if (!agent || agent.id !== sessionId || typeof agent.model?.select !== 'function') {
+      throw new Error('cannot resolve the target session')
+    }
+    const available = typeof llm.isModelInCatalog === 'function'
+      ? await llm.isModelInCatalog(model.provider, model.model)
+      : typeof llm.listModels === 'function' && (await llm.listModels(model.provider)).some(entry => entry.id === model.model)
+    if (!available) throw new Error('model is unavailable')
+    await llm.resolveCallConfig(selection)
+    if (agent.status === 'running') throw new Error('the target session is running')
+    agent.model.select(selection)
+    if (typeof agent.model.current === 'function' && !matches(agent.model.current())) {
+      throw new Error('session selection did not match')
+    }
+    return
+  }
+  // An older minimal controller may expose only a per-session setter.
+  if (typeof controller?.selectModel !== 'function' || ctx?.get?.('agentDefaultModel')?.saveSelection) {
+    throw new Error('this Host cannot pin a model to a Session without changing its defaults')
+  }
+  const result = await controller.selectModel({ sessionId, ...selection })
+  if (result === false || result?.code || result?.ok === false || (result?.selected && !matches(result.selected))) {
+    throw new Error(result?.code || 'model not applied')
+  }
+}
+
 /**
  * Write a model and a permission preset onto a Session that already exists.
  *
@@ -409,21 +463,14 @@ export async function applyTaskPin(ctx, sessionId, options) {
   let appliedPermission = false
 
   const model = options?.model ?? null
-  if (model !== null) {
-    if (controller === undefined || typeof controller.selectModel !== 'function') {
-      notes.push('this Host cannot pin a model to a Session')
-    } else {
-      const selection = { sessionId, provider: model.provider, model: model.model }
-      if (typeof model.reasoningEffort === 'string' && model.reasoningEffort !== '') {
-        selection.reasoningEffort = model.reasoningEffort
-      }
-      try {
-        const result = await controller.selectModel(selection)
-        if (result === false || result?.code || result?.ok === false) throw new Error(result?.code || 'model not applied')
-        appliedModel = true
-      } catch (error) {
-        notes.push(`model ${modelLabel(model)} was refused: ${messageOf(error)}`)
-      }
+  if (model !== null && typeof controller?.resolveAgent !== 'function' && typeof controller?.selectModel !== 'function') {
+    notes.push('this Host cannot pin a model to a Session')
+  } else if (model !== null) {
+    try {
+      await selectTaskModel(ctx, controller, sessionId, model)
+      appliedModel = true
+    } catch (error) {
+      notes.push(`model ${modelLabel(model)} was refused: ${messageOf(error)}`)
     }
   }
 
@@ -450,15 +497,85 @@ export async function applyTaskPin(ctx, sessionId, options) {
   return { appliedModel, appliedPermission, notes }
 }
 
+function workspacePathKey(path) {
+  if (typeof path !== 'string') return ''
+  const windows = /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(path)
+  return windows ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    : path.replace(/\/+$/, '') || path
+}
+
+// In 0.4 a workspace identifies its default environment. The Host owns the
+// starting directory and exposes the other roots as ordered resources. Older
+// registries still expose one path directly on the workspace.
+export function workspaceDetails(registry, workspace) {
+  if (!workspace) return null
+  const id = typeof workspace.id === 'string' ? workspace.id : ''
+  const env = workspace.defaultEnvironmentId
+  const store = registry?.environments
+  const path = env ? store?.mainDirectory?.(env) : workspace.path
+  if (typeof path !== 'string' || !path || (env && !id)) return null
+  const title = typeof workspace.title === 'string' && workspace.title ? workspace.title : path
+  if (!env) return { id, title, path }
+  const directories = new Set([path])
+  for (const resource of store.get?.(env)?.resources ?? []) {
+    if (resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path) directories.add(resource.path)
+  }
+  return { id, title, path, directories: [...directories] }
+}
+
+// A selected ID is authoritative. Never pick the first of several projects
+// starting in the same directory or silently replace a stale selection.
+export async function resolveTaskWorkspace(ctx, cwd, requestedId) {
+  const registry = ctx?.get?.('workspaceRegistry')
+  if (!registry || (!cwd && !requestedId)) {
+    if (requestedId) throw new Error('the selected workspace is unavailable')
+    return null
+  }
+  const path = workspacePathKey(cwd)
+  let workspace
+  if (requestedId) {
+    workspace = typeof registry.get === 'function' ? registry.get(requestedId)
+      : registry.list?.()?.find(entry => entry?.id === requestedId)
+    if (!workspace && typeof registry.get !== 'function' && !registry.list && cwd) {
+      workspace = await registry.resolveByPath?.(cwd)
+    }
+  } else {
+    let matches
+    if (typeof registry.findByMainDirectory === 'function') {
+      matches = await registry.findByMainDirectory(cwd)
+    } else {
+      const entries = registry.list?.()
+      if (Array.isArray(entries)) matches = entries.filter(entry => {
+        try {
+          return workspacePathKey(workspaceDetails(registry, entry)?.path) === path
+        } catch {
+          return false
+        }
+      })
+    }
+    if (matches?.length > 1) {
+      throw Object.assign(new Error('select a workspace by id for this shared folder'), { code: 'workspace_ambiguous' })
+    }
+    workspace = matches?.[0]
+    if (!workspace && !registry.findByMainDirectory) workspace = await registry.resolveByPath?.(cwd)
+  }
+  const details = workspaceDetails(registry, workspace)
+  if (requestedId && (details?.id !== requestedId || (cwd && workspacePathKey(details.path) !== path))) {
+    throw new Error('the selected workspace changed')
+  }
+  if (workspace?.id && !details) throw new Error('the workspace directory is unavailable')
+  return details?.id ? { ...details, entity: workspace } : null
+}
+
 /**
  * Create the Session a pinned task will run in, with model and permission set.
  *
- * The schedule service can only name `cwd` and `agentPreset` on the Session it
- * creates, so a task that pins a model or a permission preset has to own its
+ * The schedule service can name a destination and an Agent preset on the Session it
+ * creates. A task that pins a model or a permission preset has to own its
  * Session up front. The caller checks both flags and rolls back if a requested
  * setting could not be applied.
  * @param {object} ctx - Host context.
- * @param {{cwd?: string, agentPreset?: string, model?: object | null, permission?: string | null}} options
+ * @param {{cwd?: string, workspaceId?: string, agentPreset?: string, model?: object | null, permission?: string | null}} options
  *   Session shape the task asked for.
  * @returns {Promise<{sessionId: string | null, appliedModel: boolean, appliedPermission: boolean,
  *   notes: string[]}>} `sessionId` is null when the Session could not be created at all.
@@ -472,7 +589,15 @@ export async function prepareTaskSession(ctx, options) {
     return refuse()
   }
   const request = {}
-  if (typeof options?.cwd === 'string' && options.cwd !== '') request.cwd = options.cwd
+  let workspace
+  try {
+    workspace = await resolveTaskWorkspace(ctx, options?.cwd, options?.workspaceId)
+  } catch (error) {
+    notes.push('the selected workspace is unavailable')
+    return { ...refuse(), code: error?.code === 'workspace_ambiguous' ? error.code : 'workspace_changed' }
+  }
+  if (workspace) request.workspaceId = workspace.id
+  else if (typeof options?.cwd === 'string' && options.cwd !== '') request.cwd = options.cwd
   if (typeof options?.agentPreset === 'string' && options.agentPreset !== '') request.agentPreset = options.agentPreset
   let sessionId = ''
   try {
@@ -487,7 +612,23 @@ export async function prepareTaskSession(ctx, options) {
     return refuse()
   }
 
+  if (workspace) {
+    try {
+      // The official controller attaches synchronously. A controller with an
+      // explicit, empty membership list must confirm the join before pinning.
+      const { entity: live } = await resolveTaskWorkspace(ctx, workspace.path, workspace.id)
+      if (Array.isArray(live.sessionIds) && !live.sessionIds.includes(sessionId)) {
+        await live.attachSession(sessionId)
+        if (!live.sessionIds.includes(sessionId)) throw new Error('workspace attachment failed')
+      }
+    } catch {
+      notes.push('the new Session could not join the selected workspace')
+      return { ...refuse(), code: 'workspace_changed', sessionId }
+    }
+  }
   const applied = await applyTaskPin(ctx, sessionId, options)
   notes.push(...applied.notes)
-  return { sessionId, appliedModel: applied.appliedModel, appliedPermission: applied.appliedPermission, notes }
+  return { sessionId, appliedModel: applied.appliedModel, appliedPermission: applied.appliedPermission, notes,
+    ...(workspace?.directories ? { workspaceId: workspace.id, cwd: workspace.path } : {}),
+  }
 }

@@ -7,6 +7,7 @@
  * up in the built-in Automation tasks page. The task title carries the
  * configured prefix so `valley_queue` can list the queue without extra state.
  */
+import { isDeepStrictEqual } from 'node:util'
 import {
   clockText, continuousValleyEnd, formatLocal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
 } from './src/valley-window.js'
@@ -17,7 +18,7 @@ import {
 import { valleyWindowsFromPeak } from './src/valley-peak.js'
 import {
   applyTaskPin, averageTaskCost, deliveredSessionIds, modelLabel, parseModelRef, prepareTaskSession,
-  readModelCatalog, readPermissionCatalog, readSessionTraces, receiptFor,
+  readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace, workspaceDetails,
 } from './src/valley-session.js'
 
 /**
@@ -51,6 +52,8 @@ const budgetOverrides = new WeakMap()
 // its current occupancy only after the previous write has finished, even if
 // that write rejected. Separate plugin contexts do not block one another.
 const pendingWrites = new WeakMap()
+// A normal model-facing repair cannot supply a human confirmation via JSON.
+const PANEL_TIMING = Symbol('panel timing confirmation')
 function serializeWrite(ctx, operation) {
   const previous = pendingWrites.get(ctx) ?? Promise.resolve()
   const result = previous.then(operation)
@@ -104,6 +107,7 @@ const DEFAULT_CONFIG = {
   // A task that names no model runs on whatever the Host resolves for the new
   // Session, which is the only choice that keeps working after a Host restart.
   defaultModel: '',
+  defaultReasoningEffort: '',
   defaultPermission: '',
 }
 
@@ -217,36 +221,76 @@ function workspaceRegistryOf(ctx) {
   return typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : undefined
 }
 
-/**
- * The workspaces the panel offers as a task's directory.
- *
- * A task's `cwd` is just a path, so the picker needs the registered list rather
- * than the text input the panel used to ask for. The Host reports each entry as
- * `{ id, title, path }`; anything unreadable degrades to an empty list, because
- * a Host without a registry still has to render the form.
- * @param {object} ctx - Scoped plugin context.
- * @returns {Array<{id: string, title: string, path: string}>} Known workspaces.
- */
+/** Keep malformed environments local to their own row. */
 function listWorkspaces(ctx) {
-  let entries = []
+  const out = []
   try {
     const registry = workspaceRegistryOf(ctx)
-    if (typeof registry?.list !== 'function') return []
-    entries = registry.list()
+    const entries = registry?.list?.()
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      try {
+        const details = workspaceDetails(registry, entry)
+        if (details) out.push(details)
+      } catch {
+        // An inaccessible workspace must not hide the other choices.
+      }
+    }
   } catch {
-    return []
-  }
-  const out = []
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const path = typeof entry?.path === 'string' ? entry.path : ''
-    if (path === '') continue
-    out.push({
-      id: typeof entry?.id === 'string' ? entry.id : '',
-      title: typeof entry?.title === 'string' && entry.title !== '' ? entry.title : path,
-      path,
-    })
+    // A Host without a workspace service can still open the form.
   }
   return out
+}
+
+function queuedWorkspace(ctx, workspaceId, sessionId) {
+  try {
+    const registry = workspaceRegistryOf(ctx)
+    if (!registry?.environments && !workspaceId) return null
+    const entry = workspaceId ? registry?.get?.(workspaceId) : registry?.resolveBySession?.(sessionId)
+    if (workspaceId && entry?.id !== workspaceId) return null
+    return workspaceDetails(registry, entry)
+  } catch {
+    return null
+  }
+}
+
+// Resolve every destination before creating the first Session. 0.4 supports
+// a workspace target in the schedule itself. A bare directory there starts
+// an independent Session. Older schedulers join a workspace by path.
+async function taskDestinations(ctx, tasks, args, config, exec) {
+  const batch = typeof args.cwd === 'string' ? args.cwd.trim() : ''
+  const inherited = exec?.agent?.session
+  const fallback = batch || config.cwd || inherited?.header?.cwd || ''
+  if (args.workspaceId !== undefined && (typeof args.workspaceId !== 'string' || !args.workspaceId.trim() || !batch)) {
+    return { code: 'workspace_changed' }
+  }
+  const registry = workspaceRegistryOf(ctx)
+  const modern = typeof registry?.environments?.mainDirectory === 'function'
+  const paths = new Map()
+  for (const [index, task] of tasks.entries()) {
+    const cwd = task.cwd || fallback
+    let id = task.workspaceId ?? (task.cwd ? undefined : args.workspaceId)
+    try {
+      if (modern && !id && !task.cwd && !batch && !config.cwd && inherited?.id) {
+        id = registry.resolveBySession?.(inherited.id)?.id
+      }
+      if (!id && (!cwd || !modern)) {
+        task.cwd = cwd
+        continue
+      }
+      const key = JSON.stringify([cwd, id])
+      if (!paths.has(key)) paths.set(key, await resolveTaskWorkspace(ctx, cwd, id))
+      const selected = paths.get(key)
+      task.cwd = selected?.path || cwd
+      task.workspaceId = selected?.id
+      task.workspaceTarget = Boolean(selected?.directories)
+    } catch (error) {
+      return {
+        code: error?.code === 'workspace_ambiguous' ? error.code : 'workspace_changed',
+        taskNumber: index + 1,
+      }
+    }
+  }
+  return null
 }
 
 /**
@@ -289,6 +333,7 @@ function workspaceFailureReason(error) {
   if (code === 'ENOTDIR') return 'not-directory'
   if (code === 'EACCES' || code === 'EPERM') return 'denied'
   if (code === 'EEXIST') return 'duplicate'
+  if (code === 'workspace_ambiguous') return 'ambiguous'
   return 'unknown'
 }
 
@@ -363,7 +408,7 @@ function ownsTitle(title, config) {
  * @returns {{timeZone: string, windows: ReturnType<typeof normalizeWindows>, staggerSeconds: number,
  *   minLeadSeconds: number, minWindowRemainingSeconds: number, maxTasks: number, maxPerWindow: number,
  *   maxQueued: number, maxTasksPerDay: number, titlePrefix: string, cwd: string, agentPreset: string,
- *   defaultModel: string, defaultPermission: string}}
+ *   defaultModel: string, defaultReasoningEffort: string, defaultPermission: string}}
  *   Resolved configuration.
  */
 function resolveConfig(raw) {
@@ -417,6 +462,7 @@ function resolveConfig(raw) {
     // that names a model this Host cannot route should fail on the task, with
     // the reason, not silently drop the pin while the plugin starts up.
     defaultModel: typeof merged.defaultModel === 'string' ? merged.defaultModel.trim() : '',
+    defaultReasoningEffort: typeof merged.defaultReasoningEffort === 'string' ? merged.defaultReasoningEffort.trim() : '',
     defaultPermission: typeof merged.defaultPermission === 'string' ? merged.defaultPermission.trim() : '',
     // Literal windows never carry holidays: `dates` is how a holiday is written
     // when it comes from the price schedule, and a pinned window is the user's
@@ -452,7 +498,8 @@ async function deriveConfig(ctx, base) {
   // trying to follow it. Overwriting the setting with the outcome is what makes a
   // degraded schedule indistinguishable from a deliberately pinned one — and once
   // overwritten, a later refresh would never try to follow the schedule again.
-  const fallback = { ...base, peakSource: 'config', holidayDays: [] }
+  const fallback = { ...base, peakSource: 'config', fallbackReason: null, peakSchedule: null, holidayDays: [] }
+  const unavailable = fallbackReason => ({ ...fallback, peakSource: 'unavailable', fallbackReason })
   if (base.windowsSource !== 'costMeter') return fallback
   let meter
   try {
@@ -460,17 +507,29 @@ async function deriveConfig(ctx, base) {
   } catch {
     meter = undefined
   }
-  if (meter === null || meter === undefined) return { ...fallback, peakSource: 'unavailable' }
+  if (meter == null) return unavailable('meter_missing')
   let state
   try {
     // `getLocalState` never waits on a balance or quota query; scheduling does
     // not need the network, only the price policy.
-    state = typeof meter.getLocalState === 'function' ? await meter.getLocalState() : await meter.getState()
+    const read = typeof meter.getLocalState === 'function' ? meter.getLocalState() : meter.getState()
+    state = await panelRead(read, null)
   } catch {
-    return { ...fallback, peakSource: 'unavailable' }
+    return unavailable('read_failed')
   }
-  const peak = state?.config
-  if (peak === null || typeof peak !== 'object') return { ...fallback, peakSource: 'unavailable' }
+  if (state == null) return unavailable('read_failed')
+  const peak = state.config
+  // An unreadable policy must not turn into "off-peak all day". An explicit
+  // disabled policy and an explicitly empty window list are both valid.
+  if (typeof peak?.peakEnabled !== 'boolean') return unavailable('invalid_policy')
+  if (peak.peakEnabled) {
+    const ranges = peak.peakWindows
+    const hour = n => Number.isFinite(n) && n >= 0 && n <= 24
+    if (ranges == null ? peak.peakSchedule !== 'ollama'
+      : !Array.isArray(ranges) || ranges.some(range => !hour(range?.start) || !hour(range?.end))) {
+      return unavailable('invalid_policy')
+    }
+  }
   const derived = valleyWindowsFromPeak({
     enabled: peak.peakEnabled === true,
     windows: peak.peakWindows,
@@ -481,6 +540,7 @@ async function deriveConfig(ctx, base) {
     ...base,
     windowsSource: 'costMeter',
     peakSource: 'costMeter',
+    fallbackReason: null,
     peakSchedule: derived.schedule,
     // `holidaysIgnored` is now always zero because a holiday *can* be expressed
     // as a dated window; the live list is what the panel shows instead of a count.
@@ -510,7 +570,8 @@ async function refreshConfig(ctx, target, base) {
   // fallback windows for the rest of the process.
   const source = base?.staticBase ?? base
   const next = await deriveConfig(ctx, source)
-  Object.assign(target, next)
+  // A settings write may finish while the price lookup is pending.
+  Object.assign(target, next, { defaultModel: source.defaultModel, defaultReasoningEffort: source.defaultReasoningEffort })
   target.staticBase = source
   return target
 }
@@ -585,6 +646,12 @@ function windowSignature(config) {
   ].join('/')).join(',')}`
 }
 
+// Compare the selected source as well as every effective date and time.
+// Equal hours from the fallback must still require a fresh confirmation.
+function pricingKey(config) {
+  return [config.windowsSource, config.peakSource, config.fallbackReason, windowSignature(config)].join('|')
+}
+
 /**
  * Describe the current and next valley window.
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
@@ -634,6 +701,9 @@ function windowInfo(config, nowMs, claimed = []) {
       ? 'config'
       : (config.peakSource === 'costMeter' ? 'auto' : 'fallback'),
     peakSchedule: config.peakSchedule ?? null,
+    fallbackReason: config.fallbackReason ?? null,
+    pricingKey: pricingKey(config),
+    lastPriceChange: config.lastPriceChange ?? null,
     holidaysIgnored: config.holidaysIgnored ?? 0,
     // The holiday dates that are in force as whole-day valleys. Exposed as the
     // list itself rather than as a count: "10 holidays ignored" told the user
@@ -682,7 +752,7 @@ function windowInfo(config, nowMs, claimed = []) {
 }
 
 /**
- * Marks a task's pinned model and permission at the end of its title.
+ * Marks a task's pinned model, effort and permission at the end of its title.
  *
  * A scheduled task can only carry a title, a prompt, an instant, and a target,
  * and a target that names an existing Session has nowhere to record anything
@@ -697,13 +767,14 @@ const PIN_SEP = ' · '
 
 /**
  * Render the pin tag for a task, or the empty string when nothing is pinned.
- * @param {{model?: string | null, permission?: string | null} | null} pin - Pinned settings.
+ * @param {{model?: string | null, reasoningEffort?: string, permission?: string | null} | null} pin - Pinned settings.
  * @returns {string} Tag to append to the task title.
  */
 function pinTag(pin) {
   const parts = []
   if (typeof pin?.model === 'string' && pin.model !== '') parts.push(pin.model)
   if (typeof pin?.permission === 'string' && pin.permission !== '') parts.push(pin.permission)
+  if (pin?.model && pin.reasoningEffort) parts.push('effort=' + encodeURIComponent(pin.reasoningEffort))
   return parts.length === 0 ? '' : `${PIN_OPEN}${parts.join(PIN_SEP)}${PIN_CLOSE}`
 }
 
@@ -735,8 +806,131 @@ function parsePin(title) {
   const parts = body.slice(start + PIN_OPEN.length).split(PIN_SEP).map(part => part.trim()).filter(Boolean)
   if (parts.length === 0) return { title: label, model: null, permission: null }
   const model = parts[0].includes('/') ? parts[0] : null
+  let reasoningEffort
+  if (model && parts.length > 1 && parts.at(-1).startsWith('effort=')) {
+    try {
+      reasoningEffort = decodeURIComponent(parts.at(-1).slice(7))
+      if (reasoningEffort) parts.pop()
+    } catch {
+      // An older or hand-edited title is still readable.
+    }
+  }
   const permission = model === null ? parts[0] : (parts[1] ?? null)
-  return { title: label, model, permission }
+  return { title: label, model, permission, ...(reasoningEffort ? { reasoningEffort } : {}) }
+}
+
+// The schedule scope is a child of the plugin. Only the owning entry may
+// persist queue defaults. Never route this operation to agentDefaultModel.
+const configOwners = new WeakMap()
+
+function defaultsEditor(config) {
+  try {
+    const owner = configOwners.get(config)
+    const entry = owner?.fiber?.entry
+    const editor = entry && owner.get?.('configEditor')
+    return typeof editor?.edit === 'function' ? { entry, editor } : null
+  } catch {
+    return null
+  }
+}
+
+function setModelDefaults(config, selection) {
+  config.defaultModel = selection.defaultModel
+  config.defaultReasoningEffort = selection.defaultReasoningEffort
+  if (config.staticBase) {
+    config.staticBase.defaultModel = selection.defaultModel
+    config.staticBase.defaultReasoningEffort = selection.defaultReasoningEffort
+  }
+}
+
+// An edit of either queue default should not restart the scheduler, lose an
+// in-memory budget override or re-run startup repair on existing reservations.
+function bindModelDefaults(owner, config, raw) {
+  configOwners.set(config, owner)
+  const otherSettings = value => {
+    const rest = { ...value }
+    delete rest.defaultModel
+    delete rest.defaultReasoningEffort
+    return rest
+  }
+  const original = otherSettings(raw)
+  owner.on?.('internal/update', (candidate, next) => {
+    if (!isDeepStrictEqual(otherSettings(candidate), original)) return next()
+    setModelDefaults(config, resolveConfig(candidate))
+  })
+}
+
+async function saveModelDefaults(ctx, config, body) {
+  const target = defaultsEditor(config)
+  if (!target) return { code: 'defaults_unavailable' }
+  if (['model', 'reasoningEffort', 'expectedModel', 'expectedReasoningEffort'].some(key =>
+    typeof body?.[key] !== 'string')) return { code: 'invalid_input' }
+  const model = body.model.trim()
+  const effort = body.reasoningEffort.trim()
+  const matches = value => value.defaultModel === body.expectedModel &&
+    value.defaultReasoningEffort === body.expectedReasoningEffort
+  if (!matches(config)) return { code: 'defaults_changed' }
+  if (model) {
+    const catalog = await panelRead(readModelCatalog(ctx, true), null)
+    if (!parseModelRef(model) || !catalog?.models.some(entry => entry.label === model)) return { code: 'unknown_model' }
+    if (!supportsEffort(catalog, model, effort)) return { code: 'unknown_effort' }
+    const pin = { model, reasoningEffort: effort }
+    if (!validPinTitle(taskTitle(config.titlePrefix, 'x', '', pin), config.titlePrefix, pin)) return { code: 'invalid_title' }
+  } else if (effort) return { code: 'invalid_input' }
+  const selection = { defaultModel: model, defaultReasoningEffort: effort }
+  let conflict = false
+  try {
+    await target.editor.edit(target.entry, current => {
+      if (!matches(resolveConfig(current))) {
+        conflict = true
+        throw new Error('queue defaults changed')
+      }
+      return { ...current, ...selection }
+    })
+    setModelDefaults(config, selection)
+    return { model, reasoningEffort: effort }
+  } catch {
+    return { code: conflict ? 'defaults_changed' : 'defaults_save_failed' }
+  }
+}
+
+function modelSelection(label, effort) {
+  const selection = parseModelRef(label)
+  if (selection && effort) selection.reasoningEffort = effort
+  return selection
+}
+
+function supportsEffort(catalog, label, effort) {
+  return !effort || Boolean(catalog?.models.find(entry => entry.label === label)?.efforts.some(choice => choice.id === effort))
+}
+
+// Never silently drop an explicit effort or carry it to a different model.
+// A request for an effort alone resolves the default route once, before
+// constructing the schedule, so later changes cannot reinterpret the pin.
+async function taskModel(task, config, catalog) {
+  if ((task.model !== undefined && task.model !== null && typeof task.model !== 'string') ||
+      (task.reasoningEffort != null && typeof task.reasoningEffort !== 'string')) return { code: 'invalid_input' }
+  const explicit = task.model?.trim()
+  let label = explicit || config.defaultModel
+  const effort = task.reasoningEffort === undefined
+    ? (explicit && explicit !== config.defaultModel ? '' : config.defaultReasoningEffort)
+    : (task.reasoningEffort ?? '').trim()
+  if (effort) {
+    const options = await catalog()
+    label ||= options?.defaultModel
+    if (!label || !supportsEffort(options, label, effort)) return { code: 'unknown_effort' }
+  }
+  const model = modelSelection(label, effort)
+  if (label && !model) return { code: 'invalid_input', message: 'model must be written "provider/model"' }
+  return { model }
+}
+
+function validPinTitle(title, prefix, pin) {
+  const parsed = parsePin(title)
+  return title.startsWith(prefix) && title.length <= MAX_TITLE_LENGTH &&
+    parsed.model === (pin.model || null) && parsed.permission === (pin.permission || null) &&
+    parsed.reasoningEffort === (pin.reasoningEffort || undefined) &&
+    parsed.title.startsWith(prefix) && title === parsed.title + pinTag(pin)
 }
 
 /**
@@ -745,7 +939,7 @@ function parsePin(title) {
  * @param {string} prefix - Configured title prefix.
  * @param {unknown} title - Optional task title supplied by the caller.
  * @param {string} prompt - Full task instruction.
- * @param {{model?: string | null, permission?: string | null} | null} [pin] - Pins to record in the title.
+ * @param {{model?: string | null, reasoningEffort?: string, permission?: string | null} | null} [pin] - Pins to record in the title.
  * @returns {string} Non-empty title of at most {@link MAX_TITLE_LENGTH} characters.
  */
 function taskTitle(prefix, title, prompt, pin = null) {
@@ -918,6 +1112,11 @@ function createWindowMonitor(ctx, config, now = Date.now) {
     const { windows, timeZone } = config
     if (!windows.length) {
       expectedEnd = null
+      if (changed) await serializeWrite(ctx, async () => {
+        if (!isActive()) return
+        const tasks = await readQueue(ctx, config)
+        if (isActive()) notePriceChange(config, tasks, null, time)
+      })
       return
     }
     const margin = Math.round(config.minWindowRemainingSeconds * 1000)
@@ -932,17 +1131,19 @@ function createWindowMonitor(ctx, config, now = Date.now) {
     const sweep = (initial && config.repairOnStart) || (changed && config.repairOnWindowChange)
     const notify = config.windowEndReminder && closing && config.peakSource !== 'unavailable'
       && startedAt <= end - REMINDER_LEAD_MS && reminderDue(end, time)
-    if (sweep || dueEnd !== null || notify) {
+    if (sweep || dueEnd !== null || notify || changed) {
       const queued = await serializeWrite(ctx, async () => {
         if (!isActive()) return null
         const tasks = await readQueue(ctx, config)
         if (!isActive()) return null
+        let report = null
         if (sweep || dueEnd !== null) {
-          const report = await repairSeats(ctx, config, {
-            queued: tasks, nowMs: now(), closingEnd: sweep ? null : dueEnd, isActive,
+          report = await repairSeats(ctx, config, {
+            queued: tasks, nowMs: now(), now, closingEnd: sweep ? null : dueEnd, isActive,
           })
           noteRepair(config, report)
         }
+        if (changed && isActive()) notePriceChange(config, tasks, report, time)
         return tasks
       })
       if (!queued) return
@@ -1007,7 +1208,7 @@ async function readJsonBody(req) {
 }
 
 /** Format one schedule snapshot. The panel and valley_queue use the same projection. */
-function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
+function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx) {
   const summary = { ...queueSummary(ours, config.maxQueued), budget: null }
   const next = config.windows.length && summary.active < config.maxQueued
     ? planAroundClaims({ ...config, nowMs: now, count: 1, claimed }).slots[0] ?? null
@@ -1016,6 +1217,14 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
     .filter(task => args?.active === false || task.status === 'active')
     .map(task => {
       const pin = parsePin(task.title)
+      const known = preparedByHost.get(ctx)?.get(task.id)
+      // A pinned task references an existing session. Never substitute another
+      // session's path after a host-side retarget, even for the same task id.
+      const prepared = known?.sessionId && known.sessionId === task.target?.sessionId ? known : null
+      const workspaceId = task.target?.create?.workspaceId || prepared?.workspaceId
+      const sessionId = task.target?.sessionId
+      const workspace = workspaceId || sessionId ? queuedWorkspace(ctx, workspaceId, sessionId) : null
+      const cwd = task.target?.create?.cwd || prepared?.cwd || (!sessionId ? workspace?.path : null)
       const item = {
         id: task.id,
         title: pin.title,
@@ -1023,13 +1232,22 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
         scheduledAt: task.scheduledAt,
         scheduledAtLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
         createdAt: task.createdAt ?? null,
+        updatedAt: task.updatedAt ?? null,
+        executionActive: task.executionActive === true,
+        verifyBeforeResume: task.status === 'paused' && needsDeliveryCheck(task, now),
+        canRequeue: typeof ctx?.schedule?.history === 'function' && canRequeue(task, now),
+        canAdvance: typeof ctx?.schedule?.history === 'function' && canAdvance(task, now),
         lastDelivery: task.lastDelivery ?? null,
         agentPreset: task.target?.create?.agentPreset ?? null,
-        cwd: task.target?.create?.cwd ?? null,
+        cwd: cwd || null,
+        ...(workspace?.directories ? { workspaceId: workspace.id, workspaceTitle: workspace.title } : {}),
+        ...(workspaceId && !workspace ? { workspaceMissing: true } : {}),
+        usesHostDirectory: !cwd && !workspaceId && task.target?.kind === 'new' && !task.lastDelivery,
         // A task that pins a model or a permission runs in a Session the
         // queue created up front, so the pins survive in the title and the
         // Session is known even before the task fires.
         model: pin.model,
+        reasoningEffort: pin.reasoningEffort ?? null,
         permission: pin.permission,
         sessionId: task.target?.sessionId ?? null,
       }
@@ -1038,7 +1256,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
       // the inbox accepted it. Without this an ended task looks like it
       // vanished. Delivery proves the message was delivered, not that the
       // Session finished — `receipt` is what says whether it did.
-      if (typeof task.lastDelivery?.deliveredAt === 'string') {
+      if (typeof task.lastDelivery?.deliveredAt === 'string' && Number.isFinite(Date.parse(task.lastDelivery.deliveredAt))) {
         item.delivery = {
           deliveredAt: task.lastDelivery.deliveredAt,
           deliveredAtLocal: formatLocal(Date.parse(task.lastDelivery.deliveredAt), config.displayZone),
@@ -1047,7 +1265,12 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
       }
       // The panel asks for `detail` so a user can read what a task will do
       // before it fires unattended; the model-facing default stays terse.
-      if (args?.detail === true) item.prompt = task.prompt ?? ''
+      if (args?.detail === true) {
+        item.prompt = task.prompt ?? ''
+        const prefixes = ownershipPrefixes(config).sort((a, b) => b.length - a.length)
+        item.editTitle = titleWithoutPrefix(pin.title, prefixes)
+        item.titleLimit = Math.max(0, MAX_TITLE_LENGTH - (pin.title.length - item.editTitle.length) - pinTag(pin).length)
+      }
       return item
     })
   return {
@@ -1065,6 +1288,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
       : {
         at: new Date(next.at).toISOString(),
         atLocal: formatLocal(next.at, config.displayZone),
+        holiday: config.holidayDays?.includes(formatLocal(next.at, config.timeZone).slice(0, 10)) ?? false,
         windowStartLocal: formatLocal(next.windowStart, config.displayZone),
         windowEndLocal: formatLocal(next.windowEnd, config.displayZone),
       },
@@ -1074,41 +1298,63 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours)) {
 }
 
 /** No receipts or historical estimates exist before the first delivery. */
-async function taskHistory(ctx, tasks) {
+async function taskHistory(ctx, tasks, options) {
   const ids = deliveredSessionIds(tasks)
   if (!ids.length) return { traces: null, history: null }
-  const traces = await readSessionTraces(ctx)
+  const traces = await readSessionTraces(ctx, options)
   return { traces, history: averageTaskCost(traces, ids) }
 }
 
-/** Start the daily reading and history together, sharing the sample for both summaries. */
-async function queueCosts(ctx, config, tasks, items) {
-  const sample = taskHistory(ctx, tasks)
-  const [{ history, traces }, budget] = await Promise.all([sample, readBudget(ctx, config, tasks, sample)])
+function liveSessionIndex(ctx, items) {
+  const needed = items.some(item => item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId ||
+    (item.sessionId && !item.cwd))
+  return needed ? readSessionIndex(ctx) : Promise.resolve(new Map())
+}
+
+// Keep the live view independent of the optional ledger. Even a timed out
+// budget, billing or model reader must not erase a fresh session status.
+function sessionDetails(items, sessions, billing) {
   const receipts = []
-  if (traces) {
-    for (const item of items) {
-      const receipt = receiptFor(traces, item.delivery?.targetSessionId)
-      if (receipt) receipts.push([item.id, receipt])
-    }
+  const folders = []
+  const traces = { sessions, billing }
+  for (const item of items) {
+    const id = item.delivery?.targetSessionId || item.lastDelivery?.targetSessionId
+    const receipt = receiptFor(traces, id)
+    if (receipt) receipts.push([item.id, receipt])
+    const cwd = !item.cwd && sessions?.get(id || item.sessionId)?.cwd
+    if (cwd) folders.push([item.id, cwd])
   }
+  return { receipts, ...(folders.length ? { folders } : {}) }
+}
+
+/** Start the daily reading and history together, sharing the sample for both summaries. */
+async function queueCosts(ctx, config, tasks, items, sessionIndex = liveSessionIndex(ctx, items), freshBilling = false) {
+  const sample = taskHistory(ctx, tasks, { sessionIndex, freshBilling })
+  const [{ history, traces }, budget, sessions] = await Promise.all([
+    sample, readBudget(ctx, config, tasks, sample), sessionIndex,
+  ])
   return {
-    budget, receipts,
+    budget, ...sessionDetails(items, sessions, traces?.billing),
     estimate: history === null ? null : { costUsd: history.costUsd, samples: history.samples },
   }
 }
 
-function attachQueueCosts(queue, { budget, receipts, estimate, unavailable }) {
+function attachQueueCosts(queue, { budget, receipts, estimate, unavailable, folders }) {
   if (unavailable) queue.costsUnavailable = true
   queue.summary.budget = budget
   queue.estimate = estimate
   const byId = new Map(receipts)
-  for (const item of queue.items) if (byId.has(item.id)) item.receipt = byId.get(item.id)
+  const paths = new Map(folders)
+  for (const item of queue.items) {
+    if (byId.has(item.id)) item.receipt = byId.get(item.id)
+    if (paths.has(item.id)) item.cwd = paths.get(item.id)
+  }
   return queue
 }
 
-// Optional panel reads have a deadline. Admission always performs its own
-// check and never relies on these display values.
+// Bound optional panel reads and fresh model lookups. A requested effort
+// requires a confirmed catalogue match, even on timeout. Admission always
+// performs its own budget check and never relies on display values.
 async function panelRead(operation, fallback) {
   let timer
   try {
@@ -1131,14 +1377,18 @@ async function sendPanelState(ctx, config, tools, req, res) {
   const tasks = await readQueue(ctx, config)
   const now = Date.now()
   const claimed = claimedInstants(tasks)
-  const queue = queueInfo(config, tasks, now, { active: false, detail: true }, claimed)
+  const queue = queueInfo(config, tasks, now, { active: false, detail: true }, claimed, ctx)
   const state = {
     ok: true,
     window: { ...windowInfo(config, now, claimed), budget: null },
     queue,
     workspaces: listWorkspaces(ctx),
     defaultDirectory: defaultDirectoryOf(ctx),
-    taskDefaults: { cwd: config.cwd, model: config.defaultModel, permission: config.defaultPermission },
+    taskDefaults: {
+      cwd: config.cwd, model: config.defaultModel, permission: config.defaultPermission,
+      ...(config.defaultReasoningEffort ? { reasoningEffort: config.defaultReasoningEffort } : {}),
+    },
+    canSaveDefaults: Boolean(defaultsEditor(config)),
     canPickDirectory: canPickDirectory(ctx),
   }
   // Only the panel opts into progressive responses. Existing HTTP clients and
@@ -1151,10 +1401,17 @@ async function sendPanelState(ctx, config, tools, req, res) {
     })
     res.write(JSON.stringify(state) + '\n')
   }
+  const manual = req.headers?.['x-valley-refresh'] === '1'
   const choices = panelRead(tools.options.execute({}), null)
-  const costs = panelRead(queueCosts(ctx, config, tasks, queue.items), {
-    budget: null, estimate: null, receipts: [], unavailable: true,
+  let latest
+  const sessions = liveSessionIndex(ctx, queue.items).then(value => {
+    latest = value
+    return value
   })
+  const costs = panelRead(queueCosts(ctx, config, tasks, queue.items, sessions, manual), null)
+    .then(value => value ?? {
+      ...sessionDetails(queue.items, latest), budget: null, estimate: null, unavailable: true,
+    })
   if (stream) {
     const send = data => {
       if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(data) + '\n')
@@ -1206,6 +1463,13 @@ async function handleHttp(config, tools, req, res, ctx) {
       await sendPanelState(ctx, config, tools, req, res)
       return
     }
+    if (path === '/api/valley-queue/model-default') {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      const body = await readJsonBody(req)
+      const result = await serializeWrite(ctx ?? config, () => saveModelDefaults(ctx, config, body))
+      writeJson(res, 200, { ok: result.code === undefined, result })
+      return
+    }
     if (path === '/api/valley-queue/enqueue') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
@@ -1214,6 +1478,8 @@ async function handleHttp(config, tools, req, res, ctx) {
       // or preset could be inherited: whatever the form carries has to travel as
       // batch defaults, or the task runs somewhere the user never chose.
       const request = { tasks }
+      if (body?.expectedPricing !== undefined) request.expectedPricing = body.expectedPricing
+      if (body?.workspaceId !== undefined) request.workspaceId = body.workspaceId
       if (typeof body?.cwd === 'string' && body.cwd.trim() !== '') request.cwd = body.cwd.trim()
       if (typeof body?.agentPreset === 'string' && body.agentPreset.trim() !== '') request.agentPreset = body.agentPreset.trim()
       const result = await tools.enqueue.execute(request, {})
@@ -1231,13 +1497,16 @@ async function handleHttp(config, tools, req, res, ctx) {
       }
       const title = typeof body?.title === 'string' && body.title.trim() !== '' ? body.title.trim() : undefined
       try {
-        const created = await registry.create(target, title)
+        const existing = await resolveTaskWorkspace(ctx, target)
+        const record = existing ? null : await registry.create(target, title)
+        const created = existing || workspaceDetails(registry, record) || record
         writeJson(res, 200, {
-          ok: true,
+          ok: true, ...(existing ? { reused: true } : {}),
           workspace: {
             id: typeof created?.id === 'string' ? created.id : '',
             title: typeof created?.title === 'string' && created.title !== '' ? created.title : (title ?? target),
             path: typeof created?.path === 'string' && created.path !== '' ? created.path : target,
+            ...(created?.directories ? { directories: created.directories } : {}),
           },
         })
       } catch (error) {
@@ -1281,11 +1550,18 @@ async function handleHttp(config, tools, req, res, ctx) {
       writeJson(res, 200, { ok: true, result })
       return
     }
+    if (path === '/api/valley-queue/reschedule') {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      const body = await readJsonBody(req)
+      const result = await tools.repair.execute(body, PANEL_TIMING)
+        .catch(() => ({ code: 'edit_unconfirmed' }))
+      writeJson(res, 200, { ok: !result.code, result })
+      return
+    }
     if (path === '/api/valley-queue/repair') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
-      const ids = Array.isArray(body?.ids) ? body.ids : []
-      const result = await tools.repair.execute({ ids })
+      const result = await tools.repair.execute(body)
       writeJson(res, 200, { ok: result?.code === undefined, result })
       return
     }
@@ -1325,8 +1601,9 @@ async function handleHttp(config, tools, req, res, ctx) {
       const request = { id: body?.id }
       // Only forward what the caller actually sent: an absent field means "keep
       // the current pin", which is a different instruction from "clear it".
-      if (body?.model !== undefined) request.model = body.model
-      if (body?.permission !== undefined) request.permission = body.permission
+      for (const key of ['model', 'reasoningEffort', 'permission', 'title', 'prompt', 'expectedUpdatedAt']) {
+        if (body?.[key] !== undefined) request[key] = body[key]
+      }
       const result = await tools.retask.execute(request)
       writeJson(res, 200, { ok: result?.code === undefined, result })
       return
@@ -1413,7 +1690,11 @@ async function selectForTransition(ctx, config, ids, active) {
         skipped.push({ id, reason: active ? 'already_active' : 'already_paused' })
         continue
       }
-      ready.push(task)
+      if (active && (task.executionActive || needsDeliveryCheck(task, Date.now()))) {
+        skipped.push({ id, reason: 'verify_delivery' })
+        continue
+      }
+      ready.push(pinSnapshot(task))
     } catch (error) {
       skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
     }
@@ -1450,7 +1731,7 @@ function skipCode(skipped, mixed) {
   if (reasons.size > 1) return mixed
   const [only] = [...reasons]
   if (only === 'not_found' || only === 'not_queued') return 'not_found'
-  if (only === 'queue_full' || only === 'capacity_exceeded') return only
+  if (only === 'queue_full' || only === 'capacity_exceeded' || only === 'verify_delivery') return only
   if (only === 'ended' || only === 'already_active' || only === 'already_paused') return 'no_change'
   return mixed
 }
@@ -1570,11 +1851,12 @@ function pinSnapshot(task) {
 
 async function matchingReservation(ctx, expected) {
   const task = await ctx.schedule.view({ id: expected.id })
-  if (!task || task.code || task.lastDelivery || task.id !== expected.id ||
+  if (!task || task.code || task.lastDelivery || task.executionActive || task.id !== expected.id ||
       task.title !== expected.title || task.status !== expected.status ||
       task.scheduledAt !== expected.scheduledAt || task.prompt !== expected.prompt ||
       task.target?.kind !== expected.target?.kind || task.target?.sessionId !== expected.target?.sessionId ||
       task.target?.create?.cwd !== expected.target?.create?.cwd ||
+      task.target?.create?.workspaceId !== expected.target?.create?.workspaceId ||
       task.target?.create?.agentPreset !== expected.target?.create?.agentPreset ||
       (expected.updatedAt !== undefined && task.updatedAt !== expected.updatedAt)) return null
   return pinSnapshot(task)
@@ -1611,12 +1893,58 @@ async function updateLivePin(ctx, saved, changes, originalTitle, notes) {
   return await matchingReservation(ctx, saved) ? null : 'identity_unconfirmed'
 }
 
+// Content and session identity have different rollback semantics. Keep the
+// original Host record, including its appointment and target, in a single edit.
+async function updateTaskText(ctx, config, task, request) {
+  if (request.model !== undefined || request.reasoningEffort !== undefined || request.permission !== undefined ||
+      (request.prompt !== undefined && typeof request.prompt !== 'string') ||
+      (request.title !== undefined && typeof request.title !== 'string')) {
+    return { code: 'invalid_input', message: 'Edit task text and execution identity in separate requests.' }
+  }
+  const prompt = request.prompt === undefined ? (task.prompt ?? '') : request.prompt.trim()
+  if (!prompt.trim()) return { code: 'invalid_input', message: 'A task needs non-empty instructions.' }
+  const original = parsePin(task.title)
+  const prefixes = ownershipPrefixes(config).sort((a, b) => b.length - a.length)
+  const prefix = prefixes.find(value => task.title.startsWith(value))
+  let title = task.title
+  if (request.title !== undefined) {
+    const name = request.title.trim()
+    // Do not copy an identity tag supplied as editable text into the Host title.
+    if (name && prefix.length + name.length + pinTag(original).length > MAX_TITLE_LENGTH) {
+      return { code: 'title_too_long' }
+    }
+    title = taskTitle(prefix, name, prompt, original)
+    const parsed = parsePin(title)
+    if (!title.startsWith(prefix) || parsed.model !== original.model || parsed.permission !== original.permission ||
+        parsed.reasoningEffort !== original.reasoningEffort || parsed.title !== parsePin(parsed.title).title ||
+        title !== parsed.title + pinTag(original)) return { code: 'invalid_title' }
+  }
+  const patch = {}
+  if (title !== task.title) patch.title = title
+  if (prompt !== task.prompt) patch.prompt = prompt
+  const outcome = { id: task.id, title: titleWithoutPrefix(parsePin(title).title, prefixes), scheduledAt: task.scheduledAt }
+  if (!Object.keys(patch).length) return { ...outcome, changed: false }
+  let writing = false
+  try {
+    if (!await matchingReservation(ctx, task)) return { code: 'edit_conflict' }
+    writing = true
+    const result = await ctx.schedule.edit({ ...editRequest(task, patch), expectedUpdatedAt: task.updatedAt ?? null })
+    if (result?.code) return { code: result.code === 'schedule_conflict' || result.code === 'edit_conflict'
+      ? 'edit_conflict' : 'schedule_failed' }
+    const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
+    if (!saved) return { code: 'edit_unconfirmed' }
+    return { ...outcome, changed: true, updatedAt: saved.updatedAt ?? null }
+  } catch {
+    return { code: writing ? 'edit_unconfirmed' : 'schedule_failed' }
+  }
+}
+
 /**
  * Change the execution identity without moving the reservation. Fresh sessions
  * can be prepared before binding. Existing ones require a guarded write first.
  * @param {object} ctx - Scoped plugin context.
  * @param {ReturnType<typeof resolveConfig>} config - Resolved configuration.
- * @param {{id?: unknown, model?: unknown, permission?: unknown}} request - `undefined` keeps a pin, `''` clears it.
+ * @param {{id?: unknown, title?: string, prompt?: string, expectedUpdatedAt?: string | null, model?: unknown, reasoningEffort?: unknown, permission?: unknown}} request - `undefined` keeps a pin, `''` clears it.
  * @returns {Promise<object>} Outcome, or `{code, message}` describing the refusal.
  */
 async function retaskPin(ctx, config, request) {
@@ -1638,12 +1966,22 @@ async function retaskPin(ctx, config, request) {
     return { code: 'ended', message: 'this task already ran; what it ran as cannot change' }
   }
 
+  if (task.id !== id || task.executionActive ||
+      (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (task.updatedAt ?? null))) {
+    return { code: 'edit_conflict' }
+  }
+  if (task.kind === 'at' && needsDeliveryCheck(task, Date.now())) return { code: 'verify_delivery' }
   task = pinSnapshot(task)
+  if (request.title !== undefined || request.prompt !== undefined) {
+    return updateTaskText(ctx, config, task, request)
+  }
   const current = parsePin(task.title)
   const text = titleWithoutPrefix(current.title, ownershipPrefixes(config))
   const notes = []
 
   let wantedModel = current.model
+  let options
+  const catalogForEdit = () => (options ??= panelRead(readModelCatalog(ctx, true), null))
   if (request?.model !== undefined) {
     if (request.model === '' || request.model === null) {
       wantedModel = null
@@ -1653,7 +1991,7 @@ async function retaskPin(ctx, config, request) {
         return { code: 'invalid_input', message: `model must be written "provider/model", got "${String(request.model)}"` }
       }
       wantedModel = modelLabel(parsed)
-      const catalog = await readModelCatalog(ctx)
+      const catalog = await catalogForEdit()
       if (catalog !== null && !catalog.models.some(entry => entry.label === wantedModel)) {
         return {
           code: 'unknown_model',
@@ -1663,6 +2001,17 @@ async function retaskPin(ctx, config, request) {
       }
     }
   }
+
+  if (request.reasoningEffort != null && typeof request.reasoningEffort !== 'string') return { code: 'invalid_input' }
+  const effort = request.reasoningEffort === undefined
+    ? (wantedModel === current.model ? current.reasoningEffort : undefined)
+    : request.reasoningEffort?.trim() || undefined
+  if (effort) {
+    const catalog = await catalogForEdit()
+    if (!wantedModel && request.model === undefined) wantedModel = catalog?.defaultModel
+    if (!wantedModel || !supportsEffort(catalog, wantedModel, effort)) return { code: 'unknown_effort' }
+  }
+  const modelChanged = wantedModel !== current.model || effort !== current.reasoningEffort
 
   let wantedPermission = current.permission
   if (request?.permission !== undefined) {
@@ -1680,11 +2029,15 @@ async function retaskPin(ctx, config, request) {
   }
 
   const sessionId = typeof task.target?.sessionId === 'string' && task.target.sessionId !== '' ? task.target.sessionId : null
-  if (wantedModel === current.model && wantedPermission === current.permission) {
-    return { id, title: text, model: wantedModel, permission: wantedPermission, sessionId, changed: false, notes }
+  const wanted = { model: wantedModel, permission: wantedPermission, ...(effort ? { reasoningEffort: effort } : {}) }
+  if (!modelChanged && wantedPermission === current.permission) {
+    return { id, title: text, ...wanted, sessionId, changed: false, notes }
   }
+  const title = taskTitle(config.titlePrefix, text, String(task.prompt ?? ''), wanted)
+  if (!validPinTitle(title, config.titlePrefix, wanted)) return { code: 'invalid_title' }
 
   let target = null
+  let preparedWorkspace
   let liveSession = sessionId
   const changes = []
   if ((wantedModel !== null || wantedPermission !== null) && liveSession === null) {
@@ -1692,8 +2045,9 @@ async function retaskPin(ctx, config, request) {
     // the same cwd and preset the Host would have used for it.
     const created = await prepareTaskSession(ctx, {
       cwd: typeof task.target?.create?.cwd === 'string' ? task.target.create.cwd : '',
+      workspaceId: task.target?.create?.workspaceId,
       agentPreset: typeof task.target?.create?.agentPreset === 'string' ? task.target.create.agentPreset : '',
-      model: wantedModel === null ? null : parseModelRef(wantedModel),
+      model: modelSelection(wantedModel, effort),
       permission: wantedPermission,
     })
     const honoured = created.sessionId !== null
@@ -1701,16 +2055,21 @@ async function retaskPin(ctx, config, request) {
       && (wantedPermission === null || created.appliedPermission)
     if (!honoured) {
       await discardSessions(ctx, [created.sessionId])
-      return { code: 'pin_failed', message: 'this Host did not apply the requested pin', notes: created.notes }
+      return { code: created.code ?? 'pin_failed', message: 'this Host did not apply the requested pin', notes: created.notes }
     }
+    preparedWorkspace = { cwd: created.cwd || task.target?.create?.cwd, workspaceId: created.workspaceId }
     liveSession = created.sessionId
     target = { kind: 'session', sessionId: created.sessionId }
     notes.push(...created.notes)
   } else if (liveSession !== null) {
-    if (wantedModel !== current.model) {
-      const value = parseModelRef(wantedModel ?? (await readModelCatalog(ctx))?.defaultModel)
+    const hostDefault = async () => {
+      const catalog = await catalogForEdit()
+      return modelSelection(catalog?.defaultModel, catalog?.defaultReasoningEffort)
+    }
+    if (modelChanged) {
+      const value = wantedModel ? modelSelection(wantedModel, effort) : await hostDefault()
       if (!value) return { code: 'pin_failed', message: 'the default model is unavailable', notes }
-      changes.push({ key: 'model', value, previous: parseModelRef(current.model) })
+      changes.push({ key: 'model', value, previous: modelSelection(current.model, current.reasoningEffort) })
     }
     if (wantedPermission !== current.permission) {
       const value = wantedPermission ?? readPermissionCatalog(ctx)?.defaultPreset
@@ -1720,12 +2079,12 @@ async function retaskPin(ctx, config, request) {
     // If changing both, apply a field with a known prior value first.
     if (changes.length === 2 && !changes[0].previous) {
       if (changes[1].previous) changes.reverse()
-      else changes[0].previous = parseModelRef((await readModelCatalog(ctx))?.defaultModel)
+      else changes[0].previous = await hostDefault()
       if (!changes[0].previous) return { code: 'pin_failed', message: 'cannot restore the previous identity', notes }
     }
   }
 
-  const patch = { title: taskTitle(config.titlePrefix, text, String(task.prompt ?? ''), { model: wantedModel, permission: wantedPermission }) }
+  const patch = { title }
   if (target !== null) patch.target = target
   const uncertain = {
     code: 'identity_unconfirmed', id, sessionId: liveSession, notes,
@@ -1746,7 +2105,7 @@ async function retaskPin(ctx, config, request) {
     }
     const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
     if (!saved) return uncertain
-    if (target) preparedSessions(ctx).set(id, target.sessionId)
+    if (target) preparedSessions(ctx).set(id, { sessionId: target.sessionId, ...preparedWorkspace })
     else {
       const error = await updateLivePin(ctx, saved, changes, task.title, notes)
       if (error === 'identity_unconfirmed') return uncertain
@@ -1758,7 +2117,181 @@ async function retaskPin(ctx, config, request) {
     if (editing) return uncertain
     return { code: 'schedule_failed', message: 'could not check the reservation', notes }
   }
-  return { id, title: text, model: wantedModel, permission: wantedPermission, sessionId: liveSession, changed: true, notes }
+  return { id, title: text, ...wanted, sessionId: liveSession, changed: true, notes }
+}
+
+// A receipt can be lost after dispatch. Only the user can check the actual
+// sessions, and only an unarmed one-shot can be put back after that check.
+function needsDeliveryCheck(task, now) {
+  if (task.lastDelivery || task.executionActive) return false
+  if (task.status === 'ended') return true
+  const at = Date.parse(task.scheduledAt)
+  if (task.status === 'paused') return at <= now && !(Date.parse(task.updatedAt) < at)
+  return task.status === 'active' && at <= now
+}
+
+function canRequeue(task, now) {
+  return task.kind === 'at' && typeof task.updatedAt === 'string' && task.updatedAt.length > 0 &&
+    (task.status === 'paused' || task.status === 'ended') && Date.parse(task.scheduledAt) <= now &&
+    needsDeliveryCheck(task, now)
+}
+
+async function cleanDeliveryHistory(ctx, id) {
+  try {
+    const page = await ctx.schedule.history({ id, limit: 1 })
+    return page?.id === id && !page.code && Array.isArray(page.records) && page.records.length === 0 &&
+      page.earlierRecordsUnavailable === false && page.earlierRecordsPruned === false && !page.nextBefore
+  } catch {
+    return false
+  }
+}
+
+// A manual timing change never calls run(), cancels or creates a second
+// schedule. Check the stored record even if the edit response was lost.
+async function replaceTiming(ctx, config, task, at) {
+  const to = new Date(at).toISOString()
+  const patch = { active: true, timing: { kind: 'at', at: to } }
+  try {
+    const result = await ctx.schedule.edit(editRequest(task, patch))
+    if (result?.code) return { code: result.code === 'schedule_conflict' ? 'edit_conflict' : 'schedule_failed' }
+  } catch {
+    // The Host may already have committed. Read back once, never retry.
+  }
+  try {
+    const stored = await matchingReservation(ctx, { ...task, updatedAt: undefined, status: 'active', scheduledAt: to })
+    if (stored?.kind === 'at' && stored.updatedAt && stored.updatedAt !== task.updatedAt) {
+      return { id: task.id, from: task.scheduledAt, to, toLocal: formatLocal(at, config.displayZone) }
+    }
+  } catch {
+    // A failed read cannot establish whether the write landed.
+  }
+  return { code: 'edit_unconfirmed' }
+}
+
+// The Host serializes timed deliveries and versioned schedule edits. Moving
+// one pending "at" rule consumes the old appointment, unlike schedule.run().
+const ADVANCE_DELAY_MS = 10_000
+const ADVANCE_QUOTE_MS = 60_000
+const advanceQuotes = new WeakMap()
+
+function canAdvance(task, now) {
+  return task.kind === 'at' && task.status === 'active' && !task.lastDelivery && !task.executionActive &&
+    typeof task.updatedAt === 'string' && task.updatedAt.length > 0 &&
+    (!task.deliveryFloorEndsAt || Date.parse(task.deliveryFloorEndsAt) <= now) &&
+    Date.parse(task.scheduledAt) - now > 30_000
+}
+
+function advancePrice(config, at) {
+  if (config.peakSource !== 'costMeter') return 'unknown'
+  if (!valleyState(at, config.windows, config.timeZone)) return 'peak'
+  const through = at + config.minWindowRemainingSeconds * 1000
+  const end = continuousValleyEnd(at, through, config.windows, config.timeZone)
+  return end !== null && end < through ? 'closing' : 'valley'
+}
+
+function checkAdvance(config, others, now, budget) {
+  const at = now + ADVANCE_DELAY_MS
+  const claimed = claimedInstants(others)
+  const stagger = Math.max(1000, Math.round(config.staggerSeconds * 1000))
+  if (claimed.some(time => Math.abs(time - at) < stagger)) return { code: 'start_collision' }
+  const span = valleyState(at, config.windows, config.timeZone)
+  if (span && config.maxPerWindow > 0 &&
+      claimed.filter(time => span.start <= time && time < span.end).length >= config.maxPerWindow) {
+    return { code: 'capacity_exceeded' }
+  }
+  if (budget && startOfLocalDay(at, config.timeZone) !== startOfLocalDay(now, config.timeZone)) {
+    return { code: 'budget_day_change' }
+  }
+  return {
+    at, price: advancePrice(config, at), pricing: pricingKey(config),
+    limit: budget?.dailyBudgetUsd ?? 0, remaining: budget?.remainingUsd ?? null,
+  }
+}
+
+// Keep only the latest pending confirmation per plugin instance. A restart,
+// another preview, an expired quote or any attempt to use it invalidates it.
+function quoteAdvance(config, task, state, now) {
+  const key = globalThis.crypto.randomUUID()
+  const quote = {
+    id: task.id, key, version: task.updatedAt, from: task.scheduledAt, issued: now,
+    price: state.price, pricing: state.pricing, limit: state.limit, remaining: state.remaining,
+  }
+  advanceQuotes.set(config, quote)
+  return {
+    id: task.id, quote: key, price: state.price, remainingUsd: state.remaining,
+    dailyBudgetUsd: state.limit, delaySeconds: ADVANCE_DELAY_MS / 1000,
+    fromLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
+  }
+}
+
+// Exceptional starts require a fresh, explicit choice in the panel. They
+// consume queue capacity and budget, but no new daily creation allowance.
+async function rescheduleOne(ctx, config, request) {
+  const { id, expectedUpdatedAt, action } = request ?? {}
+  const advance = action === 'preview_advance' || action === 'advance'
+  if (typeof id !== 'string' || !id.trim() || typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt ||
+      (!advance && (action !== 'requeue' || request.confirmedUndelivered !== true))) return { code: 'confirmation_required' }
+  let quote
+  if (action === 'advance') {
+    quote = advanceQuotes.get(config)
+    if (!quote || quote.id !== id || quote.key !== request.quote || quote.version !== expectedUpdatedAt ||
+        request.confirmedPrice !== true) return { code: 'confirmation_required' }
+    advanceQuotes.delete(config)
+  }
+  const eligible = advance ? canAdvance : canRequeue
+  const original = await ctx.schedule.view({ id })
+  if (original?.id !== id || original.code || !ownsTitle(original.title, config)) return { code: 'not_found' }
+  if (original.updatedAt !== expectedUpdatedAt || !eligible(original, Date.now())) return { code: 'edit_conflict' }
+  const task = pinSnapshot(original)
+  if (!await cleanDeliveryHistory(ctx, id)) return { code: 'history_uncertain' }
+  const budget = effectiveBudget(config).dailyBudgetUsd > 0
+    ? await readBudget(ctx, config, await readQueue(ctx, config)) : null
+  await refreshConfig(ctx, config, config)
+  const queued = await readQueue(ctx, config)
+  const listed = queued.find(entry => entry.id === id)
+  if (!listed || listed.updatedAt !== expectedUpdatedAt || listed.status !== task.status ||
+      listed.lastDelivery || listed.executionActive) return { code: 'edit_conflict' }
+  const current = await matchingReservation(ctx, task)
+  const now = Date.now()
+  if (!current || !eligible(current, now)) return { code: 'edit_conflict' }
+  const others = queued.filter(entry => entry.id !== id)
+  const refusal = admissionRefusal({
+    config: { ...config, ...effectiveBudget(config), maxTasksPerDay: 0 },
+    tasks: others, batchSize: 1, nowMs: now, budget,
+  })
+  if (refusal) return { code: refusal.code }
+  if (advance) {
+    const state = checkAdvance(config, others, now, budget)
+    if (state.code) return state
+    if (action === 'preview_advance') return quoteAdvance(config, current, state, now)
+    if (now < quote.issued || now - quote.issued >= ADVANCE_QUOTE_MS ||
+        quote.from !== current.scheduledAt || quote.price !== state.price || quote.pricing !== state.pricing ||
+        quote.limit !== state.limit || quote.remaining !== state.remaining) return { code: 'quote_changed' }
+    return replaceTiming(ctx, config, current, state.at)
+  }
+  if (!config.windows.length) return { code: 'no_valley_window' }
+  const [slot] = planAroundClaims({
+    ...config, count: 1, nowMs: now, minLeadSeconds: Math.max(5, config.minLeadSeconds), claimed: claimedInstants(others),
+  }).slots
+  if (!slot) return { code: 'capacity_exceeded' }
+  return replaceTiming(ctx, config, current, slot.at)
+}
+
+// Keep the most recent price change separate from routine/manual repairs.
+// Only times and ids are needed. Row titles come from the current queue.
+function notePriceChange(config, tasks, report, now) {
+  const changes = (report?.moved ?? []).map(({ id, fromLocal, toLocal }) => ({ id, fromLocal, toLocal }))
+  const considered = new Set(changes.map(entry => entry.id))
+  const rejected = new Set((report?.rejected ?? []).map(entry => entry.id))
+  for (const task of tasks) {
+    if (task.status !== 'active' || task.lastDelivery || task.executionActive || considered.has(task.id)) continue
+    const at = Date.parse(task.scheduledAt)
+    if (at <= now) continue
+    if (rejected.has(task.id) || !config.windows.length || !valleyState(at, config.windows, config.timeZone)) {
+      changes.push({ id: task.id, fromLocal: formatLocal(at, config.displayZone), toLocal: null })
+    }
+  }
+  config.lastPriceChange = changes.length ? { atLocal: formatLocal(now, config.displayZone), changes } : null
 }
 
 /**
@@ -1781,17 +2314,12 @@ function noteRepair(config, report) {
 /**
  * Give armed tasks back a seat they can actually run in.
  *
- * A task can lose its seat without anyone editing it. Two ways, both real:
- * the windows are derived from the provider's price sheet, so a re-derived
- * schedule can leave an armed task sitting in a peak hour; and a Host that was
- * asleep past a task's instant leaves the task armed in the past with nothing
- * delivered. The symptom is identical — a task that will never run at off-peak
- * prices — so the repair is identical too: move it to the earliest seat at or
- * after its own instant, never earlier, which is the same rule a live
- * `valley_resume` follows.
+ * Re-seat future conflicts and price changes at or after the original
+ * instant. A past-due item without a receipt may already have run, so the
+ * bulk sweep must leave it for verification in the panel.
  * @param {object} ctx - Scoped plugin context.
  * @param {ReturnType<typeof resolveConfig>} config - Live configuration.
- * @param {{ids?: string[], queued?: object[], nowMs?: number, closingEnd?: number|null, isActive?: Function}} [options]
+ * @param {{ids?: string[], queued?: object[], nowMs?: number, now?: Function, closingEnd?: number|null, isActive?: Function}} [options]
  * @returns {Promise<{kept: string[], moved: object[], rejected: object[]}>} Repair report.
  */
 async function repairSeats(ctx, config, options = {}) {
@@ -1799,17 +2327,27 @@ async function repairSeats(ctx, config, options = {}) {
   const wanted = Array.isArray(options.ids) && options.ids.length > 0 ? new Set(options.ids) : null
   const nowMs = options.nowMs ?? Date.now()
   const closingEnd = options.closingEnd ?? null
-  const candidates = queued.filter(task => {
-    if (task.status !== 'active' || task.lastDelivery || (wanted && !wanted.has(task.id))) return false
-    if (closingEnd === null) return true
-    const at = Date.parse(task.scheduledAt)
-    // Before the boundary protect only the tail. Once it has passed, recover
-    // any missed deliveries, leaving later windows and paused work alone.
-    return at <= closingEnd && (nowMs >= closingEnd || at > closingEnd - config.minWindowRemainingSeconds * 1000)
-  })
   const kept = []
   const moved = []
   const rejected = []
+  const candidates = queued.filter(task => {
+    if (task.status !== 'active' || task.lastDelivery || task.executionActive ||
+        (task.kind && task.kind !== 'at') || (wanted && !wanted.has(task.id))) return false
+    const at = Date.parse(task.scheduledAt)
+    if (closingEnd !== null && (at > closingEnd || (nowMs < closingEnd &&
+        at <= closingEnd - config.minWindowRemainingSeconds * 1000))) return false
+    if (!(at > nowMs)) {
+      rejected.push({ id: task.id, reason: 'verify_delivery' })
+      return false
+    }
+    // Do not race a Host timer in the final ten seconds. This also preserves
+    // an explicitly confirmed early appointment across restart, even at peak.
+    if (at - nowMs <= ADVANCE_DELAY_MS) {
+      kept.push(task.id)
+      return false
+    }
+    return true
+  }).map(pinSnapshot)
   if (candidates.length === 0) return { kept, moved, rejected }
   const candidateIds = new Set(candidates.map(task => task.id))
   // Seats held by tasks outside the repair set are not ours to move.
@@ -1843,17 +2381,29 @@ async function repairSeats(ctx, config, options = {}) {
       if (options.queued && typeof ctx.schedule.view === 'function') {
         current = await ctx.schedule.view({ id: task.id })
         if (options.isActive && !options.isActive()) break
-        if (current?.id !== task.id || current.status !== 'active' || current.lastDelivery ||
+        if (current?.id !== task.id || current.status !== 'active' || current.lastDelivery || current.executionActive ||
             !ownsTitle(current.title, config) || current.scheduledAt !== task.scheduledAt ||
             (task.updatedAt && current.updatedAt !== task.updatedAt)) {
           rejected.push({ id: placed.id, reason: 'task_changed' })
           continue
         }
       }
+      const until = Date.parse(current.scheduledAt) - (options.now?.() ?? options.nowMs ?? Date.now())
+      if (until <= ADVANCE_DELAY_MS) {
+        if (until <= 0) rejected.push({ id: placed.id, reason: 'verify_delivery' })
+        else kept.push(placed.id)
+        continue
+      }
       const patch = { active: true, timing: { kind: 'at', at: new Date(placed.at).toISOString() } }
       const result = await ctx.schedule.edit(editRequest(current, patch))
       if (result?.code !== undefined) {
         rejected.push({ id: placed.id, reason: result.code })
+        continue
+      }
+      const saved = result?.id === current.id && result.status === 'active' && result.scheduledAt === patch.timing.at
+        ? result : await ctx.schedule.view({ id: current.id })
+      if (saved?.id !== current.id || saved.status !== 'active' || saved.scheduledAt !== patch.timing.at) {
+        rejected.push({ id: placed.id, reason: 'edit_unconfirmed' })
         continue
       }
       moved.push({
@@ -1905,7 +2455,7 @@ function registerTools(ctx, config) {
   const optionsTool = defineTool({
     name: 'valley_options',
     description: [
-      'List what a queued task can be pinned to: the models this Host can route and the permission presets it offers.',
+      'List the available models, their reasoning efforts and the permission presets a queued task can use.',
       'Read-only. Call this before asking the user which model or permission a queued task should use, so the question names options that actually exist.',
     ].join(' '),
     parameters: {},
@@ -1929,7 +2479,9 @@ function registerTools(ctx, config) {
           defaultEffort: entry.defaultEffort,
         })),
         defaultModel: models?.defaultModel ?? null,
+        defaultReasoningEffort: models?.defaultReasoningEffort ?? null,
         configuredModel: config.defaultModel !== '' ? config.defaultModel : null,
+        configuredReasoningEffort: config.defaultReasoningEffort || null,
         permissions: permissions === null ? null : permissions.options,
         defaultPermission: permissions === null
           ? null
@@ -1947,7 +2499,7 @@ function registerTools(ctx, config) {
       'Each task becomes one durable Host scheduled task that creates a fresh Session at its own staggered instant.',
       `Submit at most ${config.maxTasks} tasks per call. Queue, daily or budget checks reject the entire batch. An enabled budget requires a readable daily total.`,
       'When only some tasks fit, report scheduled and unscheduled counts and their 1-based taskNumber values. Never resubmit the successful entries. Check rollbackFailed IDs before retrying a failed creation.',
-      'A task can pin the model it runs on (`model`, as "provider/model") and the permission preset it runs under (`permission`); ask the user before pinning either, since both change what the task may do.',
+      'A task can pin its model (provider/model), supported reasoningEffort and permission preset. Ask the user before changing its execution settings.',
       'Only call this when the user explicitly asks to schedule or queue work for the cheap window.',
     ].join(' '),
     parameters: {
@@ -1971,6 +2523,10 @@ function registerTools(ctx, config) {
               type: 'string',
               description: 'Optional project directory for the new Session. Defaults to the configured directory, then the current Session directory.',
             },
+            workspaceId: {
+              type: 'string',
+              description: 'An existing workspace id for this task. Include its main directory as cwd. Use the id when workspaces share that directory.',
+            },
             agentPreset: {
               type: 'string',
               description: 'Optional agent preset for the new Session. Defaults to the configured preset, then the calling Agent preset.',
@@ -1978,6 +2534,10 @@ function registerTools(ctx, config) {
             model: {
               type: 'string',
               description: 'Optional model for the new Session, written "provider/model" (the form `valley_options` reports). Defaults to the configured default, then whatever the Host resolves. Pinning a model makes the queue create the Session up front, so the task no longer survives a Host restart as cleanly as an unpinned one.',
+            },
+            reasoningEffort: {
+              type: 'string',
+              description: 'Optional reasoning effort id advertised for this model by valley_options. An empty string uses the model default.',
             },
             permission: {
               type: 'string',
@@ -2009,36 +2569,40 @@ function registerTools(ctx, config) {
       }
 
       const prepared = []
+      let catalog
+      const choices = () => (catalog ??= panelRead(readModelCatalog(ctx, true), null))
       for (const [index, task] of tasks.entries()) {
         const prompt = typeof task?.prompt === 'string' ? task.prompt.trim() : ''
         if (prompt === '') return { code: 'invalid_input', message: `tasks[${index}].prompt must be a non-empty string` }
-        const modelRef = typeof task?.model === 'string' && task.model.trim() !== ''
-          ? task.model.trim()
-          : config.defaultModel
-        let model = null
-        if (modelRef !== '') {
-          model = parseModelRef(modelRef)
-          if (model === null) {
-            return {
-              code: 'invalid_input',
-              message: `tasks[${index}].model must be written "provider/model", got "${modelRef}"`,
-            }
-          }
-        }
+        if (task.workspaceId !== undefined && (typeof task.workspaceId !== 'string' || !task.workspaceId.trim() ||
+            typeof task.cwd !== 'string' || !task.cwd.trim())) return { code: 'workspace_changed', taskNumber: index + 1 }
+        const selection = await taskModel(task, config, choices)
+        if (selection.code) return { ...selection, taskNumber: index + 1 }
+        const { model } = selection
         const permission = (typeof task?.permission === 'string' && task.permission.trim() !== '')
           ? task.permission.trim()
           : (config.defaultPermission !== '' ? config.defaultPermission : null)
+        const pin = { model: modelLabel(model), reasoningEffort: model?.reasoningEffort, permission }
+        const title = taskTitle(config.titlePrefix, task?.title, prompt, pin)
+        if (!validPinTitle(title, config.titlePrefix, pin)) return { code: 'invalid_title', taskNumber: index + 1 }
         prepared.push({
           prompt,
-          title: taskTitle(config.titlePrefix, task?.title, prompt, { model: modelLabel(model), permission }),
+          title,
           cwd: typeof task?.cwd === 'string' ? task.cwd.trim() : '',
+          workspaceId: task.workspaceId,
           agentPreset: typeof task?.agentPreset === 'string' ? task.agentPreset.trim() : '',
           model,
           permission,
         })
       }
 
-      const now = Date.now()
+      const pricingChanged = () => ({
+        code: 'pricing_changed', ...batchOutcome(prepared, [], 'pricing_changed'),
+      })
+      if (args.expectedPricing !== undefined) {
+        await refreshConfig(ctx, config, config)
+        if (args.expectedPricing !== pricingKey(config)) return pricingChanged()
+      }
       // A price schedule that marks every hour as peak leaves nothing to plan
       // in: say so instead of arming a task in a window that does not exist.
       if (config.windows.length === 0) return {
@@ -2069,6 +2633,8 @@ function registerTools(ctx, config) {
       }
       const queued = await readQueue(ctx, config)
       const budget = await readBudget(ctx, config, queued)
+      if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) return pricingChanged()
+      const now = Date.now()
       const refusal = checkAdmission(config, queued, prepared.length, now, budget)
       if (refusal !== null) return { ...refusal, ...batchOutcome(prepared, [], refusal.code) }
       // Concurrent read-only previews may already have observed part of this batch.
@@ -2103,8 +2669,8 @@ function registerTools(ctx, config) {
 
       // A specific task can override its batch. Only consult plugin defaults
       // when neither specifies a workspace or preset, including for pinned sessions.
-      const agentCwd = (typeof args?.cwd === 'string' ? args.cwd.trim() : '')
-        || config.cwd || exec?.agent?.session?.header?.cwd
+      const destinationError = await taskDestinations(ctx, accepted, args, config, exec)
+      if (destinationError) return destinationError
       const presetFallback = (typeof args?.agentPreset === 'string' ? args.agentPreset.trim() : '')
         || config.agentPreset || composedPresetOf(exec?.agent)
       // A pinned model or permission lives on the Session, not on the scheduled
@@ -2114,10 +2680,11 @@ function registerTools(ctx, config) {
       const sessions = new Map()
       for (const [index, task] of accepted.entries()) {
         if (task.model === null && task.permission === null) continue
-        const cwd = task.cwd !== '' ? task.cwd : agentCwd
+        const cwd = task.cwd
         const preset = task.agentPreset !== '' ? task.agentPreset : presetFallback
         const preparedSession = await prepareTaskSession(ctx, {
           cwd: typeof cwd === 'string' ? cwd : '',
+          workspaceId: task.workspaceId,
           agentPreset: typeof preset === 'string' ? preset : '',
           model: task.model,
           permission: task.permission,
@@ -2127,22 +2694,29 @@ function registerTools(ctx, config) {
           : task.permission !== null && !preparedSession.appliedPermission ? `permission ${task.permission}` : ''
         if (refused !== '') {
           const discarded = await discardSessions(ctx, [...sessions.values(), preparedSession.sessionId])
+          const code = preparedSession.code ?? 'pin_failed'
           return {
-            code: 'pin_failed',
+            code,
             message: `tasks[${index}] asked for ${refused}, which this Host did not apply`,
             notes: preparedSession.notes,
-            ...batchOutcome(prepared, [], i => i === index ? 'pin_failed' : 'not_attempted'),
+            ...batchOutcome(prepared, [], i => i === index ? code : 'not_attempted'),
             discarded,
           }
         }
         sessions.set(index, preparedSession.sessionId)
       }
 
+      if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) {
+        const discarded = await discardSessions(ctx, [...sessions.values()])
+        return { ...pricingChanged(), discarded }
+      }
+
       const created = []
       for (const [index, task] of accepted.entries()) {
         const create = {}
-        const cwd = task.cwd !== '' ? task.cwd : agentCwd
-        if (typeof cwd === 'string' && cwd !== '') create.cwd = cwd
+        const cwd = task.cwd
+        if (task.workspaceTarget) create.workspaceId = task.workspaceId
+        else if (typeof cwd === 'string' && cwd !== '') create.cwd = cwd
         const preset = task.agentPreset !== '' ? task.agentPreset : presetFallback
         if (typeof preset === 'string' && preset !== '') create.agentPreset = preset
         const pinned = sessions.get(index)
@@ -2161,7 +2735,7 @@ function registerTools(ctx, config) {
           }
           const scheduledAt = Number.isFinite(Date.parse(entry.scheduledAt))
             ? entry.scheduledAt : new Date(slot.at).toISOString()
-          if (pinned) preparedSessions(ctx).set(entry.id, pinned)
+          if (pinned) preparedSessions(ctx).set(entry.id, { sessionId: pinned, cwd, workspaceId: create.workspaceId })
           created.push({
             taskNumber: index + 1,
             id: entry.id,
@@ -2170,8 +2744,10 @@ function registerTools(ctx, config) {
             scheduledAtLocal: formatLocal(Date.parse(scheduledAt), config.displayZone),
             windowStartLocal: formatLocal(slot.windowStart, config.displayZone),
             agentPreset: create.agentPreset ?? null,
-            cwd: create.cwd ?? null,
+            cwd: cwd || null,
+            ...(create.workspaceId ? { workspaceId: create.workspaceId } : {}),
             model: task.model === null ? null : modelLabel(task.model),
+            ...(task.model?.reasoningEffort ? { reasoningEffort: task.model.reasoningEffort } : {}),
             permission: task.permission,
           })
         } catch (error) {
@@ -2293,7 +2869,7 @@ function registerTools(ctx, config) {
           const result = await ctx.schedule.edit(removal)
           if (result?.deleted === true && result.code === undefined) {
             deleted.push(id)
-            const sessionId = preparedSessions(ctx).get(id)
+            const sessionId = preparedSessions(ctx).get(id)?.sessionId
             preparedSessions(ctx).delete(id)
             if (pending && sessionId && task.target?.kind === 'session' && task.target.sessionId === sessionId) {
               orphaned.push(sessionId)
@@ -2308,7 +2884,7 @@ function registerTools(ctx, config) {
           skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
         }
       }
-      for (const [id, sessionId] of preparedSessions(ctx)) {
+      for (const [id, { sessionId }] of preparedSessions(ctx)) {
         if (preserve.has(sessionId)) preparedSessions(ctx).delete(id)
       }
       const discarded = await discardSessions(ctx, orphaned.filter(id => !preserve.has(id)))
@@ -2334,7 +2910,7 @@ function registerTools(ctx, config) {
     isConcurrencySafe: () => true,
     async execute(args) {
       const ours = await readQueue(ctx, config)
-      const queue = queueInfo(config, ours, Date.now(), args)
+      const queue = queueInfo(config, ours, Date.now(), args, undefined, ctx)
       return attachQueueCosts(queue, await queueCosts(ctx, config, ours, queue.items))
     },
   })
@@ -2385,7 +2961,8 @@ function registerTools(ctx, config) {
   const retaskTool = writeTool({
     name: 'valley_retask',
     description: [
-      'Change what a queued task runs as, without moving it: pin a different model or permission preset on the Session it will use, or clear a pin.',
+      'Edit an undelivered active or paused task without moving it. Change title and/or prompt together, or change model, reasoningEffort and permission separately.',
+      'Use the updatedAt from valley_queue as expectedUpdatedAt to guard against concurrent edits.',
       'Pass an empty string to clear one; omit it to keep the current pin. A task that had no pin gets a Session created for it at this point.',
       'Refuses ended tasks (what already ran cannot be changed) and tasks this plugin did not queue.',
     ].join(' '),
@@ -2395,9 +2972,16 @@ function registerTools(ctx, config) {
         required: true,
         description: 'Schedule id returned by valley_enqueue or valley_queue.',
       },
+      title: { type: 'string', description: 'Task name without the queue prefix or identity tag. An empty string derives it from the first line.' },
+      prompt: { type: 'string', description: 'Complete replacement instructions. Omit to leave unchanged.' },
+      expectedUpdatedAt: { type: 'string', description: 'Task version from valley_queue. Get a fresh view on conflict.' },
       model: {
         type: 'string',
         description: 'Model to pin, written "provider/model". Pass "" to clear the pin and fall back to the Host default. Omit to keep what the task has.',
+      },
+      reasoningEffort: {
+        type: 'string',
+        description: 'Reasoning effort id from valley_options. An empty string uses the model default. Omission preserves the effort on the same model.',
       },
       permission: {
         type: 'string',
@@ -2480,7 +3064,7 @@ function registerTools(ctx, config) {
 
   const repairTool = writeTool({
     name: 'valley_repair',
-    description: 'Re-seat queued valley tasks that no longer sit in an off-peak seat: tasks left in the past because the Host was asleep, tasks pushed into peak time by a changed price schedule, and tasks whose instant is now held by another task. Each moved task keeps its own instant as the floor, so a repair never runs a task earlier than the user planned. A task that is still inside a valley window is left where it is even when the window is about to close, because delaying work that is about to run helps nobody. Read-only when nothing needs moving.',
+    description: 'Re-seat queued valley tasks that no longer sit in an off-peak seat: future tasks pushed into peak time by a changed price schedule or whose instant is held by another task. Past-due tasks without receipts require manual verification in the panel. Each moved task keeps its own instant as the floor, so a repair never runs a task earlier than the user planned. A task that is still inside a valley window is left where it is even when the window is about to close, because delaying work that is about to run helps nobody. Read-only when nothing needs moving.',
     parameters: {
       ids: {
         type: 'array',
@@ -2491,7 +3075,10 @@ function registerTools(ctx, config) {
     },
     output: { schema: { type: 'object' }, render: renderJson },
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, source) {
+      if (source === PANEL_TIMING) return rescheduleOne(ctx, config, args)
+      if (args?.action !== undefined || args?.id !== undefined || args?.confirmedUndelivered !== undefined ||
+          args?.confirmedPrice !== undefined || args?.quote !== undefined) return { code: 'confirmation_required' }
       const ids = Array.isArray(args?.ids) ? args.ids : []
       await refreshConfig(ctx, config, config)
       const report = await repairSeats(ctx, config, { ids })
@@ -2563,6 +3150,7 @@ export function apply(ctx, rawConfig) {
   // One mutable live config: the peak-pricing policy is re-read on a timer and
   // copied in place, so every tool and the HTTP layer see the same rules.
   const config = { ...base, staticBase: base }
+  bindModelDefaults(ctx, config, rawConfig)
   ctx.inject(['schedule'], scoped => {
     registerTools(scoped, config)
     startConfigRefresh(scoped, config, base, {

@@ -508,7 +508,7 @@ test('renders the hero, the band, the budget and the queue', async () => {
   const text = page.text()
 
   assert.match(text, /谷价队列/, 'page title')
-  assert.doesNotMatch(text, /自动刷新|窗口开启后按排队顺序执行/, 'no permanent refresh or footer instructions')
+  assert.doesNotMatch(text, /窗口开启后按排队顺序执行/, 'no redundant footer instructions')
   assert.match(text, /谷价 · 执行中/, 'the hero knows the window is open')
   assert.match(text, /00:20:00/, 'the countdown starts from the payload clock')
   assert.match(text, /本窗口剩余容量 3 个任务/, 'the hero shows remaining seats for the open window')
@@ -548,12 +548,12 @@ test('renders the hero, the band, the budget and the queue', async () => {
 
   assert.match(text, /全部/, 'tab one')
   assert.match(text, /未执行/, 'tab two')
-  assert.match(text, /已结束/, 'tab three')
+  assert.match(text, /历史/, 'tab three')
   assert.match(text, /写周报/, 'the live task is listed without its prefix')
   assert.match(text, /#1\b/, 'the row carries a short task id next to the name')
   assert.match(text, /今天 12:10/, 'its slot is localised')
   assert.match(text, /≈ ¥8\.64/, 'a waiting task shows the estimate')
-  assert.match(text, /已连接/, 'the footer reports the connection')
+  assert.match(text, /已连接 · 自动刷新/, 'the footer confirms auto-refresh when connected')
   assert.match(text, /上次同步 08:10:00/, 'the sync time carries the seconds the Host sent')
 
   assert.doesNotMatch(text, /undefined/, 'no undefined leaks into the DOM')
@@ -806,7 +806,7 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   const page = await mount()
 
   assert.doesNotMatch(page.text(), /跑测试/, 'ended rows are hidden behind the collapsed group')
-  assert.match(page.text(), /已结束 1 个/)
+  assert.match(page.text(), /历史任务 1 个/)
   assert.match(page.text(), /展开/)
 
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
@@ -815,7 +815,7 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   assert.match(page.text(), /模型 deepseek \/ deepseek-reasoner/, 'and the pinned model, under the supplier that serves it')
   assert.match(page.text(), /仅可查看/, 'and the permission, in the words the settings page uses')
 
-  await page.act(() => clickable(page.tree, '已结束 1 个'))
+  await page.act(() => clickable(page.tree, '历史任务 1 个'))
   assert.match(page.text(), /跑测试/, 'expanding reveals the ended rows')
   assert.match(page.text(), /收起/)
   assert.match(page.text(), /今天 07:40/, 'the ended row shows when it was delivered')
@@ -825,7 +825,7 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   assert.match(page.text(), /目标会话 xyz/, 'the delivery names the session without its prefix')
   assert.equal(page.text().match(/投递时间/g)?.length, 1)
 
-  await page.act(() => clickable(page.tree, '已结束'))
+  await page.act(() => clickable(page.tree, '历史'))
   assert.match(page.text(), /跑测试/)
   assert.doesNotMatch(page.text(), /写周报/, 'the ended tab hides live rows')
 
@@ -973,6 +973,7 @@ test('a picked workspace travels with the task', async () => {
   assert.ok(sent)
   assert.deepEqual(JSON.parse(sent.body), {
     tasks: [{ prompt: '整理本周进展', title: '写周报' }],
+    workspaceId: 'ws-1',
     cwd: 'O:\\示例工程\\插件',
   })
 })
@@ -1784,7 +1785,7 @@ test('the pending view has its own empty state', async () => {
   assert.match(page.text(), /没有未执行的任务/)
   assert.match(page.text(), /现在加入的任务会排在最近的谷价窗口/)
 
-  await page.act(() => clickable(page.tree, '已结束'))
+  await page.act(() => clickable(page.tree, '历史'))
   assert.match(page.text(), /跑测试/, 'the ended tab still lists its row')
 })
 
@@ -1795,7 +1796,7 @@ test('only the main action adds tasks when the queue is populated, with counts o
   const head = nodes(page.tree).find(n => n.props.className === 'vq-queue-head')
   assert.equal(textOf(nodes(head).find(n => n.type === 'h2')), '队列')
   assert.equal(nodes(head).some(n => n.props.className === 'vq-badge'), false)
-  assert.deepEqual(nodes(head).filter(n => n.props.role === 'tab').map(textOf), ['全部 2', '未执行 1', '已结束 1'])
+  assert.deepEqual(nodes(head).filter(n => n.props.role === 'tab').map(textOf), ['全部 2', '未执行 1', '历史 1'])
   await page.act(() => clickable(page.tree, '加入任务'))
   assert.match(page.text(), /任务名称（选填）/)
 })
@@ -1862,4 +1863,603 @@ test('an explicit yuan choice beats an English host', async () => {
   const storage = new Map([['vq-currency', 'cny']])
   const page = await mount({ locale: 'en-US', storage })
   assert.match(page.text(), /¥57\.31/, 'the stored choice wins over the locale')
+})
+
+test('task editor updates the original record with a version and never submits a second task', async () => {
+  const snapshot = structuredClone(PAYLOAD)
+  snapshot.queue.items[0].updatedAt = 'v1'
+  const page = await mount({ respond: call => call.url.endsWith('/retask')
+    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  const field = name => nodes(page.tree).find(n => n.props.id === 'vq-task-' + name)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await page.act(() => field('prompt').props.onInput({ target: { value: '独立的新任务草稿' } }))
+  await page.act(() => clickable(page.tree, '取消'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '编辑任务'))
+  assert.equal(field('name').props.value, '写周报')
+  assert.equal(field('prompt').props.value, '整理本周进展')
+  assert.doesNotMatch(textOf(nodes(page.tree).find(n => n.props.role === 'dialog')), /排入队列|新建工作区/)
+  await page.act(() => field('name').props.onInput({ target: { value: '补充周报' } }))
+  await page.act(() => field('prompt').props.onInput({ target: { value: '   ' } }))
+  await page.act(() => clickable(page.tree, '保存修改'))
+  assert.match(page.text(), /请填写任务内容/)
+  assert.equal(page.calls.filter(call => call.method === 'POST').length, 0)
+  await page.act(() => field('prompt').props.onInput({ target: { value: '核对进度' } }))
+  await page.act(() => field('prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  await page.settle()
+  const sent = page.calls.filter(call => call.method === 'POST')
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].url, /\/retask$/)
+  assert.deepEqual(JSON.parse(sent[0].body), {
+    id: 'schedule-1', title: '补充周报', prompt: '核对进度', expectedUpdatedAt: 'v1',
+  })
+  assert.match(page.text(), /原排期不变/)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.equal(field('prompt').props.value, '独立的新任务草稿')
+})
+
+test('task editor leaves a stale draft available to copy after another edit or a delivery', async () => {
+  const snapshot = structuredClone(PAYLOAD)
+  snapshot.queue.items[0].updatedAt = 'v1'
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/retask')) {
+      snapshot.queue.items[0].updatedAt = 'v2'
+      return { ok: false, result: { code: 'edit_conflict' } }
+    }
+    return snapshot
+  } })
+  const input = () => nodes(page.tree).find(n => n.props.id === 'vq-task-prompt')
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '编辑任务'))
+  await page.act(() => input().props.onChange({ target: { value: '保留草稿' } }))
+  await page.act(() => clickable(page.tree, '保存修改'))
+  await page.settle()
+  assert.equal(input().props.value, '保留草稿')
+  assert.match(page.text(), /草稿仍在/)
+  await page.act(() => input().props.onKeyDown({ key: 'Enter', metaKey: true }))
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+})
+
+test('session summary separates delivery, running, stopped and unconfirmed tasks and filters across the queue', async () => {
+  const state = structuredClone(PAYLOAD)
+  state.window.nowUtc = '2026-11-19T06:00:00Z'
+  const done = state.queue.items[1]
+  state.queue.items.push(
+    { ...done, id: 'running', title: '运行实例', receipt: { state: 'running' } },
+    { ...done, id: 'pending', title: '等待响应实例', receipt: { state: 'pending' } },
+    { ...done, id: 'unavailable', title: '缺少状态', receipt: { state: 'unknown' } },
+    { ...done, id: 'never', title: '没有回执', receipt: null, delivery: null },
+    { ...done, id: 'manual', title: '预约依然存在', status: 'active' },
+    { id: 'late', title: '过点未确认', status: 'active', scheduledAt: '2026-11-19T05:58:59Z' },
+  )
+  const page = await mount({ respond: () => state })
+  const band = () => nodes(page.tree).find(n => n.props.className === 'vq-activity')
+  assert.match(textOf(band()), /待核对 4 执行中 1 等待响应 1 会话已结束 1/)
+  assert.doesNotMatch(page.text(), /执行成功|任务成功/)
+  await page.act(() => clickable(band(), '执行中'))
+  assert.match(textOf(rowOf(page.tree, '运行实例')), /执行中/)
+  assert.doesNotMatch(page.text(), /写周报|过点未确认|预约依然存在/)
+  await page.act(() => clickable(band(), '待核对'))
+  assert.doesNotMatch(page.text(), /写周报|运行实例/)
+  await page.act(() => clickable(rowOf(page.tree, '预约依然存在'), '详情'))
+  assert.match(page.text(), /原预约仍在/)
+  assert.doesNotMatch(page.text(), /编辑任务|改模型／权限/)
+  await page.act(() => clickable(rowOf(page.tree, '过点未确认'), '详情'))
+  assert.match(page.text(), /预约已过/)
+  await page.act(() => clickable(band(), '会话已结束'))
+  await page.act(() => clickable(rowOf(page.tree, '跑测试'), '详情'))
+  assert.match(page.text(), /打开会话核对实际结果/)
+  await page.act(() => clickable(band(), '清除筛选'))
+  assert.match(page.text(), /写周报/)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+})
+
+test('progressive loading does not classify a late session read as an exception', async () => {
+  const stream = panelStream()
+  const page = await mount({ respond: () => stream.response })
+  assert.doesNotMatch(page.text(), /待核对/)
+  await page.act(() => clickable(page.tree, '历史任务 1 个'))
+  assert.match(textOf(rowOf(page.tree, '跑测试')), /读取中/)
+  await page.act(() => { stream.choices(); stream.costs(); stream.close() })
+  assert.match(textOf(rowOf(page.tree, '跑测试')), /会话已结束/)
+  assert.doesNotMatch(page.text(), /待核对/)
+})
+
+test('risk review requires manual confirmation, sends only one replacement and never removes the record', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[0]
+  Object.assign(item, { status: 'paused', verifyBeforeResume: true, canRequeue: true, updatedAt: 'old-version' })
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/reschedule')) return data
+    Object.assign(item, { status: 'active', verifyBeforeResume: false, canRequeue: false, updatedAt: 'new-version' })
+    return { ok: true, result: { id: item.id, toLocal: '2026-11-19 12:00:00' } }
+  } })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  assert.doesNotMatch(textOf(row()), /恢复|编辑任务|改模型/)
+  await page.act(() => clickable(row(), '核对并重排'))
+  assert.match(textOf(row()), /重复执行可能/)
+  assert.doesNotMatch(textOf(row()), /确认移除/)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+  await page.act(() => clickable(row(), '取消'))
+  assert.doesNotMatch(textOf(row()), /已核实未投递/)
+  await page.act(() => clickable(row(), '核对并重排'))
+  await page.act(() => { clickable(row(), '已核实未投递'); clickable(row(), '已核实未投递') })
+  const writes = page.calls.filter(c => c.method === 'POST')
+  assert.equal(writes.length, 1)
+  assert.match(writes[0].url, /\/reschedule$/)
+  assert.deepEqual(JSON.parse(writes[0].body), {
+    action: 'requeue', id: item.id, expectedUpdatedAt: 'old-version', confirmedUndelivered: true,
+  })
+  assert.match(page.text(), /已重新排期/)
+})
+
+test('re-seat confirmation disappears when the host delivers or changes the record', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[0]
+  Object.assign(item, { status: 'paused', verifyBeforeResume: true, canRequeue: true, updatedAt: 'v1' })
+  const page = await mount({ respond: () => data })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(page.tree, '核对并重排'))
+  item.updatedAt = 'v2'
+  await page.act(() => clickable(page.tree, '刷新'))
+  assert.doesNotMatch(page.text(), /已核实未投递/)
+  item.lastDelivery = { targetSessionId: 'known' }
+  await page.act(() => clickable(page.tree, '刷新'))
+  assert.doesNotMatch(page.text(), /核对并重排/)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+})
+
+test('the add dialog shows pricing source, both zones and holiday, then retains input on a changed price sheet', async () => {
+  const data = structuredClone(PAYLOAD)
+  Object.assign(data.window, { timeZone: 'UTC', windowZone: 'Asia/Shanghai', pricingKey: 'first' })
+  data.queue.nextSlot.holiday = true
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/enqueue')) return data
+    Object.assign(data.window, { hoursOrigin: 'fallback', pricingKey: 'next', fallbackReason: 'invalid_policy' })
+    data.queue.nextSlot.holiday = false
+    return { ok: false, result: { code: 'pricing_changed' } }
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const dialog = () => nodes(page.tree).find(n => n.props.role === 'dialog')
+  const prompt = () => nodes(page.tree).find(n => n.props.id === 'vq-task-prompt')
+  assert.match(textOf(dialog()), /跟随峰价表.*Asia\/Shanghai.*节假日全天谷价.*显示时间 UTC/)
+  await page.act(() => prompt().props.onChange({ target: { value: '待提交内容' } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.match(textOf(dialog()), /暂用插件配置.*价表格式异常/)
+  assert.match(textOf(dialog()), /排期依据已更新/)
+  assert.equal(prompt().props.value, '待提交内容')
+  assert.equal(JSON.parse(page.calls.find(c => c.method === 'POST').body).expectedPricing, 'first')
+})
+
+test('pricing change details resolve current names and skip removed records', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.lastPriceChange = { atLocal: '2026-11-19 09:00', changes: [
+    { id: 'schedule-1', fromLocal: '2026-11-19 09:45', toLocal: '2026-11-19 12:00' },
+    { id: 'schedule-2', fromLocal: '2026-11-19 10:00', toLocal: null },
+    { id: 'removed', fromLocal: '2026-11-19 11:10' },
+  ] }
+  const page = await mount({ respond: () => data })
+  const change = nodes(page.tree).find(n => String(n.props.className).includes('vq-price-changes'))
+  assert.match(textOf(change), /影响了 2 个预约.*写周报.*09:45 → 今天 12:00.*跑测试.*原时间保留/)
+  assert.doesNotMatch(textOf(change), /11:10|removed/)
+})
+
+test('folder notices match Windows variants and running sessions but leave timing and submission alone', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.defaultDirectory = 'o:/WORK/'
+  data.workspaces.push({ id: 'other', title: '不相关目录', path: 'O:/unrelated' })
+  data.queue.items[1].cwd = 'O:\\WORK'
+  data.queue.items[1].receipt.state = 'running'
+  data.queue.items.push(
+    { ...data.queue.items[0], id: 'paused', status: 'paused', title: '暂停项' },
+    { ...data.queue.items[0], id: 'child', cwd: 'O:/work/child', title: '子目录' },
+    { ...data.queue.items[1], id: 'done', receipt: { state: 'done' }, title: '已结束' },
+  )
+  const page = await mount({ respond: () => data })
+  const row = () => rowOf(page.tree, '写周报')
+  assert.ok(byAria(row(), '同一工作区可能重叠'))
+  await page.act(() => clickable(row(), '详情'))
+  assert.match(textOf(row()), /还有 1 个任务.*跑测试.*可能同时修改文件/)
+  assert.doesNotMatch(textOf(rowOf(page.tree, '子目录')), /可能同时/)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const dialog = () => nodes(page.tree).find(n => n.props.role === 'dialog')
+  assert.match(textOf(dialog()), /还有 2 个任务.*写周报/)
+  const workspace = nodes(dialog()).find(n => n.type === 'select' && n.props['aria-label'] === '工作区')
+  await page.act(() => workspace.props.onChange({ target: { value: 'O:/unrelated' } }))
+  assert.doesNotMatch(textOf(dialog()), /可能同时修改文件/)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+})
+
+test('case-sensitive, unknown, parent and paused folders do not produce spurious overlaps', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.queue.items = ['/work', '/Work/', '/work/repo', null, '', '/work'].map((cwd, i) => ({
+    id: String(i), cwd, title: 'task' + i, status: i === 5 ? 'paused' : 'active',
+  }))
+  const page = await mount({ respond: () => data })
+  assert.equal(nodes(page.tree).filter(n => n.props.className === 'vq-overlap-icon').length, 0)
+  data.queue.items[5].status = 'active'
+  await page.act(() => clickable(page.tree, '刷新'))
+  assert.equal(nodes(page.tree).filter(n => n.props.className === 'vq-overlap-icon').length, 2)
+})
+
+test('diagnostics show only a fixed set of safe, normalized fields and never add queue data to URLs', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const data = structuredClone(PAYLOAD)
+  const privateText = 'private123'
+  Object.assign(data.queue.items[0], {
+    id: 'id-private123', title: '任务private123', prompt: privateText, model: privateText,
+    permission: privateText, cwd: '/home/private123', sessionId: privateText, agentPreset: privateText,
+    scheduledAt: '2026-11-19T12:00:00+08:00', error: privateText, code: privateText,
+    lastDelivery: { targetSessionId: privateText, deliveredAt: privateText },
+    receipt: { state: privateText, error: privateText, messageId: privateText },
+  })
+  Object.assign(data.window, { hoursOrigin: 'fallback', fallbackReason: privateText })
+  const page = await mount({ respond: () => data })
+  const writes = []
+  window.navigator = { clipboard: { writeText: async text => writes.push(text) } }
+  const row = () => rowOf(page.tree, '任务private123')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '诊断摘要'))
+  const field = nodes(row()).find(node => node.type === 'textarea')
+  assert.equal(field.props.readOnly, true)
+  assert.equal(field.props.value, [
+    'dsh-valley-queue@' + pkg.version, 'schedule=active', 'scheduled_utc=2026-11-19T04:00:00.000Z',
+    'delivery_utc=unknown', 'session=unknown', 'price_source=fallback', 'fallback=unknown', 'review=manual',
+  ].join('\n'))
+  assert.equal(writes.length, 0)
+  await page.act(() => clickable(row(), '复制摘要'))
+  assert.deepEqual(writes, [field.props.value])
+  assert.match(textOf(row()), /已复制/)
+  const link = nodes(row()).find(n => n.type === 'a')
+  assert.equal(link.props.href, pkg.bugs.url + '/new?template=bug_report.yml&plugin-version=' + encodeURIComponent(pkg.version))
+  assert.doesNotMatch(link.props.href + writes[0], /private123/)
+  assert.ok(page.calls.every(call => call.url.startsWith('/api/valley-queue/') && call.method === 'GET'))
+})
+
+test('diagnostic copy can be done manually, and a known error code never includes the host message', async () => {
+  const data = structuredClone(PAYLOAD)
+  const page = await mount({ respond: call => call.method === 'GET' ? data : {
+    ok: false, result: { code: 'edit_conflict', message: 'secret-token-123' },
+  } })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '暂停'))
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '诊断摘要'))
+  const field = nodes(row()).find(node => node.type === 'textarea')
+  assert.match(field.props.value, /last_error=edit_conflict/)
+  assert.doesNotMatch(field.props.value, /secret-token-123|写周报|test\/my-model/)
+  await page.act(() => clickable(row(), '复制摘要'))
+  assert.match(textOf(row()), /Ctrl\+C/)
+  assert.equal(page.calls.filter(call => call.method === 'POST').length, 1)
+})
+
+test('starting earlier shows the original timing, peak risk and remaining budget before a single use confirmation', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[0]
+  Object.assign(item, { canAdvance: true, updatedAt: 'v1' })
+  const requests = []
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/reschedule')) return data
+    const body = JSON.parse(call.body)
+    requests.push(body)
+    if (body.action === 'preview_advance') return { ok: true, result: {
+      id: item.id, quote: 'fresh', price: 'peak', dailyBudgetUsd: 3, remainingUsd: 2, delaySeconds: 10,
+      fromLocal: item.scheduledAtLocal,
+    } }
+    item.canAdvance = false
+    return { ok: true, result: { id: item.id, toLocal: '2026-11-19 08:10:10' } }
+  } })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '提前执行'))
+  assert.deepEqual(requests, [{ action: 'preview_advance', id: item.id, expectedUpdatedAt: 'v1' }])
+  assert.match(textOf(row()), /今天 12:10.*约 10 秒.*预计处于峰价.*还剩 ¥14.40/)
+  assert.doesNotMatch(textOf(row()), /确认移除|删除任务|已完成/)
+  await page.act(() => clickable(row(), '取消'))
+  assert.equal(requests.length, 1)
+  await page.act(() => clickable(row(), '提前执行'))
+  await page.act(() => { clickable(row(), '确认替换原预约'); clickable(row(), '确认替换原预约') })
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[2], {
+    id: item.id, action: 'advance', expectedUpdatedAt: 'v1', quote: 'fresh', confirmedPrice: true,
+  })
+  assert.match(page.text(), /已替换原预约/)
+  assert.doesNotMatch(textOf(row()), /提前执行|确认替换原预约/)
+  assert.equal(page.calls.filter(c => /\/(cancel|enqueue|run)$/.test(c.url)).length, 0)
+})
+
+test('a missing or changed price quote cannot be confirmed blindly', async () => {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[0]
+  Object.assign(item, { canAdvance: true, updatedAt: 'v1' })
+  const page = await mount({ respond: call => {
+    if (call.method === 'GET') return data
+    return JSON.parse(call.body).action === 'advance'
+      ? { ok: false, result: { code: 'quote_changed' } }
+      : { ok: true, result: {
+        id: item.id, quote: 'one', price: 'unknown', dailyBudgetUsd: 0,
+        fromLocal: item.scheduledAtLocal, delaySeconds: 10,
+      } }
+  } })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '提前执行'))
+  assert.match(textOf(row()), /当前计费价段未知.*未设置每日预算/)
+  assert.doesNotMatch(textOf(row()), /预计处于峰价|预计处于谷价/)
+  await page.act(() => clickable(row(), '确认替换原预约'))
+  assert.match(page.text(), /确认已过期/)
+  assert.doesNotMatch(page.text(), /确认替换原预约|已替换原预约/)
+  await page.act(() => clickable(row(), '提前执行'))
+  item.canAdvance = false
+  await page.act(() => clickable(page.tree, '刷新'))
+  assert.doesNotMatch(textOf(row()), /提前执行|确认替换原预约/)
+  assert.equal(page.calls.filter(c => c.body?.includes('"confirmedPrice"')).length, 1)
+})
+
+test('a background pricing update requires a second submit without losing the draft', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.pricingKey = 'first'
+  const page = await mount({ respond: call => call.method === 'GET' ? data : {
+    ok: true, result: { scheduled: [{ scheduledAtLocal: '2026-11-19 12:00:00' }] },
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const input = () => nodes(page.tree).find(n => n.props.id === 'vq-task-prompt')
+  await page.act(() => input().props.onInput({ target: { value: '草稿' } }))
+  data.window.pricingKey = 'changed'
+  await page.act(() => clickable(page.tree, '刷新'))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+  assert.match(page.text(), /排期依据已更新/)
+  assert.equal(input().props.value, '草稿')
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const body = JSON.parse(page.calls.find(c => c.method === 'POST').body)
+  assert.equal(body.expectedPricing, 'changed')
+  assert.equal(body.tasks[0].prompt, '草稿')
+})
+
+test('title-only saves keep the original prompt out of the request and honor the stored identity length', async () => {
+  const data = structuredClone(PAYLOAD)
+  Object.assign(data.queue.items[0], { titleLimit: 94, updatedAt: 'v1', prompt: '   preserve spaces   ' })
+  const page = await mount({ respond: call => call.method === 'GET' ? data : {
+    ok: true, result: { id: 'schedule-1', changed: true },
+  } })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '编辑任务'))
+  const field = nodes(page.tree).find(n => n.props.id === 'vq-task-name')
+  assert.equal(field.props.maxLength, 94)
+  await page.act(() => field.props.onInput({ target: { value: '新标题' } }))
+  await page.act(() => clickable(page.tree, '保存修改'))
+  assert.deepEqual(JSON.parse(page.calls.find(c => c.method === 'POST').body),
+    { id: 'schedule-1', title: '新标题', expectedUpdatedAt: 'v1' })
+})
+
+test('a delivered one-shot keeps polling after leaving the active list until the session stops', async () => {
+  const before = Date.now
+  let at = before()
+  Date.now = () => at
+  try {
+    const first = intervals.length
+    const labels = ['等待响应', '执行中', '会话已结束']
+    const data = structuredClone(PAYLOAD)
+    const item = data.queue.items.pop()
+    data.queue.items = [item]
+    data.window.nowUtc = new Date(at).toISOString()
+    item.delivery.deliveredAt = data.window.nowUtc
+    const reads = []
+    const page = await mount({ respond: (_call, init) => {
+      reads.push(init)
+      item.receipt = reads.length === 1 ? null : { state: reads.length === 2 ? 'running' : 'done' }
+      return structuredClone(data)
+    } })
+    const timer = intervals.slice(first).find(entry => entry.ms === 1000)
+    const tick = async delay => {
+      at += delay
+      await page.act(() => timer.fn())
+    }
+    const band = () => textOf(nodes(page.tree).find(n => n.props.className === 'vq-activity'))
+    assert.match(band(), new RegExp(labels[0]))
+    assert.doesNotMatch(band(), /待核对/)
+    await tick(4100)
+    assert.match(band(), new RegExp(labels[1]))
+    await tick(4100)
+    assert.match(band(), new RegExp(labels[2]))
+    await tick(4100)
+    assert.equal(reads.length, 3)
+    await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+    assert.equal(reads[3].headers['x-valley-refresh'], '1')
+    assert.ok(reads.every(request => request.cache === 'no-store'))
+    assert.equal(page.calls.filter(call => call.method !== 'GET').length, 0)
+  } finally { Date.now = before }
+})
+
+test('a due appointment refreshes on the next tick and review rows explain risks before expansion', async () => {
+  const before = Date.now
+  let at = before()
+  Date.now = () => at
+  try {
+    const first = intervals.length
+    const state = structuredClone(PAYLOAD)
+    state.window.nowUtc = new Date(at).toISOString()
+    state.queue.items[0].scheduledAt = new Date(at + 1400).toISOString()
+    const page = await mount({ respond: () => structuredClone(state) })
+    const timer = intervals.slice(first).find(entry => entry.ms === 1000)
+    at += 1900
+    state.window.nowUtc = new Date(at + 61000).toISOString()
+    await page.act(() => timer.fn())
+    assert.equal(page.calls.length, 2)
+    assert.match(page.text(), /逾期无回执/)
+    await page.act(() => clickable(page.tree, '待核对'))
+    assert.match(page.text(), /展开任务查看原因/)
+    assert.doesNotMatch(page.text(), /排期失败/)
+  } finally { Date.now = before }
+})
+
+function thinkingPanel() {
+  const state = structuredClone(PAYLOAD)
+  const model = state.choices.models[0]
+  model.efforts = ['off', 'low', 'high', 'max'].map(id => ({ id, name: id }))
+  model.defaultEffort = 'high'
+  state.choices.defaultModel = model.value
+  state.choices.defaultReasoningEffort = 'high'
+  state.choices.models[1].efforts = [{ id: 'off', name: 'Off' }]
+  state.taskDefaults = { model: '', permission: '', reasoningEffort: '' }
+  state.canSaveDefaults = true
+  return state
+}
+
+function pickThinking(page, name) {
+  const button = nodes(page.tree).find(node => node.props?.className === 'vq-effort-option' &&
+    textOf(node).includes(name))
+  assert.ok(button, 'expected thinking choice ' + name)
+  return button
+}
+
+test('the model picker follows route capabilities and saves only the model and effort as queue defaults', async () => {
+  const state = thinkingPanel()
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/model-default')) {
+      const { model, reasoningEffort } = JSON.parse(call.body)
+      Object.assign(state.taskDefaults, { model, reasoningEffort })
+      return { ok: true, result: { model, reasoningEffort } }
+    }
+    return structuredClone(state)
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await page.act(() => byAria(page.tree, '工作区').props.onChange({ target: { value: state.workspaces[0].path } }))
+  await page.act(() => clickable(page.tree, '执行身份'))
+  const select = label => nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === label)
+  assert.equal(pickThinking(page, '默认 · 高').props['aria-pressed'], 'true')
+  await page.act(() => pickThinking(page, '最高').props.onClick())
+  await page.act(() => select('权限').props.onChange({ target: { value: 'workspace-write' } }))
+  await page.act(() => clickable(page.tree, '设为队列默认'))
+  assert.equal(select('工作区').props.value, state.workspaces[0].path)
+  assert.equal(select('权限').props.value, 'workspace-write')
+  const saved = () => page.calls.filter(call => call.url.endsWith('/model-default')).map(call => JSON.parse(call.body))
+  assert.deepEqual(saved(), [{ model: state.choices.defaultModel, reasoningEffort: 'max', expectedModel: '', expectedReasoningEffort: '' }])
+  assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true')
+  await page.act(() => select('模型').props.onChange({ target: { value: state.choices.models[1].value } }))
+  assert.equal(nodes(page.tree).filter(n => n.props.className === 'vq-effort-option').length, 2)
+  assert.equal(pickThinking(page, '模型默认').props['aria-pressed'], 'true')
+  await page.act(() => select('模型').props.onChange({ target: { value: state.choices.models[2].value } }))
+  assert.match(page.text(), /未提供可调/)
+  await page.act(() => clickable(page.tree, '恢复跟随宿主'))
+  assert.deepEqual(saved()[1], { model: '', reasoningEffort: '', expectedModel: state.choices.defaultModel, expectedReasoningEffort: 'max' })
+  assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 0)
+})
+
+test('a browser-only default survives a reload, can be overridden once and never stores a task or permission', async () => {
+  const state = thinkingPanel()
+  state.canSaveDefaults = false
+  const storage = new Map()
+  const open = async () => {
+    const page = await mount({ storage, respond: () => structuredClone(state) })
+    await page.act(() => clickable(page.tree, '加入任务'))
+    await page.act(() => clickable(page.tree, '执行身份'))
+    return page
+  }
+  const first = await open()
+  await first.act(() => pickThinking(first, '关闭').props.onClick())
+  await first.act(() => clickable(first.tree, '设为本机默认'))
+  assert.equal(first.calls.filter(call => call.method === 'POST').length, 0)
+  const stored = { model: state.choices.defaultModel, reasoningEffort: 'off' }
+  assert.deepEqual(JSON.parse(storage.get('vq-model-default-v1')), stored)
+  const second = await open()
+  assert.equal(pickThinking(second, '关闭').props['aria-pressed'], 'true')
+  await second.act(() => pickThinking(second, '最高').props.onClick())
+  await second.act(() => nodes(second.tree).find(node => node.props.id === 'vq-task-prompt').props.onChange({ target: { value: 'separate' } }))
+  await second.act(() => clickable(second.tree, '排入队列'))
+  assert.deepEqual(JSON.parse(second.calls.find(call => call.url.endsWith('/enqueue')).body).tasks[0], {
+    prompt: 'separate', model: stored.model, reasoningEffort: 'max',
+  })
+  assert.deepEqual(JSON.parse(storage.get('vq-model-default-v1')), stored)
+  const third = await open()
+  await third.act(() => clickable(third.tree, '清除本机默认'))
+  assert.equal(JSON.parse(storage.get('vq-model-default-v1')), null)
+})
+
+test('the identity editor reads and clears a saved thinking level without moving a task', async () => {
+  const state = thinkingPanel()
+  Object.assign(state.queue.items[0], { model: state.choices.defaultModel, reasoningEffort: 'max', updatedAt: 'original-v1' })
+  const page = await mount({ respond: () => structuredClone(state) })
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
+  assert.match(textOf(rowOf(page.tree, '写周报')), /思考模式 最高/)
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
+  assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true')
+  await page.act(() => pickThinking(page, '默认 · 高').props.onClick())
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '保存'))
+  const call = page.calls.find(entry => entry.url.endsWith('/retask'))
+  assert.deepEqual(JSON.parse(call.body), {
+    id: 'schedule-1', model: state.choices.defaultModel, permission: 'read-only',
+    reasoningEffort: '', expectedUpdatedAt: 'original-v1',
+  })
+  assert.equal(page.calls.filter(entry => entry.method === 'POST').length, 1)
+})
+
+test('a stale workspace keeps its original id through a new state response and refuses the switch', async () => {
+  const state = thinkingPanel()
+  const page = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: false, result: { code: 'workspace_changed' } } : structuredClone(state) })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const picker = nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === '工作区')
+  await page.act(() => picker.props.onChange({ target: { value: state.workspaces[0].path } }))
+  state.workspaces[0].id = 'different'
+  await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+  const prompt = () => nodes(page.tree).find(node => node.props.id === 'vq-task-prompt')
+  await page.act(() => prompt().props.onChange({ target: { value: 'keep the draft' } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(JSON.parse(page.calls.find(call => call.url.endsWith('/enqueue')).body).workspaceId, 'ws-1')
+  assert.equal(prompt().props.value, 'keep the draft')
+  assert.match(page.text(), /重新选择工作区/)
+})
+
+test('0.4 picker distinguishes shared paths and sends the chosen workspace id after a reorder', async () => {
+  const state = thinkingPanel()
+  state.workspaces = [
+    { id: 'first', title: '文档', path: '/shared', directories: ['/shared'] },
+    { id: 'second', title: '文档', path: '/shared', directories: ['/shared', '/shared-docs'] },
+  ]
+  const page = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: true, result: { scheduledCount: 1 } } : structuredClone(state) })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const picker = () => nodes(page.tree).find(n => n.type === 'select' && n.props['aria-label'] === '工作区')
+  assert.match(textOf(picker()), /文档 · first.*文档 · second/)
+  await page.act(() => picker().props.onChange({ target: { value: 'workspace:second' } }))
+  assert.match(page.text(), /2 个目录 · 主目录 .*shared/)
+  assert.match(picker().props.title, /shared-docs/)
+  state.workspaces.reverse()
+  await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+  assert.equal(picker().props.value, 'workspace:second')
+  await page.act(() => nodes(page.tree).find(node => node.props.id === 'vq-task-prompt').props.onInput({ target: { value: 'queue me' } }))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const body = JSON.parse(page.calls.find(call => call.url.endsWith('/enqueue')).body)
+  assert.equal(body.cwd, '/shared')
+  assert.equal(body.workspaceId, 'second')
+})
+
+test('0.4 shared secondary folders warn once per task and disappear for an unrelated workspace', async () => {
+  const state = structuredClone(PAYLOAD)
+  state.workspaces = [
+    { id: 'a', title: 'Alpha', path: '/a', directories: ['/a', '/models', '/logs'] },
+    { id: 'b', title: 'Beta', path: '/b', directories: ['/b', '/models', '/logs'] },
+    { id: 'c', title: 'Other', path: '/c', directories: ['/c'] },
+  ]
+  const task = state.queue.items[0]
+  state.queue.items = [
+    { ...task, workspaceId: 'a', workspaceTitle: 'Alpha', cwd: '/a' },
+    { ...task, id: 'another', title: '【谷价】检查结果', workspaceId: 'b', workspaceTitle: 'Beta', cwd: '/b' },
+  ]
+  const page = await mount({ respond: () => state })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  assert.match(textOf(row()), /还有 1 个任务/)
+  assert.match(textOf(row()), /Alpha · \/a/)
+  await page.act(() => clickable(page.tree, '加入任务'))
+  const modal = () => nodes(page.tree).find(n => n.props.role === 'dialog')
+  const pick = value => page.act(() => nodes(modal()).find(n => n.type === 'select' && n.props['aria-label'] === '工作区')
+    .props.onChange({ target: { value: 'workspace:' + value } }))
+  await pick('a')
+  assert.match(textOf(modal()), /还有 2 个任务/)
+  await pick('c')
+  assert.doesNotMatch(textOf(modal()), /可能同时修改文件/)
 })

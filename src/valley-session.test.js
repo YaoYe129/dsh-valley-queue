@@ -250,27 +250,37 @@ test('takes one snapshot of Session state and billing', async () => {
   })
   const traces = await readSessionTraces(ctx)
   assert.deepEqual([...traces.sessions.keys()], ['s1', 's2', 's3'])
-  assert.deepEqual(traces.sessions.get('s1'), { running: true, blank: false })
-  assert.deepEqual(traces.sessions.get('s2'), { running: false, blank: true })
+  assert.deepEqual(traces.sessions.get('s1'), { running: true, blank: null })
+  assert.deepEqual(traces.sessions.get('s2'), { running: null, blank: true })
+  assert.deepEqual(traces.sessions.get('s3'), { running: null, blank: null })
+  assert.equal(receiptFor(traces, 's3').state, 'unknown')
   assert.deepEqual(traces.billing.get('s1'), { costUsd: 0.5, apiCostUsd: 0.4 })
   assert.deepEqual(traces.billing.get('s2'), { costUsd: null, apiCostUsd: null }, 'an unusable price is no price')
 })
 
-test('a fifty-row panel issues one list and one billing call', async () => {
+test('a panel samples sessions every read while billing alone is cached until a manual refresh', async () => {
   let lists = 0
+  let bills = 0
   const ctx = ctxWith({
     sessionController: {
-      list: async () => {
+      list: async (_request, signal) => {
+        assert.equal(signal.aborted, false)
         lists += 1
-        return { sessions: [{ id: 'only' }] }
+        return { sessions: [{ id: 'only', running: lists === 1, blank: false }] }
       },
     },
+    costMeter: { getTopSessions: async () => ({ sessions: [{ id: 'only', cost: ++bills }] }) },
   })
   const first = await readSessionTraces(ctx)
   const second = await readSessionTraces(ctx)
-  assert.equal(lists, 1, 'the second read is served from the cache')
-  assert.equal(first, second)
-  assert.deepEqual([...first.sessions.keys()], ['only'])
+  assert.equal(lists, 2)
+  assert.equal(bills, 1)
+  assert.equal(receiptFor(first, 'only').state, 'running')
+  assert.equal(receiptFor(second, 'only').state, 'done')
+  assert.equal(first.billing, second.billing)
+  assert.notEqual(first.sessions, second.sessions)
+  const manual = await readSessionTraces(ctx, { freshBilling: true })
+  assert.equal(receiptFor(manual, 'only').costUsd, 2)
 })
 
 test('a Host that cannot list Sessions or bill still returns a snapshot', async () => {

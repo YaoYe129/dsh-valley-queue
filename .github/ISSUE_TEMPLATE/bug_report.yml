@@ -32,7 +32,7 @@ body:
     attributes:
       label: Harness 版本 / DSH version
       description: 在「关于」页面查看。Look in the About dialog.
-      placeholder: 0.3.0-rc.5
+      placeholder: 0.4.0-rc.1
     validations:
       required: true
   - type: input
@@ -40,7 +40,7 @@ body:
     attributes:
       label: 谷价队列版本 / Plugin version
       description: 请核对实际安装的版本，安装失败可写尝试安装的版本。Check the installed version or the version you tried to install.
-      placeholder: 0.14.1
+      placeholder: 0.15.0
     validations:
       required: true
   - type: dropdown

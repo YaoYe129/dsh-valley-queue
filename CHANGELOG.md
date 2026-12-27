@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-27
+
+### Added
+
+- Support Harness 0.4 workspaces with multiple directories. Identify each workspace
+  by its registry ID, including when two workspaces share their main directory.
+- Choose a model's supported thinking mode when adding or editing a task.
+  Save the model and level as queue defaults. When the host cannot write
+  plugin settings, the panel can keep a browser preference instead.
+- Edit a waiting or paused task in place. The title and instructions share
+  a version check and preserve the reservation, workspace and execution identity.
+- Filter the queue by session progress, inspect missing receipts, and review
+  a short copyable diagnostic summary before sharing it manually.
+- Review the scheduling source, rule time zone, holiday overrides and fallback
+  reason before adding work. The panel lists appointments affected by a price
+  change and flags possible overlap in the same known folder.
+- Move one start earlier after reviewing pricing and the daily budget. The
+  panel replaces the original one-time appointment using a versioned edit.
+
+### Changed
+
+- Startup and bulk repairs leave expired reservations without receipts for
+  manual review. Pause the original, check host sessions, then re-seat only
+  after confirming no delivery. Incomplete history blocks the change.
+- A price change during submission preserves the draft for review. Incomplete
+  price and session data are no longer treated as all-day off-peak pricing or
+  proof that work stopped.
+
+### Fixed
+
+- Join the selected workspace when preparing a pinned session and reuse
+  registered folders. Reject stale workspace selections before scheduling.
+- Apply model choices to the target session without changing host defaults.
+- Refresh session progress independently of cached billing data, including
+  after the scheduler finishes delivery. Refresh on return to the panel,
+  show the last sync time and explain which records need a manual check.
+
 ## [0.14.1] - 2026-12-26
 
 ### Added
@@ -117,6 +154,7 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0
 [0.14.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1
 [0.13.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.13.0

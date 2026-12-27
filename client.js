@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.14.1'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.15.0'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
     const PALETTE_KEY = 'vq-palette'
     const PALETTES = ['island', 'aurora', 'sunset']
     const CURRENCY_KEY = 'vq-currency'
+    const MODEL_DEFAULT_KEY = 'vq-model-default-v1'
     const DAY_MS = 86_400_000
     const CNY_PER_USD = 7.2
 
@@ -57,6 +58,11 @@ window.__ModuleLoader__.load({
         palette: '面板配色',
         colors: { island: '海岛', aurora: '极光', sunset: '晚霞' },
         report: '反馈问题',
+        diagnostic: '诊断摘要',
+        sharingHint: '预览后可手动复制到反馈表单。只含版本、时间、状态、价表来源和已知错误码，不会自动上传。',
+        copySummary: '复制摘要',
+        copied: '已复制',
+        copyManually: '请选中上面的摘要，用 Ctrl+C 或 ⌘C 复制。',
         reportHint: '在新窗口打开 GitHub 公开表单，仅预填插件版本',
         insights: '价段与花费',
         slotLabel: '现在加入，预计开始',
@@ -99,6 +105,13 @@ window.__ModuleLoader__.load({
         bandSummary: parts => `今日 24 小时价段分布：${parts}`,
         scheduleTitle: '谷价时段',
         sourceAuto: '跟随峰价表',
+        pricingForTask: '排期依据',
+        timeDisplayed: zone => `显示时间 ${zone}`,
+        priceFallback: { meter_missing: '未连接计费插件', read_failed: '暂时读不到价表', invalid_policy: '价表格式异常' },
+        priceCaveat: '实际费用以账单为准。',
+        holidaySlot: '节假日全天谷价',
+        changedSeats: count => `价表变动影响了 ${count} 个预约`,
+        unchangedSeat: '原时间保留，请核对',
         sourceConfig: '使用插件配置',
         sourceUnavailable: '峰价表不可用，暂用插件配置',
         noWindows: '峰价表把每个小时都算作峰价，现在没有谷价时段可排',
@@ -141,13 +154,28 @@ window.__ModuleLoader__.load({
         queue: '队列',
         tabAll: '全部',
         tabLive: '未执行',
-        tabEnded: '已结束',
+        tabEnded: '历史',
+        activityLabel: '按会话状态筛选',
+        activity: { review: '待核对', running: '执行中', pending: '等待响应', done: '会话已结束', loading: '读取中' },
+        activityClear: '清除筛选',
+        reviewHint: '待核对表示投递记录或会话状态需要确认。展开任务查看原因，确认前请勿重复执行。',
+        reviewReasons: { manual: '预约仍有效', overdue: '逾期无回执', verify: '暂停待确认', missing: '缺少回执', unknown: '状态未知' },
+        receiptNote: {
+          syncing: '消息已送达，正在同步会话状态。稍后会自动更新。',
+          pending: '已投递，正在等会话响应。',
+          done: '会话已停止运行，打开会话核对实际结果。',
+          manual: '该任务已有投递记录，原预约仍在。请核对会话和排期，避免再次执行。',
+          overdue: '预约已过，投递情况未知。请先暂停原预约，再到宿主核对定时任务和会话。',
+          verify: '原预约已暂停，未查到投递记录。请先核对宿主会话，确认没有收到任务。',
+          missing: '没有找到投递回执。请先在宿主的定时任务和会话中核对。',
+          unknown: '已有投递记录，暂时无法确认会话状态。请打开会话核对。',
+        },
         colTask: '任务',
         colStatus: '状态',
         colTime: '时间',
         colCost: '花费',
         colActions: '操作',
-        endedGroup: n => `已结束 ${n} 个`,
+        endedGroup: n => `历史任务 ${n} 个`,
         expand: '展开',
         collapse: '收起',
 
@@ -161,10 +189,11 @@ window.__ModuleLoader__.load({
         emptyLiveTitle: '没有未执行的任务',
         emptyLiveBody: '现在加入的任务会排在最近的谷价窗口，按顺序执行。',
         emptyLiveCta: '加入任务',
-        emptyEndedTitle: '还没有已结束的任务',
-        emptyEndedBody: '任务执行完成后会归档到这里，可随时查看。',
+        emptyEndedTitle: '还没有历史任务',
+        emptyEndedBody: '定时任务结束后，可以在这里核对会话状态与已知花费。',
 
-        footConnected: '已连接',
+        footConnected: '已连接 · 自动刷新',
+        refreshRate: n => `当前约每 ${n} 秒同步一次，切回窗口时立即同步。`,
         syncFailed: '同步失败',
         stateUnavailable: '暂时无法读取队列',
         stale: '正在显示上次同步的数据',
@@ -185,7 +214,12 @@ window.__ModuleLoader__.load({
         promptLine: '任务说明',
         cwdLabel: '工作区',
         workspaceFollowHost: '跟随宿主默认',
+        overlapTag: '同一工作区可能重叠',
+        overlap: (n, name) => `此目录还有 ${n} 个任务，含「${name}」。错峰启动仍可能同时修改文件。`,
         workspacePathLine: path => `目录：${path}`,
+        workspaceRoots: (path, n) => `${n} 个目录 · 主目录 ${path}`,
+        workspaceUnavailable: '工作区已变更，请重新选择',
+        workspaceMissing: '找不到原工作区，请核对预约',
         workspaceNew: '新建工作区',
         workspaceCancel: '取消新建',
         workspacePathLabel: '目录',
@@ -201,13 +235,32 @@ window.__ModuleLoader__.load({
           'not-directory': '这个路径不是目录',
           denied: '没有权限访问这个目录',
           duplicate: '这个目录已经是一个工作区了',
+          ambiguous: '多个工作区共用这个主目录，请从列表选择已有工作区',
         },
         workspaceCreated: name => `已新建工作区 ${name}`,
+        workspaceReused: name => `已选用现有工作区 ${name}`,
         workspaceNewHint: '目录要已经存在，建好后自动选中。',
         workspacePickFailed: '没能打开目录选择器',
         workspaceEmptyHint: '宿主还没有工作区，先新建一个。',
         presetLabel: 'Agent 预设',
         modelLabel: '模型',
+        effortLabel: '思考模式',
+        effortNames: { off: '关闭', none: '关闭', disabled: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', enabled: '开启', auto: '自动' },
+        effortAuto: value => value ? '默认 · ' + value : '模型默认',
+        effortUnavailable: '该模型未提供可调的思考档位',
+        effortPick: '选择模型后查看可用档位',
+        effortLost: '已选档位暂不可用，请重新选择。',
+        effortSummary: value => '思考 · ' + value,
+        saveModelDefault: '设为队列默认',
+        saveLocalDefault: '设为本机默认',
+        clearModelDefault: '恢复跟随宿主',
+        clearLocalDefault: '清除本机默认',
+        modelSaved: '已保存模型和思考模式，后续新任务会沿用。',
+        localSaved: '已保存，仅此浏览器新建的任务会沿用。',
+        modelReset: '已恢复跟随宿主。',
+        localReset: '已清除本机默认选择。',
+        defaultScope: '只保存模型和思考模式，已有任务和宿主默认值保持不变。',
+        localScope: '宿主不支持保存配置，仅在此浏览器记住模型和思考模式。',
         // The Host registers this route under its id; the composer's own model menu
         // names it as an account, and the two pickers should not disagree.
         providerAccount: 'DeepSeek 账号',
@@ -229,7 +282,7 @@ window.__ModuleLoader__.load({
         deliveredLabel: '投递时间',
         sessionLabel: '目标会话',
         neverDelivered: '没有投递记录',
-        receipt: { running: '执行中', pending: '等待开始', done: '已结束', unknown: '状态未知' },
+        receipt: { running: '执行中', pending: '等待开始', done: '会话已结束', unknown: '状态未知' },
         pausedNote: '恢复时重新排期',
 
         retaskTitle: '改模型／权限',
@@ -238,6 +291,13 @@ window.__ModuleLoader__.load({
         retaskHint: '只影响这个任务执行时用的会话，不改变它的排队时间。',
         retaskSame: '和现在一样，没有改动',
         retaskSaved: '已更新执行身份',
+        editText: '编辑任务',
+        editHint: '只改名称和内容，保持原排期和执行身份。',
+        editSave: '保存修改',
+        editSaved: '任务已更新，原排期不变',
+        editChanged: '任务已更改或已投递。草稿仍在，请复制需要的内容后重新打开。',
+        editOnly: '保留原排位',
+        keepPaused: '保持暂停',
         followHost: '跟随宿主',
         configuredFolder: '插件默认目录',
         configuredChoice: value => '插件默认 · ' + value,
@@ -253,8 +313,8 @@ window.__ModuleLoader__.load({
         taskEstimate: '预计花费',
         nextSlotLineNone: '暂时无法预计开始时间',
         pinToggle: '执行身份',
-        pinOptional: '可选',
-        pinHint: '选模型或权限后，这个任务会预先建好会话；不选则到点新建会话。',
+        pinOptional: '模型 · 思考 · 权限',
+        pinHint: '指定执行身份会在所选目录预建会话。留空则在到点时创建。',
         panelInheritHint: '面板入队不继承当前对话：工作区只能在这里选，否则新会话跑在宿主默认目录上。',
         submit: '排入队列',
         cancel: '取消',
@@ -281,7 +341,25 @@ window.__ModuleLoader__.load({
         clearQuestion: n => `清空 ${n} 个未执行的任务？已结束的记录不会动。`,
 
         repair: '重新排期',
-        repairHint: '把已经过期、掉到谷价时段之外、或与别的任务撞车的任务挪到最近的谷价时段。',
+        repairHint: '调整未来不在谷价或有冲突的预约。逾期任务请先核对投递情况。',
+        advance: '提前执行',
+        advanceChecking: '正在核对价格、预算和原预约…',
+        advanceAccept: '确认替换原预约',
+        replaceStart: (when, delay) => `原预约 ${when} → 确认后约 ${delay} 秒投递。原时间不再触发。`,
+        advancePrices: {
+          peak: '预计处于峰价，费用可能更高。',
+          valley: '预计处于谷价，运行跨入峰价后费用可能增加。',
+          closing: '谷价即将结束，执行可能跨入峰价。',
+          unknown: '当前计费价段未知，可能产生峰价费用。',
+        },
+        advanceRemaining: amount => `今日预算还剩 ${amount}，实际费用以账单为准。`,
+        advanceNoBudget: '未设置每日预算，实际费用以账单为准。',
+        advanced: when => `已替换原预约，预计${when}投递，请在会话中核对。`,
+        requeue: '核对并重排',
+        requeueQuestion: ['请先在宿主中核对定时记录与会话。', '确认未投递后，将原预约改到下一个可用谷价时段。', '重复执行可能再次修改文件并产生费用。'],
+        requeueAccept: '已核实未投递，重新排期',
+        requeued: when => `已重新排期，预计${when}投递`,
+        checkAtHost: '这条记录缺少可靠的版本或历史信息，请在宿主中核对。',
         repaired: n => `已重排 ${n} 个任务`,
         repairedMany: n => `已重排 ${n} 个任务`,
         repairedPartly: (moved, kept, why) => `改了 ${moved} 个，${kept} 个没动：${why}`,
@@ -322,12 +400,29 @@ window.__ModuleLoader__.load({
           'directory-pick-failed': '没能选择目录',
           schedule_failed: '宿主未能保存定时任务',
           edit_conflict: '任务已发生变化，请刷新后重试',
+          quote_changed: '确认已过期，或价格、预算有变化。请重新核对后再执行。',
+          start_collision: '与其他任务的启动间隔过短，已保留原预约。',
+          budget_day_change: '即将跨过每日预算重置时间，请稍后重新核对。',
+          pricing_changed: '排期依据已更新，草稿已保留。请核对新时段后再次提交。',
+          confirmation_required: '请重新核对任务后再确认。',
+          history_uncertain: '历史记录不完整或已有投递，未重排。请核对宿主会话。',
+          verify_delivery: '请暂停原预约，在任务详情中核对是否已投递。',
+          edit_unconfirmed: '未能确认修改结果，请先核对任务再操作。',
+          title_too_long: '任务名称和身份标记超出长度限制，请缩短名称。',
+          invalid_title: '名称末尾的 ·[ ] 用于标识执行身份，请调整名称。',
           identity_unconfirmed: '执行身份未能确认，请先核对目标会话中的模型和权限。',
           pin_failed: '宿主没能写入模型或权限',
           not_found: '找不到这个任务',
           not_queued: '这个任务不在队列里',
           ended: '任务已经结束，改不了',
+          workspace_changed: '工作区已变更或无法关联，请刷新后重新选择工作区。',
+          workspace_ambiguous: '多个工作区共用此主目录，请从列表选择目标工作区。',
           unknown_model: '宿主没有这个模型',
+          unknown_effort: '这个模型没有所选的思考档位，请刷新并重新选择。',
+          defaults_unavailable: '宿主暂时无法保存队列默认值。',
+          defaults_changed: '队列默认值已在其他窗口变更，请核对后重新保存。',
+          defaults_save_failed: '未能保存默认设置，请确认配置是否可写。',
+          defaults_check: '保存结果暂时无法确认，请刷新并核对队列默认值。',
           unknown_permission: '宿主没有这个权限预设',
           http_error: '宿主拒绝了这次请求',
           timeout: '宿主没有应答，稍后自动重试',
@@ -358,6 +453,11 @@ window.__ModuleLoader__.load({
         palette: 'Panel colors',
         colors: { island: 'Island', aurora: 'Aurora', sunset: 'Sunset' },
         report: 'Report a bug',
+        diagnostic: 'Diagnostics',
+        sharingHint: 'Review before pasting into a public report. Only version, times, status, price source and known codes are included. Nothing is uploaded automatically.',
+        copySummary: 'Copy summary',
+        copied: 'Copied',
+        copyManually: 'Select the text above and copy it with Ctrl+C or ⌘C.',
         reportHint: 'Open the public GitHub form in a new window with only the plugin version filled in',
         insights: 'Price tiers and spending',
         slotLabel: 'Start if added now',
@@ -399,7 +499,16 @@ window.__ModuleLoader__.load({
         peak: 'Peak',
         bandSummary: parts => `Today's 24 hours by price tier: ${parts}`,
         scheduleTitle: 'Off-peak hours',
+        overlapTag: 'Possible workspace overlap',
+        overlap: (n, name) => `${n} other task(s) share this folder, including “${name}”. Staggered starts may still overlap and change the same files.`,
         sourceAuto: 'follows the peak table',
+        pricingForTask: 'Scheduling',
+        timeDisplayed: zone => `shown in ${zone}`,
+        priceFallback: { meter_missing: 'Cost meter not connected', read_failed: 'Cannot read the price table', invalid_policy: 'Invalid pricing rules' },
+        priceCaveat: 'Actual charges may vary.',
+        holidaySlot: 'All-day off-peak holiday',
+        changedSeats: count => `Pricing changes affected ${count} scheduled task(s)`,
+        unchangedSeat: 'Kept at original time, review needed',
         sourceConfig: 'from plugin config',
         sourceUnavailable: 'peak table unavailable, using plugin config',
         noWindows: 'The peak table marks every hour as peak — there is no off-peak slot to queue into',
@@ -442,13 +551,28 @@ window.__ModuleLoader__.load({
         queue: 'Queue',
         tabAll: 'All',
         tabLive: 'Pending',
-        tabEnded: 'Ended',
+        tabEnded: 'History',
+        activityLabel: 'Filter by session status',
+        reviewHint: 'Check the delivery or session status. Expand a task for details before running it again.',
+        reviewReasons: { manual: 'Still armed', overdue: 'Overdue', verify: 'On hold', missing: 'No receipt', unknown: 'Unknown' },
+        activity: { review: 'Check', running: 'Running', pending: 'Pending', done: 'Session ended', loading: 'Loading' },
+        activityClear: 'Clear filter',
+        receiptNote: {
+          syncing: 'Delivered. The session status will update automatically.',
+          pending: 'Delivered. Waiting for a response from the session.',
+          done: 'The session stopped running. Open it to check the result.',
+          manual: 'The host recorded a delivery and kept the original schedule. Check both to avoid a duplicate.',
+          overdue: 'Past due with no receipt. Pause the schedule first, then check the host schedule and sessions.',
+          verify: 'Paused with no receipt. Check the host sessions to verify that no task arrived.',
+          missing: 'No receipt found. Check the host schedule and sessions first.',
+          unknown: 'Delivered. Open the session to check its current status.',
+        },
         colTask: 'Task',
         colStatus: 'Status',
         colTime: 'Time',
         colCost: 'Cost',
         colActions: 'Actions',
-        endedGroup: n => `${n} ended`,
+        endedGroup: n => `${n} in history`,
         expand: 'Expand',
         collapse: 'Collapse',
 
@@ -462,10 +586,11 @@ window.__ModuleLoader__.load({
         emptyLiveTitle: 'No pending tasks',
         emptyLiveBody: 'Anything you add now lands in the next off-peak window and runs in order.',
         emptyLiveCta: 'Add task',
-        emptyEndedTitle: 'Nothing has finished yet',
-        emptyEndedBody: 'Finished runs are archived here so you can check them later.',
+        emptyEndedTitle: 'No task history yet',
+        emptyEndedBody: 'Once a schedule ends, check the session status and available costs here.',
 
-        footConnected: 'Connected',
+        footConnected: 'Connected · Auto-refresh',
+        refreshRate: n => `Updates about every ${n} seconds and when you return to this window.`,
         syncFailed: 'Sync failed',
         stateUnavailable: 'Could not load the queue',
         stale: 'Showing data from the last successful sync',
@@ -487,6 +612,9 @@ window.__ModuleLoader__.load({
         cwdLabel: 'Workspace',
         workspaceFollowHost: 'Follow the host default',
         workspacePathLine: path => `Folder: ${path}`,
+        workspaceRoots: (path, n) => `${n} folders · Main folder ${path}`,
+        workspaceUnavailable: 'Workspace changed. Select it again',
+        workspaceMissing: 'Workspace unavailable. Check the reservation',
         workspaceNew: 'New workspace',
         workspaceCancel: 'Cancel',
         workspacePathLabel: 'Folder',
@@ -502,13 +630,32 @@ window.__ModuleLoader__.load({
           'not-directory': 'That path is not a folder',
           denied: 'That folder is not accessible',
           duplicate: 'That folder is already a workspace',
+          ambiguous: 'Several workspaces share this main folder. Select one from the list',
         },
         workspaceCreated: name => `Created workspace ${name}`,
+        workspaceReused: name => `Using existing workspace ${name}`,
         workspaceNewHint: 'The folder must already exist; the new workspace is selected as soon as it is created.',
         workspacePickFailed: 'Could not open the folder chooser',
         workspaceEmptyHint: 'The host has no workspaces yet — create one.',
         presetLabel: 'Agent preset',
         modelLabel: 'Model',
+        effortLabel: 'Thinking mode',
+        effortNames: { off: 'Off', none: 'None', disabled: 'Disabled', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', enabled: 'On', auto: 'Auto' },
+        effortAuto: value => value ? 'Default · ' + value : 'Model default',
+        effortUnavailable: 'This model offers no adjustable thinking levels.',
+        effortPick: 'Select a model to see thinking levels.',
+        effortLost: 'Selected level unavailable. Choose another.',
+        effortSummary: value => 'Thinking · ' + value,
+        saveModelDefault: 'Set queue default',
+        saveLocalDefault: 'Save in browser',
+        clearModelDefault: 'Use host defaults',
+        clearLocalDefault: 'Clear browser default',
+        modelSaved: 'Model and thinking mode saved for new tasks.',
+        localSaved: 'Saved for new tasks in this browser only.',
+        modelReset: 'Restored host defaults.',
+        localReset: 'Browser defaults cleared.',
+        defaultScope: 'Saves the model and thinking mode for new tasks. Existing tasks and host defaults stay unchanged.',
+        localScope: 'This host cannot save settings. Only this browser will remember the model and thinking mode.',
         providerAccount: 'DeepSeek Account',
         permissionLabel: 'Permission',
         permissionNames: {
@@ -523,8 +670,8 @@ window.__ModuleLoader__.load({
         scheduledLabel: 'Scheduled',
         deliveredLabel: 'Delivered',
         sessionLabel: 'Target session',
-        neverDelivered: 'Never delivered',
-        receipt: { running: 'Running', pending: 'Waiting to start', done: 'Ended', unknown: 'State unknown' },
+        neverDelivered: 'No receipt',
+        receipt: { running: 'Running', pending: 'Waiting to start', done: 'Session ended', unknown: 'State unknown' },
         pausedNote: 'rescheduled on resume',
 
         retaskTitle: 'Model / permission',
@@ -533,6 +680,13 @@ window.__ModuleLoader__.load({
         retaskHint: 'Only changes the session this task runs in — its queue slot stays put.',
         retaskSame: 'Same as now, nothing changed',
         retaskSaved: 'Execution identity updated',
+        editText: 'Edit task',
+        editHint: 'Change the name and instructions. The schedule and identity stay the same.',
+        editSave: 'Save changes',
+        editSaved: 'Task updated. Schedule unchanged.',
+        editChanged: 'The task changed or was delivered. Copy any draft text you need before reopening it.',
+        editOnly: 'Same queue slot',
+        keepPaused: 'Stays paused',
         followHost: 'Follow the host',
         configuredFolder: 'Plugin default folder',
         configuredChoice: value => 'Plugin default · ' + value,
@@ -548,7 +702,7 @@ window.__ModuleLoader__.load({
         taskEstimate: 'Est. cost',
         nextSlotLineNone: 'The estimated start time is currently unavailable.',
         pinToggle: 'Execution identity',
-        pinOptional: 'Optional',
+        pinOptional: 'Model · Thinking · Access',
         pinHint: 'Pin a model or permission and the session is created up front; leave them alone and it is created when the task starts.',
         panelInheritHint: 'A task added here does not inherit this conversation: pick the workspace here, or the new session runs in the Host default folder.',
         submit: 'Queue task',
@@ -576,7 +730,25 @@ window.__ModuleLoader__.load({
         clearQuestion: n => `Clear ${n} pending tasks? Ended records stay.`,
 
         repair: 'Re-seat',
-        repairHint: 'Moves tasks that expired, fell out of an off-peak window, or collide with another task to the nearest off-peak seat.',
+        repairHint: 'Move future conflicts and peak-time starts off-peak. Verify past-due tasks separately.',
+        advance: 'Start earlier',
+        advanceChecking: 'Checking pricing, budget and the current reservation…',
+        advanceAccept: 'Replace original start',
+        replaceStart: (when, delay) => `Replace the ${when} start with a single delivery about ${delay} seconds after confirmation.`,
+        advancePrices: {
+          peak: 'Peak pricing is expected and may cost more.',
+          valley: 'Off-peak pricing is expected. Continued work may cross into peak pricing.',
+          closing: 'The off-peak window is closing. Work may cross into peak pricing.',
+          unknown: 'The current rate is unknown. Peak charges may apply.',
+        },
+        advanceRemaining: amount => `${amount} left in today’s budget. Actual charges may vary.`,
+        advanceNoBudget: 'No daily budget is set. Actual charges may vary.',
+        advanced: when => `Original start replaced. Expected delivery ${when}. Check the session.`,
+        requeue: 'Verify and re-seat',
+        requeueQuestion: ['Check the host schedule and sessions first.', 'Only re-seat an undelivered task in the next off-peak slot.', 'Running it twice may change files or incur charges again.'],
+        requeueAccept: 'Verified no delivery, re-seat',
+        requeued: when => `Re-seated for ${when}`,
+        checkAtHost: 'Reliable version or history information is missing. Check the record in the host.',
         repaired: n => `Re-seated ${n} tasks`,
         repairedMany: n => `Re-seated ${n} tasks`,
         repairedPartly: (moved, kept, why) => `moved ${moved}, kept ${kept}: ${why}`,
@@ -617,12 +789,29 @@ window.__ModuleLoader__.load({
           'directory-pick-failed': 'Could not pick a folder',
           schedule_failed: 'The host could not save the scheduled task',
           edit_conflict: 'The task changed. Refresh it before retrying.',
+          edit_unconfirmed: 'The update could not be confirmed. Check the task before trying again.',
+          quote_changed: 'The confirmation expired or pricing or budget changed. Review the task again.',
+          start_collision: 'Too close to another start. The original reservation is unchanged.',
+          budget_day_change: 'The daily budget is about to reset. Check again after the reset.',
+          pricing_changed: 'Pricing rules changed. Review the updated times before resubmitting your draft.',
+          confirmation_required: 'Review the task and confirm again.',
+          history_uncertain: 'History is incomplete or contains a delivery. Check sessions before rescheduling.',
+          verify_delivery: 'Pause the schedule and verify delivery in the task details.',
+          title_too_long: 'Shorten the name to leave room for its identity tag.',
+          invalid_title: 'The final ·[ ] is reserved for an identity tag. Change the name.',
           identity_unconfirmed: 'Check the model and permission in the target session before retrying.',
           pin_failed: 'The host could not pin that model or permission',
           not_found: 'No such task',
           not_queued: 'That task is not in this queue',
           ended: 'That task already ended',
+          workspace_changed: 'The workspace changed or could not be joined. Refresh and select it again.',
+          workspace_ambiguous: 'Several workspaces share this main folder. Select the workspace from the list.',
           unknown_model: 'The host has no such model',
+          unknown_effort: 'That thinking level is unavailable for this model. Refresh and choose again.',
+          defaults_unavailable: 'The host cannot save queue defaults right now.',
+          defaults_changed: 'Queue defaults changed in another window. Check and save again.',
+          defaults_save_failed: 'Could not save defaults. Check that settings are writable.',
+          defaults_check: 'Could not verify the saved defaults. Refresh and check before retrying.',
           unknown_permission: 'The host has no such permission preset',
           http_error: 'The host refused the request',
           timeout: 'The host did not answer; retrying shortly',
@@ -886,6 +1075,13 @@ window.__ModuleLoader__.load({
 .vq-budget-edit{margin-top:10px}
 
 /* Price schedule and recent spend */
+.vq-price-changes{background:color-mix(in srgb,var(--link) 5%,var(--panel));padding:4px 13px;border:1px solid var(--line);border-radius:12px}
+.vq-price-changes summary{color:var(--link)}
+.vq-price-changes ul{list-style:none;padding:0;margin:0 0 7px}
+.vq-price-changes li{padding:9px 4px;display:flex;gap:6px 16px;flex-wrap:wrap;justify-content:space-between;align-items:baseline;border-top:1px solid var(--line)}
+.vq-price-changes strong{font-weight:550;color:var(--ink);overflow-wrap:anywhere}
+.vq-pricing-source{overflow-wrap:anywhere}
+.vq-pricing-source .vq-warning{display:inline;color:var(--amber)}
 .vq-insights{font-size:12px;color:var(--ink-2);margin:5px 0 9px}
 .vq-insights summary{display:flex;align-items:center;cursor:pointer;list-style:none}
 .vq-insights > summary{gap:7px;min-height:38px;padding:6px 4px;font-weight:550;flex-wrap:wrap}
@@ -995,6 +1191,31 @@ window.__ModuleLoader__.load({
 .vq-tab[aria-selected="true"]{color:var(--ink);font-weight:650}
 .vq-tab .vq-c{font-size:12px;color:var(--ink-3)}
 .vq-tab[aria-selected="true"] .vq-c{color:var(--link)}
+.vq-activity{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:9px 0;border-bottom:1px solid var(--line-2)}
+.vq-state{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;min-height:30px;border:1px solid transparent;border-radius:9px;
+  cursor:pointer;background:transparent;color:var(--ink-2);font:inherit;font-size:12px;line-height:1.4}
+.vq-state .vq-dot{background:var(--ink-3);width:6px;height:6px}
+.vq-state[data-state="running"] .vq-dot{background:var(--mint)}
+.vq-state[data-state="review"] .vq-dot{background:var(--amber-dot);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber-dot) 16%,transparent)}
+.vq-state[data-state="review"]{color:var(--amber)}
+.vq-state:hover,.vq-state[aria-pressed="true"]{border-color:var(--line);color:var(--link);background:var(--selected)}
+.vq-state strong{font-variant-numeric:tabular-nums;font-size:12.5px;font-weight:650}
+.vq-activity .vq-link{font-size:12px}
+.vq-trow .vq-k-status .vq-tag{white-space:normal;line-height:1.35}
+.vq-diagnostic{border:1px solid var(--line);border-radius:12px;margin-top:12px;padding:13px;background:var(--panel);
+  font-size:12px;line-height:1.6;color:var(--ink-2)}
+.vq-diagnostic p{margin:0 0 9px}
+.vq-diagnostic textarea.vq-input{display:block;resize:vertical;width:100%;height:auto;min-height:8em;max-height:35vh;
+  font-size:12px;line-height:1.55;color:var(--ink);padding:10px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.vq-diagnostic .vq-detail-actions{margin-top:8px;align-items:center}
+.vq-diagnostic [role="status"]{color:var(--link)}
+.vq-overlap-icon{display:inline-flex;flex:none;color:var(--amber)}
+.vq-overlap{display:flex;align-items:flex-start;gap:7px;margin:10px 0 0;padding:9px 11px;border-radius:10px;
+  font-size:12px;line-height:1.55;color:var(--amber);background:color-mix(in srgb,var(--amber) 8%,var(--panel));overflow-wrap:anywhere}
+.vq-overlap svg{flex:none;margin-top:2px}
+.vq-receipt-note{display:flex;gap:7px;align-items:flex-start;margin:10px 0 0;font-size:12px;line-height:1.6;color:var(--ink-2)}
+.vq-receipt-note[data-review="true"]{color:var(--amber)}
+.vq-receipt-note svg{flex:none;margin-top:2px}
 .vq-table{min-width:0}
 .vq-trow{display:grid;grid-template-columns:minmax(0,2fr) minmax(112px,1fr) minmax(76px,.85fr) minmax(95px,.8fr) 176px;
   gap:12px;align-items:center;padding:9px 12px;min-height:53px;border-top:1px solid var(--line)}
@@ -1104,6 +1325,18 @@ window.__ModuleLoader__.load({
 .vq-confirm{grid-column:1/-1}
 .vq-confirm .vq-editor-title{font-weight:500;flex-basis:250px}
 .vq-trow .vq-confirm{margin:0 0 4px}
+.vq-trow .vq-confirm.vq-timing{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--link);
+  margin:9px 0 4px;border-color:color-mix(in srgb,var(--link) 30%,var(--line))}
+.vq-timing .vq-editor-title{flex-basis:335px}
+.vq-timing .vq-editor-title strong{font-weight:580}
+.vq-timing .vq-editor-title small{color:var(--ink-2)}
+.vq-timing .vq-editor-title small:first-of-type{color:var(--amber)}
+.vq-timing .vq-editor-actions{max-width:100%}
+.vq-timing .vq-editor-actions button{white-space:normal;height:auto;min-height:36px;line-height:1.45}
+@container vqapp (max-width:540px){
+  .vq-timing .vq-editor-title .vq-glyph{display:none}
+  .vq-timing .vq-editor-actions{justify-content:flex-end}
+}
 .vq-sync-error{margin-bottom:16px}
 .vq-btn--danger{background:var(--red);color:var(--btn-primary-ink);font-weight:600;border-color:transparent}
 .vq-btn--danger:enabled:hover{background:color-mix(in srgb,var(--red) 88%,var(--ink))}
@@ -1272,6 +1505,24 @@ window.__ModuleLoader__.load({
 .vq-pin-toggle .vq-selection{flex:1;min-width:0;text-align:right}
 .vq-pin-toggle[aria-expanded="true"] .vq-choice-chevron{transform:rotate(-90deg);color:var(--link)}
 .vq-pin-fields{padding:0 12px 12px}
+.vq-effort{grid-column:1/-1;min-width:0;display:flex;flex-direction:column;gap:7px}
+.vq-effort-head,.vq-effort-head>span,.vq-model-actions,.vq-default-action{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vq-effort-head{justify-content:space-between;color:var(--ink-2);font-size:12.5px;line-height:1.5}
+.vq-effort-head>span{font-weight:600}
+.vq-effort-head>span svg{color:var(--glyph)}
+.vq-model-actions{gap:4px 12px}
+.vq-default-action,.vq-effort-option{appearance:none;font:inherit;border:0;cursor:pointer;
+  transition:color .15s,background .16s,box-shadow .16s}
+.vq-default-action{padding:3px 0;border-radius:5px;color:var(--link);background:none;font-size:12px}
+.vq-default-action:hover{text-decoration:underline;text-underline-offset:3px}
+.vq-effort-options{display:flex;flex-wrap:wrap;gap:3px;padding:3px;background:var(--panel);border:1px solid var(--line-2);border-radius:11px}
+.vq-effort-option{flex:1 1 auto;min-height:31px;line-height:1.35;overflow-wrap:anywhere;padding:5px 9px;border-radius:8px;background:transparent;color:var(--ink-2);font-size:12.5px}
+.vq-effort-option:hover{background:var(--selected);color:var(--ink)}
+.vq-effort-option[aria-pressed="true"]{color:var(--link);background:var(--selected);font-weight:650;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent)}
+.vq-default-action:focus-visible,.vq-effort-option:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vq-effort-note{color:var(--ink-2);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.vq-effort-note[role="alert"]{color:var(--amber)}
 .vq-identity-fields{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:10px}
 .vq-identity-fields .vq-choice{background:var(--panel);border-radius:10px}
 .vq-identity-fields .vq-choice-face{padding:9px 11px;gap:8px}
@@ -1452,13 +1703,13 @@ window.__ModuleLoader__.load({
   .vq-dialog-head .vq-scene{--art:24px;--glow:21px}
   .vq-dialog-head .vq-scene[data-scene="sunset"] svg{height:24px}
   .vq-dialog-head .vq-scene::before{width:14px;height:14px;bottom:3px}
-  .vq-dialog-head p{position:absolute;clip:rect(0,0,0,0)}
+  .vq-dialog-head p{margin-top:3px;font-size:11.5px}
   .vq-dialog-close{top:7px}
   .vq-plan{margin-top:9px}
   .vq-dialog-foot{padding-block:9px}
   .vq-composer .vq-textarea{min-height:54px}
 }
-@media(max-height:380px){
+@media(max-height:500px){
   .vq-dialog{overflow:auto}
   .vq-dialog-body{flex:none;overflow:visible}
   .vq-dialog-foot{position:sticky;bottom:0}
@@ -1619,6 +1870,36 @@ window.__ModuleLoader__.load({
       return t.sourceAuto
     }
 
+    function TaskPricing({ t, info, holiday }) {
+      const zone = info?.windowZone || info?.timeZone
+      const reason = info?.hoursOrigin === 'fallback' && t.priceFallback[info?.fallbackReason]
+      return h('span', { className: 'vq-pricing-source' },
+        [t.pricingForTask, sourceText(t, info), zone, holiday && t.holidaySlot,
+          zone && info?.timeZone && zone !== info.timeZone && t.timeDisplayed(info.timeZone),
+        ].filter(Boolean).join(' · '),
+        reason ? h('span', { className: 'vq-warning' }, ' · ', reason) : null,
+        ' · ', t.priceCaveat)
+    }
+
+    function PriceChanges({ t, info, items, labelOf }) {
+      const change = info?.lastPriceChange
+      if (!Array.isArray(change?.changes) || !change.changes.length) return null
+      const byId = new Map(items.map(item => [item.id, item]))
+      const rows = change.changes.filter(row => byId.has(row.id))
+      if (!rows.length) return null
+      const time = value => slotText(t, value, info.nowLocal)
+      return h('details', { className: 'vq-insights vq-price-changes' },
+        h('summary', null, h(IconChevron, { size: 15, className: 'vq-chev' }),
+          t.changedSeats(rows.length), h('span', { className: 'vq-hero-date' }, time(change.atLocal))),
+        h('ul', null, rows.map(row => {
+          const task = byId.get(row.id)
+          return h('li', { key: row.id },
+            h('strong', null, task.editTitle || labelOf(task.title) || shortTaskId(row.id)),
+            h('span', { className: row.toLocal ? 'vq-mono' : 'vq-warning' },
+              time(row.fromLocal), row.toLocal ? ' → ' + time(row.toLocal) : ' · ' + t.unchangedSeat))
+        })))
+    }
+
     /** `session-abc123…` → `abc123` — the identifying part, not the prefix. */
     function shortSessionId(id) {
       if (typeof id !== 'string' || id === '') return ''
@@ -1649,7 +1930,7 @@ window.__ModuleLoader__.load({
     }
 
     function describeSkip(t, reason) {
-      return (reason && t.reasons[reason]) || String(reason || '')
+      return (reason && (t.reasons[reason] || t.errors[reason])) || String(reason || '')
     }
 
     function copyFor(ctx) {
@@ -1686,10 +1967,13 @@ window.__ModuleLoader__.load({
             } else if (state?.pendingChoices && 'choices' in part) {
               state = { ...state, choices: part.choices, pendingChoices: false }
             } else if (state?.pendingCosts && part.costs) {
-              const { budget, estimate, receipts, unavailable } = part.costs
+              const { budget, estimate, receipts, unavailable, folders } = part.costs
               const byId = new Map(receipts)
-              const items = byId.size ? state.queue.items.map(item => byId.has(item.id)
-                ? { ...item, receipt: byId.get(item.id) } : item) : state.queue.items
+              const paths = new Map(folders)
+              const items = byId.size || paths.size ? state.queue.items.map(item => {
+                if (!byId.has(item.id) && !paths.has(item.id)) return item
+                return { ...item, cwd: paths.get(item.id) || item.cwd, receipt: byId.get(item.id) || item.receipt }
+              }) : state.queue.items
               state = {
                 ...state, pendingCosts: false,
                 window: { ...state.window, budget },
@@ -1717,7 +2001,7 @@ window.__ModuleLoader__.load({
       const { timeoutMs, onPartial, ...rest } = init || {}
       const options = { credentials: 'same-origin', ...rest }
       if (onPartial && typeof TextDecoder === 'function' && typeof ReadableStream === 'function') {
-        options.headers = { accept: 'application/x-ndjson, application/json' }
+        options.headers = { ...options.headers, accept: 'application/x-ndjson, application/json' }
       }
       if (options.body !== undefined && options.headers === undefined) {
         options.headers = { 'content-type': 'application/json' }
@@ -1879,6 +2163,7 @@ window.__ModuleLoader__.load({
     ])
     const IconFolder = icon(['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18'])
     const IconLayers = icon(['m12 3 10 5-10 5L2 8l10-5ZM2.5 12l9.5 5 9.5-5M2.5 16l9.5 5 9.5-5'])
+    const IconThought = icon(['M9 18c0-3-4-4-4-9a7 7 0 1 1 14 0c0 5-4 6-4 9M9 18h6m-5 3h4M9.5 10l2.5 2.5 2.5-2.5M12 12.5V18'])
     const IconModel = icon(['m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5'])
     const IconShield = icon(['M12 2.5 4 6v5c0 4.8 3.2 8.4 8 10.5 4.8-2.1 8-5.7 8-10.5V6l-8-3.5Z', 'm8.8 11.7 2.2 2.2 4.3-4.5'])
     const IconInfo = icon(['M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', 'M12 11v5M12 7.5v.2'])
@@ -1904,6 +2189,7 @@ window.__ModuleLoader__.load({
       'M19.5 4.5 11 13',
       'M18.5 14.5v4.2a.8.8 0 0 1-.8.8H5.3a.8.8 0 0 1-.8-.8V6.3a.8.8 0 0 1 .8-.8h4.2',
     ])
+    const IconEdit = icon(['m15 5 4 4-11 11H4v-4L15 5Z', 'm15 5 2-2a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3l-2 2'])
     const IconSliders = icon(['M4.5 8.5h9M17.5 8.5h2M4.5 15.5h2M10.5 15.5h9', 'M15.5 6.2v4.6M8.5 13.2v4.6'])
     const IconRepair = icon(['M4.5 12a7.5 7.5 0 0 1 12.8-5.3M19.5 12a7.5 7.5 0 0 1-12.8 5.3', 'M17.5 3.5v3.6h-3.6M6.5 20.5v-3.6h3.6'])
     const IconEraser = icon(['M6.5 17.5h12', 'M9.2 15.3 4.8 11l7.6-7.6 4.4 4.4-7.6 7.5Z'])
@@ -1944,11 +2230,40 @@ window.__ModuleLoader__.load({
         props.children)
     }
 
+    // A schedule can end as soon as the Host accepts the message. The
+    // independent session receipt never claims that a user's goal succeeded.
+    function taskActivity(item, pendingCosts, now) {
+      const sent = Boolean(item.delivery || item.lastDelivery)
+      if (item.status !== 'ended') {
+        if (sent) return { kind: 'review', reason: 'manual' }
+        if (item.executionActive) return { kind: 'running' }
+        if (item.verifyBeforeResume) return { kind: 'review', reason: 'verify' }
+        if (item.status === 'active' && now - Date.parse(item.scheduledAt) >= 60000) {
+          return { kind: 'review', reason: 'overdue' }
+        }
+        return null
+      }
+      if (item.executionActive || item.receipt?.state === 'running') return { kind: 'running' }
+      if (!sent) return { kind: 'review', reason: 'missing' }
+      if (pendingCosts && !item.receipt) return { kind: 'loading' }
+      const kind = item.receipt?.state
+      if (kind === 'pending' || kind === 'done') return { kind, reason: kind }
+      const age = now - Date.parse(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt)
+      if (age >= 0 && age < 60_000) return { kind: 'pending', reason: 'syncing' }
+      return { kind: 'review', reason: 'unknown' }
+    }
+
     function StatusTag(props) {
-      const status = props.status
-      const tone = status === 'ended' ? 'mint' : status === 'paused' ? 'muted' : 'amber'
-      const label = status === 'ended' ? props.t.statusEnded : status === 'paused' ? props.t.statusPaused : props.t.statusActive
-      return h('span', { key: status, className: `vq-tag vq-tag--${tone}` }, h('span', { className: 'vq-dot' }), label)
+      const { status, activity, t } = props
+      const tone = activity === 'running' ? 'mint' : activity === 'review' ? 'amber'
+        : activity || status === 'paused' ? 'muted' : 'amber'
+      const label = (activity === 'review' && t.reviewReasons[props.reason]) ||
+        t.activity[activity] || (status === 'paused' ? t.statusPaused : t.statusActive)
+      const note = t.receiptNote[props.reason]
+      return h('span', {
+        key: status, className: `vq-tag vq-tag--${tone}`, title: note,
+        'aria-label': activity === 'review' ? t.activity.review + ' · ' + label : undefined,
+      }, h('span', { className: 'vq-dot' }), label)
     }
 
     function Field(props) {
@@ -2187,6 +2502,46 @@ window.__ModuleLoader__.load({
             : option(row))))
     }
 
+    function effortName(t, value, route) {
+      if (!value) return ''
+      const known = t.effortNames[value]
+      if (typeof known === 'string') return known
+      return route?.efforts?.find(option => option.id === value)?.name || value
+    }
+
+    function EffortPicker(props) {
+      const { t, modelOptions, model, effort, defaults, onEffort, busy } = props
+      const label = model || defaults?.model || props.hostModel
+      const route = modelOptions.find(entry => entry.value === label)
+      const options = Array.isArray(route?.efforts) ? route.efforts : []
+      const inherited = !model && !defaults?.model ? props.hostEffort : null
+      const fallback = effortName(t, inherited || route?.defaultEffort, route)
+      const missing = effort && !options.some(option => option.id === effort)
+      const changed = label !== (defaults?.model || '') || effort !== (defaults?.reasoningEffort || '')
+      const local = props.localOnly
+      const action = (reset, text) => h('button', {
+        type: 'button', className: 'vq-default-action', disabled: busy,
+        title: local ? t.localScope : t.defaultScope, onClick: () => props.onSaveDefault(reset),
+      }, h(reset ? IconRefresh : IconTick, { size: 13 }), text)
+      const choice = (value, text) => h('button', {
+        key: 'effort:' + value, type: 'button', className: 'vq-effort-option', disabled: busy,
+        'aria-pressed': value === effort ? 'true' : 'false',
+        onClick: () => onEffort(value, label),
+      }, text)
+      return h('div', { className: 'vq-effort' },
+        h('div', { className: 'vq-effort-head' },
+          h('span', null, h(IconThought, { size: 15 }), t.effortLabel),
+          props.onSaveDefault ? h('div', { className: 'vq-model-actions' },
+            props.hasSavedDefault ? action(true, local ? t.clearLocalDefault : t.clearModelDefault) : null,
+            !missing && route && changed ? action(false, local ? t.saveLocalDefault : t.saveModelDefault) : null) : null),
+        options.length || missing ? h('div', {
+          className: 'vq-effort-options', role: 'group', 'aria-label': t.effortLabel,
+        }, choice('', t.effortAuto(fallback)), options.map(option => choice(option.id, effortName(t, option.id, route)))) :
+          h('span', { className: 'vq-effort-note' }, label ? t.effortUnavailable : t.effortPick),
+        missing ? h('span', { className: 'vq-effort-note', role: 'alert' },
+          effortName(t, effort, route) + ' · ' + t.effortLost) : null)
+    }
+
     function IdentityFields(props) {
       const { t, model, permission, modelOptions, permissionOptions, onModel, onPermission } = props
       const inherit = label => ({ value: '', name: label ? t.configuredChoice(label) : t.followHost })
@@ -2198,7 +2553,8 @@ window.__ModuleLoader__.load({
         h(Select, {
           kind: 'permission', label: t.permissionLabel, value: permission, onChange: onPermission,
           options: [inherit(permissionText(t, props.defaults?.permission)), ...permissionChoices(t, permissionOptions)], fallback: permissionText(t, permission),
-        }))
+        }),
+        h(EffortPicker, props))
     }
 
     function FieldHint({ children }) {
@@ -2644,13 +3000,144 @@ window.__ModuleLoader__.load({
       return raw ? `#${raw.slice(-4)}` : ''
     }
 
+    // Compare explicit directories lexically. Drive and UNC paths are
+    // case-insensitive. Different POSIX paths, parent directories and unknown
+    // defaults do not imply a shared workspace.
+    function folderKey(value) {
+      if (typeof value !== 'string' || !value) return ''
+      const windows = /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(value)
+      if (!windows && !value.startsWith('/')) return ''
+      const path = windows ? value.replaceAll('\\', '/').toLowerCase() : value
+      const root = path.startsWith('//') ? '//' : path.startsWith('/') ? '/' : path.slice(0, 3)
+      const parts = path.slice(root.length).split('/').filter(part => part && part !== '.')
+      if (parts.includes('..') || (root === '//' && parts.length < 2)) return ''
+      return root + parts.join('/')
+    }
+
+    function workspaceGroups(items, defaultPath, workspaces) {
+      const directories = new Map(workspaces.map(workspace => [workspace.id, workspace.directories]))
+      const groups = new Map()
+      const active = new Map()
+      const keys = (cwd, id) => {
+        const roots = directories.get(id)
+        const paths = Array.isArray(roots) ? [cwd, ...roots] : [cwd]
+        return [...new Set(paths.map(folderKey).filter(Boolean))]
+      }
+      for (const item of items) {
+        if (item.status !== 'active' && !item.executionActive &&
+            !['running', 'pending'].includes(item.receipt?.state)) continue
+        const paths = keys(item.cwd || (item.usesHostDirectory ? defaultPath : ''), item.workspaceId)
+        if (!paths.length) continue
+        active.set(item.id, paths)
+        for (const key of paths) {
+          if (!groups.has(key)) groups.set(key, [])
+          groups.get(key).push(item)
+        }
+      }
+      // Two projects can share several roots. Count the other task once.
+      const merge = paths => paths.length === 1 ? groups.get(paths[0])
+        : [...new Set(paths.flatMap(path => groups.get(path) || []))]
+      const byId = new Map()
+      for (const [id, paths] of active) byId.set(id, merge(paths))
+      return { byId, forSelection: (cwd, id) => merge(keys(cwd, id)) }
+    }
+
+    function WorkspaceNotice({ t, group, ownId, labelOf }) {
+      const peer = group?.[0]?.id === ownId ? group?.[1] : group?.[0]
+      if (!peer) return null
+      const count = group.length - (ownId ? 1 : 0)
+      const name = peer.editTitle || labelOf(peer.title) || shortTaskId(peer.id)
+      return h('p', { className: 'vq-overlap', role: 'note' }, h(IconFolder, { size: 15 }),
+        h('span', null, t.overlap(count, name)))
+    }
+
+    function ReportLink({ t }) {
+      return h('a', {
+        className: 'vq-btn vq-btn--ghost vq-report', href: REPORT_URL,
+        target: '_blank', rel: 'noopener noreferrer', title: t.reportHint,
+      }, h(IconReport), t.report)
+    }
+
+    const REPORT_CODES = new Set([
+      'edit_conflict', 'edit_unconfirmed', 'schedule_failed', 'pin_failed', 'identity_unconfirmed',
+      'start_collision', 'quote_changed', 'budget_day_change', 'confirmation_required',
+      'verify_delivery', 'history_uncertain', 'pricing_changed', 'budget_unavailable', 'budget_exceeded',
+      'queue_full', 'capacity_exceeded', 'no_valley_window', 'not_found', 'invalid_input', 'request_failed',
+    ])
+
+    // Explicit, bounded fields only. Never serialize the schedule, receipt, raw
+    // error, identity or folder. The feedback link remains entirely static.
+    function diagnosticText(item, activity, info, failure) {
+      const pick = (value, allowed) => allowed.includes(value) ? value : 'unknown'
+      const utc = value => {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return 'unknown'
+        const ms = Date.parse(value)
+        return Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown'
+      }
+      const version = REPORT_URL.split('plugin-version=')[1]
+      const origin = pick(info?.hoursOrigin, ['auto', 'fallback', 'config'])
+      return [
+        'dsh-valley-queue@' + version,
+        'schedule=' + pick(item.status, ['active', 'paused', 'ended']),
+        'scheduled_utc=' + utc(item.scheduledAt),
+        'delivery_utc=' + utc(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt),
+        'session=' + (item.executionActive ? 'running' : activity?.kind === 'loading' ? 'loading'
+          : pick(item.receipt?.state, ['running', 'pending', 'done'])),
+        'price_source=' + origin,
+        origin === 'fallback' && 'fallback=' + pick(info?.fallbackReason, ['meter_missing', 'read_failed', 'invalid_policy']),
+        activity?.kind === 'review' && 'review=' + pick(activity.reason, ['manual', 'overdue', 'missing', 'verify']),
+        REPORT_CODES.has(failure) && 'last_error=' + failure,
+      ].filter(Boolean).join('\n')
+    }
+
+    function DiagnosticPanel({ t, text }) {
+      const field = useRef(null)
+      const [result, setResult] = useState(null)
+      const copy = async () => {
+        try {
+          await window.navigator.clipboard.writeText(text)
+          setResult({ text, message: t.copied })
+        } catch {
+          field.current?.focus()
+          field.current?.select()
+          setResult({ text, message: t.copyManually })
+        }
+      }
+      return h('section', { className: 'vq-diagnostic', 'aria-label': t.diagnostic },
+        h('p', null, t.sharingHint),
+        h('textarea', {
+          ref: field, className: 'vq-input vq-mono', 'aria-label': t.diagnostic, rows: text.split('\n').length,
+          value: text, readOnly: true, spellCheck: false, onFocus: event => event.target.select(),
+        }),
+        h('div', { className: 'vq-detail-actions' },
+          h(Button, { variant: 'ghost', onClick: copy }, t.copySummary),
+          h(ReportLink, { t }),
+          h('span', { role: 'status' }, result?.text === text ? result.message : '')))
+    }
+
+    function advanceQuestion(t, plan, nowLocal, symbol, currency) {
+      const limit = plan.dailyBudgetUsd > 0
+        ? t.advanceRemaining(symbol + money(plan.remainingUsd, currency)) : t.advanceNoBudget
+      return [t.replaceStart(slotText(t, plan.fromLocal, nowLocal), plan.delaySeconds),
+        t.advancePrices[plan.price], limit]
+    }
+
     function TaskRow(props) {
-      const { t, item, nowLocal, curSymbol, currency } = props
+      const { t, item, nowLocal, curSymbol, currency, activity } = props
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
-      const sessionId = delivery?.targetSessionId ?? item?.sessionId ?? ''
-      const title = props.labelOf(item?.title) || props.labelOf(item?.prompt) || '—'
+      const sessionId = delivery?.targetSessionId || item?.lastDelivery?.targetSessionId || item?.sessionId || ''
+      const title = item?.editTitle || props.labelOf(item?.title) || props.labelOf(item?.prompt) || '—'
+      const canFlip = !item.lastDelivery && !delivery && !item.executionActive && !item.verifyBeforeResume &&
+        (status === 'active' || status === 'paused')
+      const editable = canFlip && activity?.reason !== 'overdue'
+      const canRequeue = item.canRequeue && (activity?.reason === 'verify' || activity?.reason === 'missing')
+      const requeuing = canRequeue && props.timingAction?.kind === 'requeue'
+      const canAdvance = Boolean(editable && status === 'active' && item.canAdvance && item.updatedAt)
+      const advancing = canAdvance && props.timingAction?.kind === 'advance'
+      const plan = advancing && props.timingAction?.plan
+      const overlap = props.workspaceGroup?.length > 1
       const expanded = props.expanded
       const confirming = props.confirming
       const paused = status === 'paused'
@@ -2658,7 +3145,7 @@ window.__ModuleLoader__.load({
 
       let when = ''
       if (ended) when = delivery?.deliveredAtLocal ? slotText(t, delivery.deliveredAtLocal, nowLocal) : t.neverDelivered
-      else if (paused) when = t.pausedNote
+      else if (paused && !item.verifyBeforeResume) when = t.pausedNote
       else when = slotText(t, item?.scheduledAtLocal, nowLocal)
 
       let cost = ''
@@ -2671,11 +3158,18 @@ window.__ModuleLoader__.load({
 
       const meta = []
       if (expanded) {
-        if (item?.cwd) meta.push({ key: 'cwd', icon: IconFolder, k: t.cwdLabel, v: item.cwd, mono: true })
+        if (item?.cwd || item.workspaceTitle || item.workspaceMissing) meta.push({
+          key: 'cwd', icon: IconFolder, k: t.cwdLabel, mono: !item.workspaceTitle,
+          v: item.workspaceMissing ? t.workspaceMissing : [item.workspaceTitle, item.cwd].filter(Boolean).join(' · '),
+        })
         if (item?.agentPreset) meta.push({ key: 'preset', icon: IconLayers, k: t.presetLabel, v: item.agentPreset, mono: true })
         // The stored selection is a route key; the row says which model it is and
         // which supplier serves it instead of pasting the key.
         if (item?.model) meta.push({ key: 'model', icon: IconModel, k: t.modelLabel, v: modelText(t, item.model), mono: false })
+        if (item?.reasoningEffort) meta.push({
+          key: 'effort', icon: IconThought, k: t.effortLabel,
+          v: effortName(t, item.reasoningEffort, props.modelOptions.find(entry => entry.value === item.model)),
+        })
         if (item?.permission) meta.push({ key: 'permission', icon: IconShield, k: t.permissionLabel, v: permissionText(t, item.permission), mono: false })
         if (item?.scheduledAtLocal) meta.push({ key: 'scheduled', icon: IconClock, k: t.scheduledLabel, v: slotText(t, item.scheduledAtLocal, nowLocal), mono: true })
         if (ended) {
@@ -2684,11 +3178,10 @@ window.__ModuleLoader__.load({
           if (sessionId) meta.push({ key: 'session', icon: IconExternal, k: t.sessionLabel, v: shortSessionId(sessionId), mono: true })
         }
         if (cost) meta.push({ key: 'cost', icon: IconBars, k: ended ? t.costLabel : t.estimateLabel, v: cost, mono: true, compact: !ended })
-        if (props.failure) meta.push({ key: 'failure', icon: IconInfo, k: t.colStatus, v: props.failure })
       }
 
       const actions = [
-        !ended ? h(LinkButton, {
+        canFlip ? h(LinkButton, {
           key: 'flip', disabled: props.busy,
           icon: paused ? IconPlay : IconPause,
           className: paused ? 'vq-resume' : 'vq-pause',
@@ -2708,13 +3201,14 @@ window.__ModuleLoader__.load({
       },
         h('button', {
           type: 'button', className: 'vq-task', 'aria-expanded': expanded,
-          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title,
+          'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + title + (overlap ? ' · ' + t.overlapTag : ''),
           title, onClick: props.onToggle,
         }, h(IconChevron, { className: 'vq-chev' }),
         h('span', { className: 'vq-tname' }, title),
+        overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null,
         h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
         h('div', { className: 'vq-cell vq-mono vq-k-time' }, when),
-        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status })),
+        h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status, activity: activity?.kind, reason: activity?.reason })),
         h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost' }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, actions),
         confirming ? h(ConfirmAction, {
@@ -2730,17 +3224,54 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'vq-k' }, entry.icon ? h(entry.icon, { size: 14 }) : null, entry.k),
                 h('span', { className: `vq-v${entry.mono ? ' vq-mono' : ''}` }, entry.v))))
               : null,
+            overlap ? h(WorkspaceNotice, { t, group: props.workspaceGroup, ownId: item.id, labelOf: props.labelOf }) : null,
+            activity?.reason ? h('p', {
+              className: 'vq-receipt-note', 'data-review': activity.kind === 'review',
+            }, h(IconInfo, { size: 14 }), t.receiptNote[activity.reason]) : null,
+            !canRequeue && ['verify', 'missing'].includes(activity?.reason)
+              ? h('p', { className: 'vq-receipt-note' }, t.checkAtHost) : null,
             h('div', { className: 'vq-detail-actions' },
               sessionId
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
-              !ended
-                ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
-                : null),
-            props.retaskOpen
+              canAdvance
+                ? h(Button, {
+                  variant: 'ghost', icon: IconPlay, disabled: props.busy || props.stale,
+                  'aria-expanded': Boolean(advancing),
+                  onClick: advancing ? props.onDismiss : event => props.onTiming(event, 'advance'),
+                }, t.advance) : null,
+              canRequeue
+                ? h(Button, {
+                  variant: 'ghost', icon: IconRepair, disabled: props.busy || props.stale,
+                  'aria-expanded': Boolean(requeuing),
+                  onClick: requeuing ? props.onDismiss : event => props.onTiming(event, 'requeue'),
+                }, t.requeue) : null,
+              editable
+                ? h(Button, { variant: 'ghost', icon: IconEdit, disabled: props.busy, onClick: props.onEditText }, t.editText)
+                : null,
+              editable
+                ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
+                : null,
+              h(Button, {
+                icon: IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
+                onClick: props.showDiagnostic ? props.onDismiss : props.onDiagnostic,
+              }, t.diagnostic)),
+            props.showDiagnostic ? h(DiagnosticPanel, {
+              t, text: diagnosticText(item, activity, props.info, props.failure),
+            }) : null,
+            advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
+            requeuing || plan ? h(ConfirmAction, {
+              t, busy: props.busy || props.stale,
+              question: plan ? advanceQuestion(t, plan, nowLocal, curSymbol, currency) : t.requeueQuestion,
+              label: plan ? t.advanceAccept : t.requeueAccept, icon: plan ? IconPlay : IconRepair,
+              onCancel: props.onDismiss, onConfirm: props.onConfirmTiming,
+            }) : null,
+            editable && props.retaskOpen
               ? h('div', { className: 'vq-retask' },
                 h(IdentityFields, {
                   t, model: props.draftModel, permission: props.draftPermission,
+                  hostModel: props.hostModel, hostEffort: props.hostEffort, busy: props.busy,
+                  effort: props.draftEffort, onEffort: props.onDraftEffort,
                   modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
                   onModel: props.onDraftModel, onPermission: props.onDraftPermission,
                 }),
@@ -2759,17 +3290,20 @@ window.__ModuleLoader__.load({
       cancel()
     }
 
-    function ConfirmAction({ t, question, label, busy, onCancel, onConfirm }) {
+    function ConfirmAction({ t, question, label, icon, busy, onCancel, onConfirm }) {
+      const message = Array.isArray(question) ? question.join(' ') : question
       return h('div', {
-        className: 'vq-editor vq-confirm', role: 'group', 'aria-label': question,
+        className: 'vq-editor vq-confirm' + (icon ? ' vq-timing' : ''), role: 'group', 'aria-label': message,
         onKeyDown: event => { if (!busy) onEscape(event, onCancel) },
       },
         h('div', { className: 'vq-editor-title' },
-          h('span', { className: 'vq-glyph' }, h(IconTrash, { size: 17 })),
-          h('span', null, question)),
+          h('span', { className: 'vq-glyph' }, h(icon || IconTrash, { size: 17 })),
+          Array.isArray(question)
+            ? h('div', null, h('strong', null, question[0]), h('small', null, question[1]), h('small', null, question[2]))
+            : h('span', null, message)),
         h('div', { className: 'vq-editor-actions' },
           h(Button, { autoFocus: true, variant: 'ghost', onClick: onCancel, disabled: busy }, t.cancel),
-          h(Button, { variant: 'danger', onClick: onConfirm, disabled: busy }, label)))
+          h(Button, { variant: icon ? 'primary' : 'danger', onClick: onConfirm, disabled: busy }, label)))
     }
 
     function validPreviewCount(value) {
@@ -2835,7 +3369,18 @@ window.__ModuleLoader__.load({
     function QueueTable(props) {
       const { t, items, counts, tab, endedOpen, curSymbol, currency } = props
       const { live, ended } = props
-      const shown = tab === 'ended' ? ended : live
+      const states = new Map()
+      const totals = { review: 0, running: 0, pending: 0, done: 0 }
+      for (const item of items) {
+        const state = taskActivity(item, props.pendingCosts, props.hostNow)
+        if (!state) continue
+        states.set(item.id, state)
+        if (state.kind !== 'loading') totals[state.kind]++
+      }
+      const filters = Object.entries(totals).filter(([, n]) => n > 0)
+      const filter = totals[props.activityFilter] ? props.activityFilter : ''
+      const shown = filter ? items.filter(item => states.get(item.id)?.kind === filter)
+        : tab === 'ended' ? ended : live
       const emptyKind = tab === 'ended' ? 'ended' : tab === 'live' ? 'live' : 'all'
       const showEmpty = tab === 'ended' ? ended.length === 0 : tab === 'live' ? live.length === 0 : items.length === 0
       const tabs = [
@@ -2853,16 +3398,27 @@ window.__ModuleLoader__.load({
         estimatePerTask: props.estimatePerTask,
         curSymbol: props.curSymbol,
         currency: props.currency,
+        activity: states.get(item.id),
+        workspaceGroup: props.folderGroups.byId.get(item.id),
         isNew: props.newIds.has(item.id),
         pendingChoices: props.pendingChoices,
         expanded: props.expandedId === item.id,
         confirming: Boolean(props.confirmingId) && props.confirmingId === item.id,
         retaskOpen: props.retaskId === item.id,
-        draftModel: props.draftModel,
+        stale: props.stale,
+        timingAction: props.timingAction?.id === item.id ? props.timingAction : null,
+        onTiming: (event, kind) => props.onTiming(event, kind, item),
+        onConfirmTiming: props.onConfirmTiming,
+        onDismiss: props.onDismiss,
+        draftModel: props.draftModel, hostModel: props.hostModel, hostEffort: props.hostEffort,
+        draftEffort: props.draftEffort, onDraftEffort: props.onDraftEffort,
         draftPermission: props.draftPermission,
         modelOptions: props.modelOptions,
         permissionOptions: props.permissionOptions,
-        failure: props.failures?.[item.id],
+        info: props.info,
+        failure: props.lastIssue?.id === item.id ? props.lastIssue.code : null,
+        showDiagnostic: props.diagnosticId === item.id,
+        onDiagnostic: event => props.onDiagnostic(event, item.id),
         onToggle: () => props.onToggleDetail(item.id),
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
@@ -2871,6 +3427,7 @@ window.__ModuleLoader__.load({
         onAskCancelBack: props.onAskCancelBack,
         onConfirmCancel: () => props.onCancel(item.id),
         onOpenSession: props.onOpenSession,
+        onEditText: event => props.onEditText(item, event),
         onRetask: () => props.onRetask(item.id),
         onDraftModel: props.onDraftModel,
         onDraftPermission: props.onDraftPermission,
@@ -2890,6 +3447,18 @@ window.__ModuleLoader__.load({
               'aria-selected': tab === entry.key ? 'true' : 'false',
               onClick: () => props.onTab(entry.key),
             }, entry.label, h('span', { className: 'vq-c' }, String(entry.count)))))),
+        filters.length ? h('div', {
+          className: 'vq-activity', role: 'group', 'aria-label': t.activityLabel, 'aria-live': 'polite',
+        },
+          filters.map(([kind, n]) => h('button', {
+            type: 'button', key: kind, className: 'vq-state', 'data-state': kind,
+            'aria-pressed': filter === kind ? 'true' : 'false',
+            title: kind === 'review' ? t.reviewHint : undefined,
+            onClick: () => props.onFilter(filter === kind ? '' : kind),
+          }, h('span', { className: 'vq-dot', 'aria-hidden': 'true' }), t.activity[kind], h('strong', null, String(n)))),
+          filter ? h(LinkButton, { icon: IconClose, onClick: () => props.onFilter('') }, t.activityClear) : null) : null,
+        filter === 'review' ? h('p', { className: 'vq-receipt-note', 'data-review': true },
+          h(IconInfo, { size: 14 }), t.reviewHint) : null,
         h('div', { className: 'vq-table', role: 'table' },
           h('div', { className: 'vq-trow vq-thead', role: 'row' },
             h('span', { role: 'columnheader' }, t.colTask),
@@ -2900,7 +3469,7 @@ window.__ModuleLoader__.load({
           showEmpty
             ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd })
             : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(rowFor)),
-          tab === 'all' && ended.length > 0
+          !filter && tab === 'all' && ended.length > 0
             ? h('div', null,
               h('button', {
                 type: 'button',
@@ -2919,11 +3488,12 @@ window.__ModuleLoader__.load({
             : null),
         h('div', { className: 'vq-queue-foot' },
           h('div', { className: 'vq-foot-side' },
-            h('span', { className: 'vq-sync-status', 'data-failed': props.stale },
+            h('span', { className: 'vq-sync-status', 'data-failed': props.stale,
+              title: props.stale ? undefined : t.refreshRate(props.pollSeconds) },
               h('span', { className: 'vq-dot' }), props.stale ? t.syncFailed : t.footConnected),
             h('span', { className: 'vq-sync' }, t.footSync(props.lastSync || '--:--:--'))),
           h('div', { className: 'vq-foot-tools' },
-            h(LinkButton, { icon: IconRepair, onClick: props.onRepair, disabled: props.busy }, t.repair),
+            h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
             h(LinkButton, {
               icon: IconClock, onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen,
             }, t.preview),
@@ -2947,8 +3517,9 @@ window.__ModuleLoader__.load({
       return event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229
     }
 
-    function AddDialog(props) {
-      const { t } = props
+    function TaskDialog(props) {
+      const { t, editing } = props
+      const titleLimit = editing?.titleLimit ?? 80
       const dialog = useRef(null)
       useEffect(() => {
         if (props.open && props.promptInvalid) dialog.current?.querySelector('#vq-task-prompt')?.focus()
@@ -2978,17 +3549,37 @@ window.__ModuleLoader__.load({
       const workspaceOptions = [{
         value: '', name: props.defaults?.cwd ? t.configuredFolder : t.workspaceFollowHost, detail: defaultPath,
       }]
+      let selected = ''
+      let selectedWorkspace
+      const titles = new Map()
+      for (const entry of workspaces) {
+        const key = JSON.stringify([entry?.title, entry?.path])
+        titles.set(key, (titles.get(key) || 0) + 1)
+      }
       for (const entry of workspaces) {
         const path = typeof entry?.path === 'string' ? entry.path : ''
         if (!path) continue
-        const name = typeof entry?.title === 'string' && entry.title !== '' ? entry.title : path
-        workspaceOptions.push({ value: path, name, detail: path })
+        const modern = entry.id && Array.isArray(entry.directories)
+        const value = modern ? 'workspace:' + entry.id : path
+        const title = typeof entry.title === 'string' && entry.title ? entry.title : path
+        const duplicate = titles.get(JSON.stringify([entry.title, path])) > 1
+        const name = duplicate && entry.id ? title + ' · ' + entry.id.slice(-8) : title
+        const detail = modern && entry.directories.length > 1 ? entry.directories.join(' · ') : path
+        workspaceOptions.push({ value, name, detail, entry })
+        if (path === props.cwd && (!props.workspaceId || entry.id === props.workspaceId)) {
+          selected = value
+          selectedWorkspace = entry
+        }
       }
-      // A directory can still be selected while the Host refreshes its list.
-      if (props.cwd && !workspaceOptions.some(option => option.value === props.cwd)) {
-        workspaceOptions.push({ value: props.cwd, name: props.cwd })
+      // If the registry changes while a draft is open, leave the old
+      // selection visible without transferring it to another project.
+      if (props.cwd && !selected) {
+        selected = 'unavailable:' + (props.workspaceId || props.cwd)
+        workspaceOptions.push({ value: selected, name: t.workspaceUnavailable, detail: props.cwd })
       }
-      const cwdHint = props.cwd ? t.workspacePathLine(props.cwd) : defaultPath
+      const roots = selectedWorkspace?.directories
+      const cwdHint = roots?.length > 1 ? t.workspaceRoots(props.cwd, roots.length)
+        : props.cwd ? t.workspacePathLine(props.cwd) : defaultPath
       const workspaceNote = props.cwd || defaultPath ? ''
         : workspaceOptions.length === 1 ? t.workspaceEmptyHint : t.panelInheritHint
       const configuredPin = props.defaults?.model || props.defaults?.permission
@@ -3001,6 +3592,7 @@ window.__ModuleLoader__.load({
         : modelText(t, modelRef)
       const selection = [
         modelLabel,
+        props.effort ? t.effortSummary(effortName(t, props.effort, model)) : '',
         permissionText(t, permissionRef, permission?.name),
       ].filter(Boolean).join(' · ') || t.followHost
       const onKeyDown = event => {
@@ -3041,11 +3633,15 @@ window.__ModuleLoader__.load({
         },
           h('header', { className: 'vq-dialog-head' },
             h(props.backdrop, { id: 'vq-dialog-tide' }),
-            h('h2', { id: 'vq-dialog-title' }, h(IconQueue, { size: 21 }), t.dialogTitle),
-            h('p', { id: 'vq-dialog-sub' }, props.queueFull ? t.errors.queue_full : props.nextSlotText ? t.dialogSub : t.nextSlotLineNone),
+            h('h2', { id: 'vq-dialog-title' }, h(editing ? IconEdit : IconQueue, { size: 21 }), editing ? t.editText : t.dialogTitle),
+            h('p', { id: 'vq-dialog-sub' }, editing ? t.editHint : props.queueFull ? t.errors.queue_full
+              : !props.nextSlotText ? t.nextSlotLineNone
+                : props.info?.hoursOrigin ? h(TaskPricing, { t, info: props.info, holiday: props.holiday }) : t.dialogSub),
             h('dl', { className: 'vq-plan' },
               h('div', null, h('dt', null, t.plannedStart), h('dd', null, props.nextSlotText || '—')),
-              h('div', null, h('dt', null, t.taskEstimate), h('dd', null, props.estimatePerTask || '—'))),
+              editing
+                ? h('div', null, h('dt', null, t.colStatus), h('dd', null, editing.status === 'paused' ? t.keepPaused : t.editOnly))
+                : h('div', null, h('dt', null, t.taskEstimate), h('dd', null, props.estimatePerTask || '—'))),
             h('button', {
               type: 'button',
               className: 'vq-dialog-close',
@@ -3056,14 +3652,14 @@ window.__ModuleLoader__.load({
             h('div', { className: 'vq-composer' },
               h(Field, {
                 label: h('span', { className: 'vq-editor-label' }, t.nameLabel,
-                  h('small', { 'aria-hidden': 'true' }, props.title.length + ' / 80')),
+                  h('small', { 'aria-hidden': 'true' }, props.title.length + ' / ' + titleLimit)),
               },
                 h('input', {
                   className: 'vq-input',
-                  id: 'vq-task-name',
+                  id: 'vq-task-name', readOnly: Boolean(editing && props.busy),
                   value: props.title,
                   placeholder: t.namePlaceholder,
-                  maxLength: 80,
+                  maxLength: titleLimit,
                   onInput: event => props.onTitle(event.target.value),
                   onChange: event => props.onTitle(event.target.value),
                   onKeyDown: event => {
@@ -3080,7 +3676,7 @@ window.__ModuleLoader__.load({
               },
                 h('textarea', {
                   className: 'vq-textarea',
-                  id: 'vq-task-prompt',
+                  id: 'vq-task-prompt', readOnly: Boolean(editing && props.busy),
                   value: props.prompt,
                   placeholder: t.promptPlaceholder,
                   autoFocus: true,
@@ -3095,17 +3691,23 @@ window.__ModuleLoader__.load({
                     }
                   },
                 }))),
-            h('div', { className: 'vq-workspace' },
+            editing ? null : h('div', { className: 'vq-workspace' },
               h('div', { className: 'vq-ws-title' },
                 h('span', null, t.cwdLabel),
                 props.workspaceFormOpen ? null : h(LinkButton, {
                   icon: IconPlus, onClick: props.onOpenWorkspaceForm,
                 }, t.workspaceNew)),
               h(Select, {
-                kind: 'workspace', label: t.cwdLabel, value: props.cwd, options: workspaceOptions,
-                hint: cwdHint, onChange: props.onCwd,
+                kind: 'workspace', label: t.cwdLabel, value: selected, options: workspaceOptions,
+                hint: cwdHint, onChange: value => {
+                  const entry = workspaceOptions.find(option => option.value === value)?.entry
+                  if (entry || !value) props.onCwd(entry?.path || '', entry?.id || '')
+                },
               }),
               workspaceNote && !props.workspaceFormOpen ? h(FieldHint, null, workspaceNote) : null,
+              !props.workspaceFormOpen ? h(WorkspaceNotice, {
+                t, group: props.folderGroups.forSelection(props.cwd || defaultPath, selectedWorkspace?.id), labelOf: props.labelOf,
+              }) : null,
               props.workspaceFormOpen
                 ? h('div', { className: 'vq-ws-new', role: 'group', 'aria-label': t.workspaceNew },
                   h('div', { className: 'vq-ws-heading' }, h(IconFolder, { size: 16 }), t.workspaceNew),
@@ -3143,7 +3745,7 @@ window.__ModuleLoader__.load({
                     h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: props.busy }, t.workspaceCancel),
                     h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: props.busy }, t.workspaceCreate)))
                 : null),
-            h('div', { className: 'vq-pin' },
+            editing ? null : h('div', { className: 'vq-pin' },
               h('button', {
                 type: 'button', className: 'vq-pin-toggle',
                 disabled: props.pendingChoices,
@@ -3158,6 +3760,9 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'vq-pin-fields' },
                   h(IdentityFields, {
                     t, defaults: props.defaults, model: props.model, permission: props.permission,
+                    effort: props.effort, hostModel: props.hostModel, hostEffort: props.hostEffort, busy: props.busy,
+                    onEffort: props.onEffort, onSaveDefault: props.onSaveDefault,
+                    hasSavedDefault: props.hasSavedDefault, localOnly: props.localOnly,
                     modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
                     onModel: props.onModel, onPermission: props.onPermission,
                   }),
@@ -3171,8 +3776,8 @@ window.__ModuleLoader__.load({
             h('span', { className: 'vq-left' }, props.roomText),
             h('span', { className: 'vq-right' },
               h(Button, { variant: 'ghost', onClick: props.onClose }, t.cancel),
-              h(Button, { variant: 'primary', onClick: props.onSubmit, 'aria-disabled': props.busy },
-                t.submit, h(IconArrow, { size: 16 }))))),
+              h(Button, { variant: 'primary', onClick: props.onSubmit, disabled: props.locked, 'aria-disabled': props.busy || props.locked },
+                editing ? t.editSave : t.submit, h(editing ? IconTick : IconArrow, { size: 16 }))))),
       )
     }
 
@@ -3207,6 +3812,18 @@ window.__ModuleLoader__.load({
       } catch {
         return 'dark'
       }
+    }
+
+    function readLocalModel() {
+      try {
+        const saved = JSON.parse(window.localStorage?.getItem(MODEL_DEFAULT_KEY) || 'null')
+        if (typeof saved?.model === 'string' && saved.model.includes('/') && typeof saved.reasoningEffort === 'string') {
+          return { model: saved.model, reasoningEffort: saved.reasoningEffort }
+        }
+      } catch {
+        // Unavailable local preferences cannot prevent opening the panel.
+      }
+      return null
     }
 
     function rememberPreference(key, value) {
@@ -3250,7 +3867,16 @@ window.__ModuleLoader__.load({
      */
     function pollDelay(snapshot) {
       const items = Array.isArray(snapshot?.queue?.items) ? snapshot.queue.items : []
-      if (items.some(item => item?.status === 'active')) return POLL_BUSY_MS
+      const now = Date.parse(snapshot?.window?.nowUtc)
+      if (items.some(item => {
+        if (!item) return false
+        if (item.status === 'active' || item.executionActive) return true
+        const activity = taskActivity(item, snapshot.pendingCosts, now)
+        if (['pending', 'running', 'loading'].includes(activity?.kind)) return true
+        // Recently delivered sessions can lag the schedule projection.
+        return activity?.reason === 'unknown' &&
+          now - Date.parse(item.delivery?.deliveredAt || item.lastDelivery?.deliveredAt) < 300_000
+      })) return POLL_BUSY_MS
       const hostWindow = snapshot?.window ?? null
       const seconds = hostWindow?.insideValley === true
         ? hostNumber(hostWindow?.currentValley?.secondsRemaining)
@@ -3296,7 +3922,10 @@ window.__ModuleLoader__.load({
       const [palette, setPalette] = useState(readPalette)
       const [currency, setCurrency] = useState(() => readCurrency(ctx))
       const [formOpen, setFormOpen] = useState(false)
+      const [textDraft, setTextDraft] = useState(null)
       const formTrigger = useRef(null)
+      const formPricing = useRef(null)
+      const identityVersion = useRef(undefined)
       useEffect(() => {
         if (!formOpen && formTrigger.current) {
           formTrigger.current.focus({ preventScroll: true })
@@ -3306,8 +3935,12 @@ window.__ModuleLoader__.load({
       const [title, setTitle] = useState('')
       const [prompt, setPrompt] = useState('')
       const [model, setModel] = useState('')
+      const [effort, setEffort] = useState(null)
+      const [localModel, setLocalModel] = useState(readLocalModel)
+      const savingModel = useRef(false)
       const [permission, setPermission] = useState('')
       const [cwd, setCwd] = useState('')
+      const [workspaceId, setWorkspaceId] = useState('')
       const [cwdInvalid, setCwdInvalid] = useState(false)
       const [workspaceFormOpen, setWorkspaceFormOpen] = useState(false)
       const [newWorkspacePath, setNewWorkspacePath] = useState('')
@@ -3316,19 +3949,28 @@ window.__ModuleLoader__.load({
       const [promptInvalid, setPromptInvalid] = useState(false)
 
       const [tab, setTab] = useState('all')
+      const [activityFilter, setActivityFilter] = useState('')
       const [endedOpen, setEndedOpen] = useState(false)
       const [expandedId, setExpandedId] = useState('')
       const [queueAction, setQueueAction] = useState(null)
+      const [lastIssue, setLastIssue] = useState(null)
+      const recordIssue = (id, code) => {
+        setLastIssue(previous => code
+          ? { id, code: REPORT_CODES.has(code) ? code : 'request_failed' }
+          : previous?.id === id ? null : previous)
+      }
       const [retaskId, setRetaskId] = useState('')
       const [draftModel, setDraftModel] = useState('')
+      const [draftEffort, setDraftEffort] = useState('')
       const [draftPermission, setDraftPermission] = useState('')
       const [previewCount, setPreviewCount] = useState('1')
       const [previewResult, setPreviewResult] = useState(null)
       const actionTrigger = useRef(null)
       // A row confirmation, a bulk confirmation and a preview are mutually exclusive.
-      const openAction = (event, kind, id) => {
+      const timingPending = useRef(false)
+      const openAction = (event, kind, id, details) => {
         actionTrigger.current = event?.currentTarget
-        setQueueAction({ kind, id })
+        setQueueAction({ kind, id, ...details })
         setPreviewResult(null)
       }
       const dismissAction = () => {
@@ -3363,9 +4005,14 @@ window.__ModuleLoader__.load({
         const seconds = inside
           ? hostNumber(hostWindow.currentValley.secondsRemaining)
           : hostNumber(hostWindow?.nextValley?.secondsUntilStart)
-        dueRef.current = seconds === null || seconds <= 0
-          ? { at: 0, fired: false }
-          : { at: anchor + seconds * 1000, fired: false }
+        let next = seconds !== null && seconds > 0 ? seconds * 1000 : Infinity
+        const now = Date.parse(hostWindow?.nowUtc)
+        for (const item of snapshot?.queue?.items ?? []) {
+          if (item?.status !== 'active' || item.lastDelivery || item.delivery) continue
+          const delay = Date.parse(item.scheduledAt) - now
+          if (delay > 0) next = Math.min(next, delay)
+        }
+        dueRef.current = { at: Number.isFinite(next) ? anchor + next : 0, fired: false }
       }
 
       const refresh = useCallback(options => {
@@ -3386,8 +4033,16 @@ window.__ModuleLoader__.load({
           const previous = payloadRef.current
           payloadRef.current = next
           setPayload(next)
+          if (!next.pendingCosts) {
+            const now = Date.parse(next.window.nowUtc)
+            setActivityFilter(value => value && next.queue.items.some(item =>
+              taskActivity(item, false, now)?.kind === value) ? value : '')
+          }
           // Optional data belongs to the first clock sample. A slow ledger
           // must not restart the countdown or re-open a previous confirmation.
+          // The first streamed frame may have no receipts yet. Set the
+          // next read from the final session state, even for an ended schedule.
+          pollDueRef.current = Math.max(Date.now() + 500, startedAt + pollDelay(next))
           if (published) return true
           published = true
           const added = new Set()
@@ -3400,6 +4055,11 @@ window.__ModuleLoader__.load({
           setQueueAction(action => {
             if (action?.kind === 'clear' && !next.queue.items.some(item => item?.status !== 'ended')) return null
             if (action?.kind === 'remove' && !next.queue.items.some(item => item?.id === action.id)) return null
+            if (action?.expectedUpdatedAt && !next.queue.items.some(item =>
+              item.id === action.id && item.updatedAt === action.expectedUpdatedAt &&
+              item.status === action.status && item.scheduledAt === action.scheduledAt &&
+              !item.lastDelivery && !item.executionActive && !item.delivery &&
+              (action.kind === 'advance' ? item.canAdvance : item.canRequeue))) return null
             return action
           })
           setSyncedMs(anchor)
@@ -3408,14 +4068,13 @@ window.__ModuleLoader__.load({
           setFetchError('')
           setError('')
           armDue(next, anchor)
-          // The cadence follows what was just read, not a fixed interval.
-          pollDueRef.current = Date.now() + pollDelay(next)
           return true
         }
         const read = (async () => {
           try {
             const next = await requestJson('/state', {
-              timeoutMs: STATE_TIMEOUT_MS,
+              timeoutMs: STATE_TIMEOUT_MS, cache: 'no-store',
+              ...(manual ? { headers: { 'x-valley-refresh': '1' } } : {}),
               onPartial: payloadRef.current ? null : publish,
             })
             return publish(next)
@@ -3455,6 +4114,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         const timer = setInterval(() => {
+          if (document.visibilityState === 'hidden') return
           const at = Date.now()
           setNowMs(at)
           const due = dueRef.current
@@ -3476,17 +4136,25 @@ window.__ModuleLoader__.load({
       /* A backgrounded tab throttles its timers, so coming back to it can show a
          countdown minutes out of date. Ask again the moment it is looked at. */
       useEffect(() => {
-        const wake = () => {
-          if (document.visibilityState === 'hidden') return
-          refresh()
+        // A return from the background may emit visibility, focus and
+        // pageshow in quick succession. One fresh read covers all three.
+        let lastWake = -Infinity
+        const wake = event => {
+          if (document.visibilityState === 'hidden' || (event?.type === 'pageshow' && !event.persisted)) return
+          const now = Date.now()
+          if (now >= lastWake && now - lastWake < 400) return
+          lastWake = now
+          refresh({ manual: true })
         }
         // Neither listener is assumed: the test harness runs this page against a
         // document stub that has no events at all.
         document.addEventListener?.('visibilitychange', wake)
         window.addEventListener?.('focus', wake)
+        window.addEventListener?.('pageshow', wake)
         return () => {
           document.removeEventListener?.('visibilitychange', wake)
           window.removeEventListener?.('focus', wake)
+          window.removeEventListener?.('pageshow', wake)
         }
       }, [refresh])
 
@@ -3554,13 +4222,112 @@ window.__ModuleLoader__.load({
           .catch(() => setSpinning(false))
       }
 
-      const openForm = event => {
+      const openForm = (event, item) => {
+        formPricing.current = info?.pricingKey
+        setTextDraft(item ? {
+          id: item.id, title: item.editTitle ?? labelOf(item.title), prompt: item.prompt ?? '',
+          originalTitle: item.editTitle ?? labelOf(item.title), updatedAt: item.updatedAt ?? null,
+          originalPrompt: item.prompt ?? '', titleLimit: item.titleLimit,
+          status: item.status, scheduledAtLocal: item.scheduledAtLocal,
+        } : null)
+        setRetaskId('')
         formTrigger.current = event?.currentTarget
         setQueueAction(null)
         setFormError('')
         setNotice(null)
         setFormOpen(true)
         setPromptInvalid(false)
+      }
+
+      const saveText = async () => {
+        if (busy || editChanged || !textDraft) return
+        const { id, prompt, title, originalTitle, originalPrompt, updatedAt } = textDraft
+        if (!prompt.trim()) {
+          setPromptInvalid(true)
+          return
+        }
+        if (title === originalTitle && prompt === originalPrompt) {
+          closeDialog()
+          showToast(t.retaskSame)
+          return
+        }
+        setBusy('edit')
+        setFormError('')
+        try {
+          const response = await requestJson('/retask', {
+            method: 'POST',
+            body: JSON.stringify({
+              id, expectedUpdatedAt: updatedAt,
+              ...(prompt === originalPrompt ? {} : { prompt: prompt.trim() }),
+              ...(title === originalTitle ? {} : { title: title.trim() }),
+            }),
+          })
+          const result = response?.result
+          if (!response?.ok || result?.code || result?.id !== id || typeof result.changed !== 'boolean') {
+            recordIssue(id, result?.code || 'edit_unconfirmed')
+            setFormError(t.errors[result?.code] || t.errors.edit_unconfirmed)
+            if (!result?.code || ['edit_conflict', 'ended', 'not_found', 'edit_unconfirmed'].includes(result.code)) {
+              await refresh({ manual: true })
+            }
+            return
+          }
+          setFormOpen(false)
+          setTextDraft(null)
+          recordIssue(id, null)
+          showToast(result.changed ? t.editSaved : t.retaskSame)
+          await refresh({ manual: true })
+        } catch {
+          recordIssue(id, 'edit_unconfirmed')
+          setFormError(t.errors.edit_unconfirmed)
+          await refresh({ manual: true })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const saveModelDefault = async reset => {
+        if (busy || savingModel.current) return
+        const route = reset ? '' : model || taskDefaults.model || choices?.defaultModel || ''
+        const level = reset ? '' : effectiveEffort
+        if (!reset && !route) return
+        savingModel.current = true
+        setBusy('defaults')
+        setFormError('')
+        try {
+          if (localOnly) {
+            const next = reset ? null : { model: route, reasoningEffort: level }
+            const raw = JSON.stringify(next)
+            window.localStorage.setItem(MODEL_DEFAULT_KEY, raw)
+            if (window.localStorage.getItem(MODEL_DEFAULT_KEY) !== raw) throw new Error()
+            setLocalModel(next)
+            showToast(reset ? t.localReset : t.localSaved)
+          } else {
+            const response = await requestJson('/model-default', {
+              method: 'POST', body: JSON.stringify({
+                model: route, reasoningEffort: level,
+                expectedModel: taskDefaults.model || '', expectedReasoningEffort: taskDefaults.reasoningEffort || '',
+              }),
+            })
+            if (!response?.ok || response.result?.code) {
+              setFormError(t.errors[response?.result?.code] || t.errors.defaults_save_failed)
+              await refresh({ manual: true })
+              return
+            }
+            const updated = await refresh({ manual: true })
+            if (!updated) {
+              setFormError(t.errors.defaults_check)
+              return
+            }
+            showToast(reset ? t.modelReset : t.modelSaved)
+          }
+          setModel('')
+          setEffort(null)
+        } catch {
+          setFormError(localOnly ? t.errors.defaults_save_failed : t.errors.defaults_check)
+        } finally {
+          savingModel.current = false
+          setBusy('')
+        }
       }
 
       const submit = async () => {
@@ -3571,21 +4338,33 @@ window.__ModuleLoader__.load({
           setPromptInvalid(true)
           return
         }
+        if (formPricing.current && info?.pricingKey !== formPricing.current) {
+          formPricing.current = info?.pricingKey
+          setFormError(t.errors.pricing_changed)
+          return
+        }
         setBusy('enqueue')
         setPromptInvalid(false)
         try {
           const task = { prompt: instructions }
           const name = title.trim()
           if (name) task.title = name
-          if (model) task.model = model
+          if (model || localDefault) task.model = model || localDefault.model
+          if (effort !== null || localDefault) task.reasoningEffort = effectiveEffort
           if (permission) task.permission = permission
           const body = { tasks: [task] }
+          if (info?.pricingKey) body.expectedPricing = info.pricingKey
           // The Host route has no Session to inherit from, so the workspace has
           // to travel with the request or the task runs in the Host default.
           if (cwd.trim() !== '') body.cwd = cwd.trim()
+          if (cwd && workspaceId) body.workspaceId = workspaceId
           const result = await requestJson('/enqueue', { method: 'POST', body: JSON.stringify(body) })
           if (result?.result?.code) {
             setFormError(describeFailure(t, result.result.code))
+            if (result.result.code === 'pricing_changed') {
+              await refresh({ manual: true })
+              formPricing.current = payloadRef.current?.window?.pricingKey
+            }
             return
           }
           const first = result?.result?.scheduled?.[0] ?? null
@@ -3599,8 +4378,10 @@ window.__ModuleLoader__.load({
           setTitle('')
           setPrompt('')
           setModel('')
+          setEffort(null)
           setPermission('')
           setCwd('')
+          setWorkspaceId('')
           setCwdInvalid(false)
           setWorkspaceFormOpen(false)
           setNewWorkspacePath('')
@@ -3608,6 +4389,7 @@ window.__ModuleLoader__.load({
           setPinOpen(false)
           setPreviewResult(null)
           setFormOpen(false)
+          setActivityFilter('')
           setTab('all')
           await refresh({ manual: true })
         } catch (failure) {
@@ -3668,11 +4450,12 @@ window.__ModuleLoader__.load({
           const path = typeof created?.path === 'string' && created.path !== '' ? created.path : target
           const name = typeof created?.title === 'string' && created.title !== '' ? created.title : path
           setCwd(path)
+          setWorkspaceId(created?.id || '')
           setCwdInvalid(false)
           setWorkspaceFormOpen(false)
           setNewWorkspacePath('')
           setNewWorkspaceName('')
-          showToast(t.workspaceCreated(name))
+          showToast(result?.reused ? t.workspaceReused(name) : t.workspaceCreated(name))
           // The picker's option list comes from /state, so re-poll before the
           // new workspace can be selected by name.
           await refresh({ manual: true })
@@ -3693,6 +4476,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await requestJson('/cancel', { method: 'POST', body: JSON.stringify({ ids: [id] }) })
           const deleted = Array.isArray(result?.result?.deleted) ? result.result.deleted : []
+          recordIssue(id, deleted.length === 0 ? result?.result?.code || 'request_failed' : null)
           if (deleted.length === 0) {
             setNotice({ tone: 'error', text: result?.result?.code ? describeFailure(t, result.result.code) : t.cancelFailed })
           } else {
@@ -3702,6 +4486,7 @@ window.__ModuleLoader__.load({
           setExpandedId('')
           await refresh({ manual: true })
         } catch (failure) {
+          recordIssue(id, 'request_failed')
           fail(failure, t.cancelFailed)
         } finally {
           setBusy('')
@@ -3712,6 +4497,7 @@ window.__ModuleLoader__.load({
         setBusy(action)
         try {
           const result = await requestJson(`/${action}`, { method: 'POST', body: JSON.stringify({ ids: [id] }) })
+          recordIssue(id, result?.result?.code)
           if (result?.result?.code) {
             setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
           } else if (action === 'resume' && result?.result?.moved?.[0]?.toLocal) {
@@ -3721,6 +4507,7 @@ window.__ModuleLoader__.load({
           }
           await refresh({ manual: true })
         } catch (failure) {
+          recordIssue(id, 'request_failed')
           fail(failure, t.actionFailed)
         } finally {
           setBusy('')
@@ -3746,6 +4533,74 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const openTiming = async (event, kind, item) => {
+        if (timingPending.current || busy || fetchError) return
+        const { id, updatedAt: expectedUpdatedAt, scheduledAt, status } = item
+        setRetaskId('')
+        openAction(event, kind, id, { expectedUpdatedAt, scheduledAt, status })
+        if (kind !== 'advance') return
+        timingPending.current = true
+        setBusy('preview_advance')
+        const reject = code => {
+          recordIssue(id, code)
+          setNotice({ tone: 'error', text: describeFailure(t, code) })
+          setQueueAction(current => current?.kind === kind && current.id === id ? null : current)
+        }
+        try {
+          const reply = await requestJson('/reschedule', {
+            method: 'POST', body: JSON.stringify({ action: 'preview_advance', id, expectedUpdatedAt }),
+          })
+          const plan = reply?.result
+          if (!reply?.ok || plan?.id !== id || !plan.quote || !plan.fromLocal || plan.delaySeconds !== 10 ||
+              !['peak', 'valley', 'closing', 'unknown'].includes(plan.price) ||
+              !Number.isFinite(plan.dailyBudgetUsd) || (plan.dailyBudgetUsd > 0 && !Number.isFinite(plan.remainingUsd))) {
+            reject(plan?.code || 'request_failed')
+            if (plan?.code === 'edit_conflict') await refresh({ manual: true })
+            return
+          }
+          setQueueAction(current => current?.kind === kind && current.id === id &&
+            current.expectedUpdatedAt === expectedUpdatedAt ? { ...current, plan } : current)
+        } catch {
+          reject('request_failed')
+        } finally {
+          timingPending.current = false
+          setBusy('')
+        }
+      }
+
+      const confirmTiming = async () => {
+        if (timingPending.current || busy || fetchError || !['advance', 'requeue'].includes(queueAction?.kind)) return
+        const { id, expectedUpdatedAt, kind, plan } = queueAction
+        if (kind === 'advance' && !plan?.quote) return
+        const approval = kind === 'advance' ? { quote: plan.quote, confirmedPrice: true } : { confirmedUndelivered: true }
+        timingPending.current = true
+        setBusy(kind)
+        setQueueAction(null)
+        try {
+          const reply = await requestJson('/reschedule', {
+            method: 'POST', body: JSON.stringify({ id, expectedUpdatedAt, action: kind, ...approval }),
+          })
+          const result = reply?.result
+          if (reply?.ok && result?.id === id && result.toLocal) {
+            recordIssue(id, null)
+            const when = slotText(t, result.toLocal, info?.nowLocal)
+            setNotice({ tone: 'ok', text: kind === 'advance' ? t.advanced(when) : t.requeued(when) })
+            setTab('live')
+            setActivityFilter('')
+          } else {
+            recordIssue(id, result?.code || 'edit_unconfirmed')
+            setNotice({ tone: 'error', text: t.errors[result?.code] || t.errors.edit_unconfirmed })
+          }
+        } catch {
+          recordIssue(id, 'edit_unconfirmed')
+          setNotice({ tone: 'error', text: t.errors.edit_unconfirmed })
+        } finally {
+          await refresh({ manual: true })
+          timingPending.current = false
+          setBusy('')
+        }
+      }
+
       const repair = async () => {
         if (busy) return
         setBusy('repair')
@@ -3757,7 +4612,7 @@ window.__ModuleLoader__.load({
           if (result?.result?.code) setNotice({ tone: 'error', text: t.repairFailed(describeFailure(t, result.result.code)) })
           else if (moved === 0 && rejected.length === 0) setNotice({ tone: 'ok', text: kept > 0 ? t.repairKept(kept) : t.repairNone })
           else if (rejected.length === 0) setNotice({ tone: 'ok', text: t.repaired(moved) })
-          else setNotice({ tone: 'ok', text: t.repairedPartly(moved, rejected.length, describeSkip(t, rejected[0]?.reason)) })
+          else setNotice({ tone: 'error', text: t.repairedPartly(moved, rejected.length, describeSkip(t, rejected[0]?.reason)) })
           await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.repairFailed(failureText(t, failure)))
@@ -3771,13 +4626,19 @@ window.__ModuleLoader__.load({
         try {
           const result = await requestJson('/retask', {
             method: 'POST',
-            body: JSON.stringify({ id, model: draftModel, permission: draftPermission }),
+            body: JSON.stringify({
+              id, model: draftModel, permission: draftPermission, expectedUpdatedAt: identityVersion.current,
+              ...(draftEffort || items.find(item => item.id === id)?.reasoningEffort ? { reasoningEffort: draftEffort } : {}),
+            }),
           })
+          recordIssue(id, result?.result?.code)
           if (result?.result?.code) setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
           else if (result?.result?.changed === false) setNotice({ tone: 'ok', text: t.retaskSame })
           else setNotice({ tone: 'ok', text: t.retaskSaved })
+          if (!result?.result?.code) setRetaskId('')
           await refresh({ manual: true })
         } catch (failure) {
+          recordIssue(id, 'request_failed')
           fail(failure, t.actionFailed)
         } finally {
           setBusy('')
@@ -3866,6 +4727,16 @@ window.__ModuleLoader__.load({
       const loading = payload === null && !fetchError
       const displayNow = fetchError ? syncedMs : nowMs
       const choices = payload?.choices ?? null
+      const localOnly = payload?.canSaveDefaults !== true
+      const localDefault = localOnly ? localModel : null
+      const taskDefaults = {
+        ...(payload?.taskDefaults ?? {
+          model: choices?.configuredModel, permission: choices?.configuredPermission,
+          reasoningEffort: choices?.configuredReasoningEffort,
+        }),
+        ...localDefault,
+      }
+      const effectiveEffort = effort ?? ((!model || model === taskDefaults.model) ? taskDefaults.reasoningEffort || '' : '')
       // New Hosts include names in the response. Ask the remote catalogue only
       // when a picker or a pinned task needs a missing display name.
       const models = Array.isArray(choices?.models) ? choices.models : []
@@ -3877,9 +4748,16 @@ window.__ModuleLoader__.load({
       const permissionOptions = Array.isArray(choices?.permissions) ? choices.permissions : []
       const workspaces = Array.isArray(payload?.workspaces) ? payload.workspaces : []
       const defaultDirectory = typeof payload?.defaultDirectory === 'string' ? payload.defaultDirectory : ''
+      const folderGroups = workspaceGroups(items, defaultDirectory, workspaces)
       const canPickDirectory = payload?.canPickDirectory === true
 
+      const editingItem = textDraft && items.find(item => item.id === textDraft.id)
+      const editChanged = Boolean(textDraft && (!editingItem || editingItem.status !== textDraft.status ||
+        editingItem.lastDelivery || editingItem.delivery || editingItem.executionActive ||
+        (editingItem.updatedAt ?? null) !== textDraft.updatedAt))
       const closeDialog = () => {
+        if (busy === 'edit') return
+        setTextDraft(null)
         setFormError('')
         setFormOpen(false)
         setPromptInvalid(false)
@@ -3902,10 +4780,7 @@ window.__ModuleLoader__.load({
               key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
               'aria-pressed': palette === value, onClick: () => choosePalette(value),
             }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
-          h('a', {
-            className: 'vq-btn vq-btn--ghost vq-report', href: REPORT_URL,
-            target: '_blank', rel: 'noopener noreferrer', title: t.reportHint,
-          }, h(IconReport), t.report)),
+          h(ReportLink, { t })),
         h('div', { className: 'vq-actions' },
           h('button', {
             type: 'button',
@@ -3974,10 +4849,13 @@ window.__ModuleLoader__.load({
             pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable,
             estimate: node?.estimate, nowMs: displayNow, syncedMs, curSymbol, currency,
           }),
+          payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
-            items,
+            items, folderGroups,
             live: liveItems, ended: endedItems, pendingChoices: payload.pendingChoices,
+            hostNow: Date.parse(info?.nowUtc), pendingCosts: payload.pendingCosts, activityFilter,
+            onFilter: value => { setQueueAction(null); setTab('all'); setActivityFilter(value) },
             counts,
             tab,
             endedOpen,
@@ -3988,38 +4866,54 @@ window.__ModuleLoader__.load({
             labelOf,
             newIds,
             expandedId,
-            confirmingId: queueAction?.id,
+            confirmingId: queueAction?.kind === 'remove' ? queueAction.id : '',
+            timingAction: queueAction?.expectedUpdatedAt ? queueAction : null,
+            onTiming: openTiming,
+            onConfirmTiming: confirmTiming,
             retaskId,
-            draftModel,
+            draftModel, draftEffort, hostModel: choices?.defaultModel, hostEffort: choices?.defaultReasoningEffort,
             draftPermission,
             modelOptions,
             permissionOptions,
-            failures: {},
+            info, lastIssue,
+            diagnosticId: queueAction?.kind === 'diagnostic' ? queueAction.id : '',
+            onDiagnostic: (event, id) => { setRetaskId(''); openAction(event, 'diagnostic', id) },
             estimatePerTask: perTask,
             curSymbol,
             currency,
-            lastSync,
+            lastSync, pollSeconds: pollDelay(payload) / 1000,
             previewOpen: queueAction?.kind === 'preview',
             previewCount,
             maxTasks: policy?.maxTasks,
             previewResult,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
-            onTab: key => { setQueueAction(null); setTab(key) },
+            onTab: key => { setQueueAction(null); setActivityFilter(''); setTab(key) },
             onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
-            onToggleDetail: id => setExpandedId(expandedId === id ? '' : id),
+            onToggleDetail: id => { setQueueAction(null); setExpandedId(expandedId === id ? '' : id) },
             onFlip: flip,
             onAskCancel: (id, event) => openAction(event, 'remove', id),
             onAskCancelBack: dismissAction,
             onCancel: cancel,
             onOpenSession: openSession,
+            onEditText: (item, event) => openForm(event, item),
             onRetask: id => {
+              setQueueAction(null)
               const item = items.find(entry => entry?.id === id)
+              identityVersion.current = item?.updatedAt
               setRetaskId(retaskId === id ? '' : id)
               setDraftModel(item?.model ?? '')
+              setDraftEffort(item?.reasoningEffort ?? '')
               setDraftPermission(item?.permission ?? '')
             },
-            onDraftModel: setDraftModel,
+            onDraftModel: value => {
+              if (value !== draftModel) setDraftEffort('')
+              setDraftModel(value)
+            },
+            onDraftEffort: (value, route) => {
+              if (value && !draftModel && route) setDraftModel(route)
+              setDraftEffort(value)
+            },
             onDraftPermission: setDraftPermission,
             onSaveRetask: saveRetask,
             onCancelRetask: () => setRetaskId(''),
@@ -4031,19 +4925,24 @@ window.__ModuleLoader__.load({
             onPreview: runPreview,
             onAdd: openForm,
           })),
-        h(AddDialog, {
+        h(TaskDialog, {
           backdrop,
           open: formOpen,
+          editing: textDraft,
+          info, holiday: nextSlot?.holiday,
+          locked: editChanged,
           t,
-          title,
-          prompt,
+          title: textDraft?.title ?? title,
+          prompt: textDraft?.prompt ?? prompt,
           model,
           permission,
-          cwd,
+          cwd, workspaceId,
           cwdInvalid,
           workspaces,
-          defaultDirectory,
-          defaults: payload?.taskDefaults ?? { model: choices?.configuredModel, permission: choices?.configuredPermission },
+          defaultDirectory, folderGroups, labelOf,
+          defaults: taskDefaults, hostModel: choices?.defaultModel, hostEffort: choices?.defaultReasoningEffort,
+          effort: effectiveEffort, onSaveDefault: saveModelDefault, localOnly,
+          hasSavedDefault: localOnly ? Boolean(localDefault) : Boolean(taskDefaults.model || taskDefaults.reasoningEffort),
           canPickDirectory,
           workspaceFormOpen,
           newWorkspacePath,
@@ -4051,22 +4950,39 @@ window.__ModuleLoader__.load({
           pinOpen,
           pendingChoices: payload?.pendingChoices,
           promptInvalid,
-          roomText,
-          feedback: formError || budgetUnavailable
+          roomText: textDraft ? shortTaskId(textDraft.id) : roomText,
+          feedback: editChanged ? { tone: 'error', text: t.editChanged } : formError || (!textDraft && budgetUnavailable)
             ? { tone: 'error', text: formError || t.errors.budget_unavailable }
             : notice,
           onEdit: () => { if (formError) setFormError('') },
-          nextSlotText,
+          nextSlotText: textDraft ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
           queueFull: queueRoom === 0,
           estimatePerTask: perTask === null ? '' : t.estimateCost(money(perTask, currency), curSymbol),
           modelOptions,
           permissionOptions,
           busy: Boolean(busy),
-          onTitle: setTitle,
-          onPrompt: value => { setPrompt(value); if (promptInvalid) setPromptInvalid(false) },
-          onModel: setModel,
+          onTitle: value => textDraft ? setTextDraft(prev => ({ ...prev, title: value })) : setTitle(value),
+          onPrompt: value => {
+            if (textDraft) setTextDraft(prev => ({ ...prev, prompt: value }))
+            else setPrompt(value)
+            if (promptInvalid) setPromptInvalid(false)
+          },
+          onModel: value => {
+            if (value !== model) setEffort(null)
+            setModel(value)
+            setFormError('')
+          },
+          onEffort: (value, route) => {
+            if (value && !model && route) setModel(route)
+            setEffort(value)
+            setFormError('')
+          },
           onPermission: setPermission,
-          onCwd: setCwd,
+          onCwd: (path, id) => {
+            setCwd(path)
+            setWorkspaceId(id)
+            setFormError('')
+          },
           onOpenWorkspaceForm: openWorkspaceForm,
           onCancelWorkspace: closeWorkspaceForm,
           onNewWorkspacePath: value => { setNewWorkspacePath(value); if (cwdInvalid) setCwdInvalid(false) },
@@ -4074,7 +4990,7 @@ window.__ModuleLoader__.load({
           onPickDirectory: pickDirectory,
           onCreateWorkspace: createWorkspace,
           onTogglePin: () => setPinOpen(!pinOpen),
-          onSubmit: submit,
+          onSubmit: textDraft ? saveText : submit,
           onClose: closeDialog,
         }),
         h(Toast, { notice: formOpen ? null : notice }),

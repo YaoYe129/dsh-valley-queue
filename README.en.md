@@ -10,7 +10,9 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 ## Install
 
-Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
+Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
+
+Version 0.15.0 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1). Check the main folder in **Add task** when upgrading to a multi-directory workspace.
 
 **Install in Harness** — Open **Plugins → Add plugin**, paste the following into the package name field and click **Install**. Enable the plugin or reload the host when prompted.
 
@@ -18,13 +20,13 @@ Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0`. The sidebar is inc
 dsh-valley-queue
 ```
 
-The package name installs the current stable release. Use `dsh-valley-queue@0.14.1` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
+The package name installs the current stable release. Use `dsh-valley-queue@0.15.0` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
 
 ```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.14.1/dsh-valley-queue-0.14.1.tgz
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.15.0/dsh-valley-queue-0.15.0.tgz
 ```
 
-You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
+You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
 
 **Use the CLI** — This installs into the web profile. Replace `web` with your profile name if needed.
 
@@ -40,7 +42,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-0.14.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-0.15.0.tgz"
 ```
 
 </details>
@@ -51,7 +53,7 @@ The optional `dsh-cost-meter` provides pricing hours and billing data. If the pr
 
 1. Open **Valley Queue** to check the next available start and remaining capacity.
 2. Choose **Add task**. The first line becomes the title if you leave the name blank. Include the paths, constraints and acceptance criteria the new session will need. It cannot see this conversation.
-3. Verify the folder, model and permission. Choose **Queue task** or press `Ctrl / ⌘ + Enter` in the task instructions.
+3. Verify the folder, model, thinking mode and permission. Choose **Queue task** or press `Ctrl / ⌘ + Enter` in the task instructions.
 4. Check the pending list for waiting and paused work. After delivery, expand the row and open the target session to verify the result. A delivery receipt confirms only that the host sent the task.
 
 You can also ask in chat.
@@ -82,18 +84,47 @@ Island is the default. Its coast changes from sunlight to moonlight as you switc
 
 The first response includes the queue, workspaces and off-peak hours. Spending, receipts and model choices follow without interrupting your draft. Check the last sync time in the footer or refresh from the toolbar.
 
+### Model, thinking mode and workspace
+
+In **Add task**, select a model and choose a **Thinking mode** from the levels advertised by that model. **Default** uses the model’s own level. Check the level again after changing models. If the host cannot verify a requested level, the entire batch stays out of the queue.
+
+- **Set queue default** saves the model and thinking mode for new tasks submitted through the panel or chat. Existing reservations, permissions and global Harness settings stay unchanged. **Use host defaults** clears both queue settings.
+- If the host cannot save plugin settings, **Save in browser** applies only to the panel in this browser.
+- To change a waiting or paused task, expand its details and choose **Model / permission**.
+- Each task gets a separate session in the workspace you select. Choose the workspace again if it was removed or its folder changed. Existing sessions stay in place.
+
+On Harness 0.4 the picker shows the main folder and directory count. If several workspaces share a main folder, choose the project by name. The scheduler keeps its ID. New sessions start in the main folder chosen by the host, and overlap checks include known secondary folders. Review the affected appointments if you remove a workspace.
+
+### Automatic updates and checks
+
+While the panel is visible, it checks the host about every 4 seconds for queued, pending or running work and every 15 seconds when idle. It also checks when a start is due or you return to the window. Billing can lag behind session updates. A failed refresh leaves the last successful sync time in the footer.
+
+**Check** flags a missing receipt, a start overdue by a minute, a paused start awaiting verification, a reservation still active after manual delivery, or an unknown session status. A newly delivered message may briefly show **Pending**. Open the session and verify delivery before retrying.
+
+### Edit, review or start a task earlier
+
+- **Edit a task.** Expand a waiting or paused task and choose **Edit task**. Saving the title or instructions preserves the schedule ID, time, folder, identity and pause state. If another edit or a delivery intervenes, copy your draft before reopening the task.
+- **Check progress.** Select a status count above the queue to see running sessions, pending responses, ended sessions or records that need review. A schedule can move to history while its session is still running. Open the session to check the actual outcome.
+- **Verify a missed start.** A message can arrive before the host saves its receipt. Pause an overdue active reservation first. Check the host schedule and sessions before choosing **Verify and re-seat**. Only confirm if the message never arrived. This updates one existing, unarmed, one-time schedule. Incomplete history, a prior delivery or an unverifiable record prevents re-seating.
+- **Start earlier.** For a verifiable one-time task more than 30 seconds away, choose **Start earlier** and review the price and budget. **Replace original start** moves the same appointment to about 10 seconds after confirmation. The original time is replaced. Confirmation expires after 60 seconds. A changed task, price or budget requires another review. Spacing and per-window limits still apply.
+- **Check the folder.** The form and task details flag other scheduled, pending or running work in the same known directory. Staggering start times cannot guarantee serial execution. Pause the later task if both may modify the same file. This check compares known paths only. Aliases, symlinks and tasks outside the queue can go undetected.
+
+An early start can fall in a peak period. With manual or fallback hours the actual rate is unknown. The budget is checked before the change. Actual delivery depends on host availability and final charges depend on the provider.
+
 <details>
 <summary>How the panel communicates with the host</summary>
 
 The panel uses same-origin loopback routes under `/api/valley-queue/`. A regular `GET state` returns complete JSON. With `application/x-ndjson` support, the first line includes the queue, window, workspaces and task defaults. The `choices` and `costs` updates follow in either order, each with a four-second display deadline. Submission checks the current budget and capacity again.
 
-`POST enqueue`, `preview`, `repair`, `budget`, `retask`, `pause`, `resume` and `cancel` share their implementation with the corresponding tools. The `workspace` and `pick-directory` routes rely on host services.
+`POST enqueue`, `preview`, `repair`, `budget`, `retask`, `pause`, `resume` and `cancel` share their implementation with the corresponding tools. The panel sends confirmed one-task changes to `POST reschedule`. The same repair executor serializes these changes. Chat tools cannot supply the confirmation. `POST model-default` checks for concurrent edits before writing this plugin’s model and thinking mode. The `workspace` and `pick-directory` routes rely on host services.
 
 </details>
 
 ## Report a bug
 
 Select **Report a bug** at the top of the panel to open GitHub. The link works even if the queue fails to load. If installation fails or the panel will not open, [go directly to the issue form](https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml).
+
+To include troubleshooting information, open **Diagnostics** in a task row. Review the text and select **Copy summary**. It includes only the version, UTC timestamps, states, price source and known codes. It excludes titles, instructions, paths, accounts, session IDs, raw errors and keys. Paste it yourself if you choose to share it.
 
 The panel only fills in the plugin version. Sign in to GitHub and include your Harness version, the steps you took, what you expected and what happened. You can write in English or Chinese. Your report becomes public when you submit it on GitHub. Redact credentials, account details, local paths and task content from screenshots or logs.
 
@@ -102,7 +133,8 @@ Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for 
 ## Scheduling and spending
 
 - **The margin applies at the actual transition to peak prices.** If peak pricing starts at 08:30, the default last start is 08:15. Adjacent or overlapping windows share a continuous off-peak period, with separate per-window limits. If enabled, the reminder goes out around 08:25 to confirmed running sessions that received tasks during that period. A missed reminder, unknown session state or unavailable automatic price schedule skips the message.
-- **Pausing releases a slot.** Resuming tries the original start before moving later. Startup, pricing changes and manual repair can move missed or conflicting reservations while protecting valid ones. If no slot is available the original record remains and the repair reports the failure. Sleep, offline time and delivery delays can affect actual starts.
+- **Pausing releases a slot.** Resuming tries the original start before moving later. Startup, pricing changes and bulk repair can move conflicting or out-of-window future reservations. They leave the last ten seconds untouched and flag past-due tasks without receipts for manual verification. Sleep, offline time and delivery delays can affect actual starts.
+- **Review the rules before submitting.** The form shows the source, rule time zone, holiday overrides and any reason for using fallback hours. If the rules change while you type, review the new times and resubmit your retained draft. Expand the latest pricing change above the queue to see affected appointments, including those that kept their original times.
 - **Tasks have separate sessions.** Directory and agent preset precedence is task, batch, plugin configuration, then originating session. The sidebar falls back to host defaults. A model or permission pin creates the session up front. Other tasks create it at delivery. Verify the target if a host restart removed a prepared session.
 - **The budget applies at admission.** It is disabled by default. When enabled, the plugin checks today's total host spending and estimates the new batch using up to five recent completed runs with positive bills. Without a sample, only current spending is checked. An unreadable daily total blocks new submissions. Already queued and running work continues. Final charges depend on actual usage.
 - **The seven-day chart uses delivery dates.** It includes retained queue records, so its scope differs from the host-wide daily total. Receipts can be cached for 20 seconds. Incomplete data shows only known spending. Budgets are in USD. The CNY display uses a fixed rate of 7.2 per USD.
@@ -139,6 +171,7 @@ windows:
 | `maxTasksPerDay` | `0` | Daily creation limit. Zero disables it. Resuming a task does not add to it. |
 | `dailyBudgetUsd` | `0` | Daily budget in USD. Zero disables it. A positive limit requires today's spending data. |
 | `defaultModel` | `''` | A `provider/model` pin. Leave blank for the host default. |
+| `defaultReasoningEffort` | `''` | Reasoning effort ID for the default model from `valley_options` → `efforts`. Leave blank for the model default. |
 | `defaultPermission` | `''` | Host permission preset. Leave blank for the host default. |
 | `windowEndReminder` | `false` | Optional wrap-up message about five minutes before peak pricing resumes. |
 | `repairOnStart` | `true` | Check pending reservations and move invalid ones on startup. |
@@ -155,21 +188,22 @@ windows:
 | Tool | Purpose |
 | --- | --- |
 | `valley_window` | Inspect time zones, pricing source, current and next windows, capacity and budget. |
-| `valley_options` | List available models, providers and permission presets. |
+| `valley_options` | List providers, models, supported reasoning levels (`efforts`), defaults and permission presets. |
 | `valley_preview` | Preview a `count` of 1–50 tasks. Inspect `slots`, `shortfall`, `requiredBatches` and `admissionRefused`. |
-| `valley_enqueue` | Pass a `tasks` array. Each item needs `prompt` and can include `title`, `cwd`, `agentPreset`, `model` and `permission`. |
+| `valley_enqueue` | Pass a `tasks` array. Each item needs `prompt` and can include `title`, `cwd`, `workspaceId`, `agentPreset`, `model`, `reasoningEffort` and `permission`. Include the main folder as `cwd` when supplying a `workspaceId`. Supply the model’s `efforts[].id` or an empty string for its default. |
 | `valley_queue` | List waiting tasks. Use `active: false` to include paused and ended records and `detail: true` for instructions. |
 | `valley_pause` | Pause the supplied `ids` and free their slots. |
 | `valley_resume` | Resume `ids` in order. An occupied slot moves the task later. |
-| `valley_retask` | Send `id` with `model` or `permission`. Omit unchanged fields. An empty string restores the host default. |
+| `valley_retask` | Send `id` with `title` or `prompt` to edit content. Change `model`, `reasoningEffort` or `permission` separately. Changing models clears the previous level. An empty effort selects the model default. Pass the queue’s `updatedAt` as `expectedUpdatedAt` to detect intervening changes. Omitted fields stay unchanged. Clearing a title uses the first instruction line. |
 | `valley_cancel` | Delete selected schedule records by `ids`. Use `all: true` to clear only undelivered waiting and paused tasks. |
-| `valley_repair` | Recheck pending tasks, optionally limited to `ids`. Inspect moved and rejected tasks. |
+| `valley_repair` | Recheck future reservations, optionally limited to `ids`. Resolve `verify_delivery` in the panel. |
 | `valley_budget` | Read without arguments. Set a temporary `dailyBudgetUsd`, use `0` to disable or `null` to restore configuration. |
 
 ### Recovering from errors
 
 - A failed quantity or budget check rejects the batch. If time is limited, the planner fills available slots in input order across at most 14 windows. `taskNumber` in `scheduled` and `unscheduled` starts at 1. Retry only the unplaced tasks.
 - For `schedule_failed`, inspect `rolledBack` and `rollbackFailed`. Check any IDs whose removal was unconfirmed before retrying. The daily count keeps its high-water mark while running and is rebuilt from retained records after a reload.
+- On `edit_unconfirmed`, refresh and inspect the original schedule before taking another action. The host may already have saved the change.
 - Identity changes check the schedule version. Refresh on `edit_conflict`. Partial failures trigger an attempt to restore the prior settings. For `identity_unconfirmed`, check the target session before it runs or before retrying.
 
 ## Removal and development
