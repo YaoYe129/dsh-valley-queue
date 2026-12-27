@@ -110,13 +110,15 @@ The panel stores the override in the plugin configuration or host profile direct
 
 ### Choose a dispatch mode
 
-Select **Dispatch mode** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. When space allows, the button also shows the current mode, such as **Limit 3**. Changes apply to this whole queue, including pending tasks. Switching modes preserves the last concurrency limit.
+Select **Dispatch mode** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. Changes apply to this whole queue, including pending tasks. When space allows, the button also shows the current mode, such as **Limit 3**.
+
+Only **Limited** mode has an editable concurrency limit. The same control shows **Fixed at 1** for serial dispatch and **No limit** for staggered dispatch. Switching back to **Limited** restores your previous number.
 
 If you see a restart notice, wait for active tasks to finish, then quit and reopen DeepSeek Harness. Refreshing the panel fetches new data but leaves the running scheduler in place.
 
 | Mode | When the scheduled time arrives |
 | --- | --- |
-| **Limited (default)** | Run up to three tasks at once. Use the stepper or type a positive whole number in **Max concurrent tasks**. Other tasks wait for an opening. |
+| **Limited (default)** | Run up to three tasks at once. Use the stepper or type a positive whole number in **Concurrency limit**. Other tasks wait for an opening. |
 | **Serial** | Start one task at a time. A task that finishes, fails or is interrupted releases its slot. |
 | **Staggered** | Deliver at the scheduled times with no queue limit on overlapping work. |
 

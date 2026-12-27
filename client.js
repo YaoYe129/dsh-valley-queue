@@ -190,11 +190,12 @@ window.__ModuleLoader__.load({
         dispatchRestart: '当前运行的插件还没有加载派发设置。请等任务结束后完全退出并重新打开 DeepSeek Harness。若仍未显示，请检查谷价队列版本。',
         dispatchModes: { serial: '串行执行', limited: '限制并发', staggered: '错峰执行' },
         dispatchHints: {
-          serial: '前一个任务结束后，再按排期启动下一个。执行失败也会释放名额。',
-          limited: '达到上限后，后续任务等待空位。调低上限不会中断执行中的任务。',
-          staggered: '按预约时间错开启动，不限制同时执行的任务数。',
+          serial: '按排期逐个执行，失败后仍继续。',
+          limited: '满额时排队，调低上限不中断任务。',
+          staggered: '按预约时间启动，允许任务重叠。',
         },
         dispatchLimit: '最大并发数',
+        dispatchSingle: '固定为 1', dispatchUnlimited: '不限',
         dispatchShort: n => '并发 ' + n,
         dispatchCount: (n, held) => '执行中 ' + n + ' · 等待派发 ' + held,
         dispatchLess: '减少最大并发数', dispatchMore: '增加最大并发数',
@@ -681,13 +682,14 @@ window.__ModuleLoader__.load({
         dispatchRestart: 'The running plugin has not loaded dispatch settings. Wait for active tasks to finish, then quit and reopen DeepSeek Harness. If settings are still missing, check the Valley Queue version.',
         dispatchModes: { serial: 'Serial', limited: 'Limited', staggered: 'Staggered' },
         dispatchHints: {
-          serial: 'Wait for the previous task to finish before the next scheduled start. A failed task also frees a slot.',
-          limited: 'Tasks wait for a free slot. Lowering the limit lets active tasks finish.',
-          staggered: 'Start at the scheduled times with no limit on overlapping tasks.',
+          serial: 'Run one at a time, even after a failure.',
+          limited: 'Extra tasks wait. Active tasks keep running.',
+          staggered: 'Start on schedule. Tasks can overlap.',
         },
-        dispatchLimit: 'Max concurrent tasks',
+        dispatchLimit: 'Concurrency limit',
+        dispatchSingle: 'Fixed at 1', dispatchUnlimited: 'No limit',
         dispatchShort: n => 'Limit ' + n,
-        dispatchCount: (n, held) => n + ' running · ' + held + ' waiting for a slot',
+        dispatchCount: (n, held) => n + ' running · ' + held + ' waiting',
         dispatchLess: 'Decrease concurrency limit', dispatchMore: 'Increase concurrency limit',
         dispatchSaved: 'Dispatch settings saved',
         dispatchTemporary: 'These settings apply until the plugin reloads.',
@@ -2244,8 +2246,8 @@ window.__ModuleLoader__.load({
 .vq-find button:hover{color:var(--link);background:var(--selected)}
 .vq-find span{white-space:nowrap;color:var(--link)}
 .vq-viewbar{container:vqviews/inline-size}
-.vq-findbar,.vq-dispatch-toggle,.vq-dispatch-fields,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-buttons,
-.vq-dispatch-heading,.vq-dispatch-bottom,.vq-dispatch-warning{display:flex;align-items:center;gap:10px}
+.vq-findbar,.vq-dispatch-toggle,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-buttons,.vq-dispatch-warning{
+  display:flex;align-items:center;gap:10px}
 .vq-findbar{container:vqtools/inline-size;margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
 .vq-findbar .vq-find{flex:1 1 0;max-width:22em;margin:0 0 0 auto;font-size:inherit}
 .vq-dispatch-toggle,.vq-dispatch-choices button,.vq-stepper button{font:inherit;cursor:pointer;color:var(--ink-2);
@@ -2260,31 +2262,46 @@ window.__ModuleLoader__.load({
 .vq-dispatch-toggle svg:last-child{transform:rotate(90deg)}
 .vq-dispatch-toggle[aria-expanded="true"] svg:last-child{transform:rotate(-90deg)}
 .vq-dispatch-toggle:hover,.vq-dispatch-toggle[aria-expanded="true"]{border-color:var(--ring);color:var(--link)}
-.vq-dispatch-editor,.vq-dispatch-warning{order:4;flex:1 1 100%;min-width:0;margin:0 0 12px}
-.vq-dispatch-editor{display:grid;gap:14px;padding:clamp(12px,1.55cqw,20px);color:var(--ink-2);background:var(--panel);
-  border-radius:var(--r-card);border:1px solid var(--rule);font-size:14px;line-height:1.5}
-.vq-dispatch-heading,.vq-dispatch-bottom{justify-content:space-between;flex-wrap:wrap}
-.vq-dispatch-heading{gap:3px 10px}
-.vq-dispatch-heading strong{color:var(--ink);font-size:15px}
-.vq-dispatch-heading span,.vq-dispatch-bottom,.vq-dispatch-warning{font-size:13px}
-.vq-dispatch-fields{flex-wrap:wrap;justify-content:space-between;gap:12px clamp(14px,2cqw,32px)}
-.vq-dispatch-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px;gap:3px;
-  flex:1 1 23em;max-width:34em;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:11px}
-.vq-dispatch-choices button{display:flex;align-items:center;justify-content:center;gap:7px;padding:0 4px;min-height:34px;
-  border-radius:8px;border:1px solid transparent}
-.vq-dispatch-choices button:hover,.vq-stepper button:hover{color:var(--link);background:var(--panel-hi)}
+.vq-dispatch-editor,.vq-dispatch-warning{order:4;flex:1 1 100%;min-width:0;margin:0 0 6px}
+/* Match the search field and list tabs. Keep all three modes on the same
+   grid so switching never moves the limit, cancel or save controls. */
+.vq-dispatch-editor{--dispatch-size:34px;--dispatch-gap:clamp(12px,1.8cqw,22px);--dispatch-limit:110px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;
+  grid-template-areas:"modes limit actions" "info counts actions";gap:6px var(--dispatch-gap);
+  padding:12px clamp(12px,1.7cqw,20px);color:var(--ink-2);font-size:var(--unit);line-height:1.5;
+  border:1px solid var(--rule);border-radius:var(--r-md);
+  background:linear-gradient(105deg,color-mix(in srgb,var(--vq-a) 5%,transparent),transparent 55%),var(--panel)}
+.vq-viewbar:has(.vq-dispatch-editor){border-bottom-color:transparent}
+.vq-dispatch-choices{grid-area:modes;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:2px;gap:2px;min-width:0;width:min(100%,clamp(300px,32cqw,410px));
+  background:var(--bg);border:1px solid var(--line);border-radius:9px}
+.vq-dispatch-choices button{display:flex;align-items:center;justify-content:center;gap:6px;
+  padding:0 4px;min-height:calc(var(--dispatch-size) - 6px);border-radius:6px;border:1px solid transparent}
+.vq-dispatch-choices button:hover,.vq-stepper button:enabled:hover{color:var(--link);background:var(--panel-hi)}
 .vq-dispatch-choices button[aria-pressed="true"]{background:var(--selected);border-color:var(--ring);color:var(--link);font-weight:600}
-.vq-dispatch-limit{justify-content:space-between;flex-wrap:wrap;gap:5px 12px}
-.vq-stepper{gap:0;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;padding:2px}
+.vq-dispatch-limit{grid-area:limit;justify-content:flex-end;gap:10px;min-width:0}
+.vq-dispatch-limit label{font-weight:500;line-height:1.3;text-wrap:balance}
+.vq-stepper,.vq-dispatch-fixed{width:var(--dispatch-limit);height:var(--dispatch-size);border-radius:8px;flex:none}
+.vq-dispatch-fixed{display:grid;place-items:center;background:var(--control);color:var(--ink-2);font-weight:550}
+.vq-stepper{gap:0;background:var(--control);border:1px solid var(--control-edge);padding:1px}
 .vq-stepper:focus-within{border-color:var(--link)}
-.vq-stepper button{display:grid;place-items:center;width:32px;height:32px;font-size:19px;border-radius:7px}
-.vq-stepper input{width:4.5em;font:inherit;font-variant-numeric:tabular-nums;text-align:center;min-width:0;
-  color:var(--ink);font-weight:600;background:none;border:0;border-inline:1px solid var(--line-2);border-radius:0;padding:1px 3px}
-.vq-stepper input[aria-invalid="true"],.vq-dispatch-bottom [role="alert"]{color:var(--red)}
+.vq-stepper button{display:grid;place-items:center;width:calc(var(--dispatch-size) - 4px);height:100%;border-radius:6px;flex:none}
+.vq-stepper input{flex:1 1 0;font:inherit;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;min-width:0;
+  color:var(--ink);background:none;border:0;border-inline:1px solid var(--line-2);border-radius:0;padding:0 3px}
+.vq-stepper input[aria-invalid="true"],.vq-dispatch-info[role="alert"]{color:var(--red)}
 .vq-dispatch-editor button:disabled{cursor:default;opacity:.48}
-.vq-dispatch-bottom>div:first-child{flex:1 1 21em;overflow-wrap:anywhere}
-.vq-dispatch-buttons{margin-left:auto;gap:5px}
-.vq-dispatch-warning{color:var(--amber);font-size:13px}
+.vq-dispatch-info,.vq-dispatch-counts{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere;min-width:0}
+.vq-dispatch-info{grid-area:info;display:flex;gap:6px;text-wrap:balance}
+.vq-dispatch-info svg{flex:none;align-self:flex-start;margin-top:2px}
+/* Share a grid cell so the tallest localized hint reserves the space.
+   Only the selected hint is visible and included in the accessible text. */
+.vq-dispatch-hints{display:grid;min-width:0}
+.vq-dispatch-hints span{grid-area:1/1;align-self:center}
+.vq-dispatch-hints span[aria-hidden="true"]{visibility:hidden}
+.vq-dispatch-counts{grid-area:counts;text-align:right;font-variant-numeric:tabular-nums}
+.vq-dispatch-buttons{grid-area:actions;gap:4px;padding-inline-start:var(--dispatch-gap);border-inline-start:1px solid var(--rule)}
+.vq-dispatch-buttons .vq-btn{height:var(--dispatch-size);font-size:var(--unit);padding-inline:12px;border-radius:8px}
+.vq-dispatch-warning{color:var(--amber);font-size:var(--unit)}
 .vq-line[data-kind="held"] .vq-node{border:1px dashed var(--link);background:var(--bg)}
 @container vqtools (max-width:440px){
   .vq-dispatch-value{display:none}
@@ -2292,25 +2309,49 @@ window.__ModuleLoader__.load({
 @container vqtools (max-width:350px){
   .vq-dispatch-toggle svg:first-child{display:none}
 }
+@container vqviews (min-width:920px){
+  .vq-dispatch-editor{grid-template-columns:clamp(300px,32cqw,410px) minmax(0,1fr) auto auto;
+    grid-template-areas:"modes info limit actions" "modes counts limit actions";row-gap:2px;padding-block:13px}
+  .vq-dispatch-limit{padding-inline-start:var(--dispatch-gap);border-inline-start:1px solid var(--rule)}
+  .vq-dispatch-info:not([role="alert"]){color:var(--ink-2)}
+  .vq-dispatch-info:not([role="alert"]) svg{display:none}
+  .vq-dispatch-counts{text-align:left}
+}
+@container vqviews (min-width:1230px){
+  .vq-dispatch-editor{grid-template-columns:clamp(350px,29cqw,410px) minmax(0,1fr) auto auto auto;
+    grid-template-areas:"modes info counts limit actions";padding-block:14px}
+  .vq-dispatch-choices{width:100%}
+}
 @container vqviews (max-width:800px){
   .vq-findbar{order:3;flex:1 1 100%;margin:0 0 8px}
   .vq-findbar .vq-find{order:0;flex:1 1 0;max-width:none;margin:0}
-  .vq-dispatch-choices{max-width:none}
-  .vq-dispatch-limit{flex:1 1 auto}
+}
+@container vqviews (max-width:770px){
+  .vq-dispatch-editor{grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"modes limit" "info actions" "counts actions";row-gap:4px}
+  .vq-dispatch-choices{width:min(100%,356px);margin-bottom:4px}
+  .vq-dispatch-counts{text-align:left}
+  .vq-dispatch-buttons{border:0;padding:0;justify-self:end}
+}
+@container vqviews (max-width:585px){
+  .vq-dispatch-editor{
+    grid-template-columns:minmax(0,1fr) auto;row-gap:9px;
+    grid-template-areas:"modes modes" "info info" "limit limit" "counts actions"}
+  .vq-dispatch-choices{width:100%;margin:0}
+  .vq-dispatch-limit{justify-content:space-between}
+  .vq-dispatch-buttons .vq-btn{padding-inline:9px}
 }
 @container vqviews (max-width:460px){
-  .vq-dispatch-editor{gap:10px;font-size:13px}
   .vq-dispatch-choices button svg{display:none}
-  .vq-dispatch-limit{flex-basis:100%}
-  .vq-dispatch-heading span,.vq-dispatch-bottom{font-size:12px}
   .vq-findbar{gap:6px}
   .vq-dispatch-toggle{padding-inline:.6em;gap:.35em}
 }
-@container vqviews (max-width:333px){
+@container vqviews (max-width:355px){
   .vq-dispatch-choices{font-size:12px;gap:1px}
   .vq-dispatch-choices button{white-space:normal;padding:1px;overflow-wrap:anywhere}
   .vq-dispatch-toggle svg:last-child{display:none}
-  .vq-stepper input{width:3.4em}
+  .vq-dispatch-editor{padding:10px;column-gap:6px}
+  .vq-dispatch-buttons .vq-btn{padding-inline:7px}
 }
 @container vqviews (max-width:750px){
   .vq-find{order:3;flex:1 1 100%;margin:0 0 8px}
@@ -3138,6 +3179,7 @@ window.__ModuleLoader__.load({
       'M20 4.5V9h-4.5',
     ])
     const IconPlus = icon(['M12 5.5v13M5.5 12h13'])
+    const IconMinus = icon(['M5.5 12h13'])
     const IconReport = icon([
       'M6.5 4h11A3.5 3.5 0 0 1 21 7.5v6a3.5 3.5 0 0 1-3.5 3.5H11l-5.5 4v-4A3.5 3.5 0 0 1 3 13.5v-6A3.5 3.5 0 0 1 6.5 4Z',
       'M7.5 9h9m-9 3.5h5.5',
@@ -6433,42 +6475,43 @@ window.__ModuleLoader__.load({
         className: 'vq-dispatch-editor', id: 'vq-dispatch-settings', 'aria-label': t.dispatch, 'aria-busy': saving,
         onKeyDown: event => { if (!sending.current) onEscape(event, onClose) },
       },
-        h('div', { className: 'vq-dispatch-heading' },
-          h('strong', null, t.dispatch), h('span', null, t.dispatchCount(dispatch.running, dispatch.held))),
-        h('div', { className: 'vq-dispatch-fields' },
-          h('div', { ref: choices, className: 'vq-dispatch-choices', role: 'group', 'aria-label': t.dispatch },
-            Object.entries(t.dispatchModes).map(([key, name]) => h('button', {
-              key, type: 'button', 'aria-pressed': mode === key, disabled: locked,
-              onClick: () => setDraft({ ...draft, mode: key, error: '' }),
-            }, h(dispatchIcons[key], { size: 17 }), name))),
-          mode === 'limited' ? h('div', { className: 'vq-dispatch-limit' },
-            h('label', { htmlFor: 'vq-concurrency' }, t.dispatchLimit),
-            h('div', { className: 'vq-stepper' },
-              h('button', { type: 'button', disabled: locked || (valid && limit === 1),
-                'aria-label': t.dispatchLess, onClick: () => step(-1) }, '−'),
-              h('input', {
-                id: 'vq-concurrency', type: 'text', inputMode: 'numeric', autoComplete: 'off', value, disabled: locked,
-                'aria-label': t.dispatchLimit, 'aria-invalid': invalid, 'aria-describedby': 'vq-dispatch-info',
-                onChange: event => update(event.target.value),
-                onKeyDown: event => {
-                  if (isComposing(event) || event.defaultPrevented || locked) return
-                  if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); save() }
-                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                    event.preventDefault()
-                    if (event.key === 'ArrowDown' || limit < Number.MAX_SAFE_INTEGER) step(event.key === 'ArrowUp' ? 1 : -1)
-                  }
-                },
-              }),
-              h('button', { type: 'button', disabled: locked || limit === Number.MAX_SAFE_INTEGER,
-                'aria-label': t.dispatchMore, onClick: () => step(1) }, h(IconPlus, { size: 16 })))) : null),
-        h('div', { className: 'vq-dispatch-bottom' },
-          h('div', { id: 'vq-dispatch-info' },
-            h('span', { 'aria-live': 'polite' }, t.dispatchHints[mode]),
-            problem ? h('div', { role: 'alert' }, problem) : !dispatch.persistent ? h('div', null, t.dispatchTemporary) : null),
-          h('div', { className: 'vq-dispatch-buttons' },
-            h(Button, { variant: 'ghost', disabled: saving, onClick: onClose }, t.cancel),
-            h(Button, { variant: 'primary', icon: saving ? IconRefresh : IconTick, spin: saving, disabled: locked || invalid,
-              onClick: save }, t.budgetEditSave))))
+        h('div', { ref: choices, className: 'vq-dispatch-choices', role: 'group', 'aria-label': t.dispatch },
+          Object.entries(t.dispatchModes).map(([key, name]) => h('button', {
+            key, type: 'button', 'aria-pressed': mode === key, disabled: locked,
+            onClick: () => setDraft({ ...draft, mode: key, error: '' }),
+          }, h(dispatchIcons[key], { size: 15 }), name))),
+        h('div', { className: 'vq-dispatch-limit' },
+          h('label', { htmlFor: mode === 'limited' ? 'vq-concurrency' : 'vq-fixed-limit' }, t.dispatchLimit),
+          mode === 'limited' ? h('div', { className: 'vq-stepper' },
+            h('button', { type: 'button', disabled: locked || (valid && limit === 1),
+              'aria-label': t.dispatchLess, onClick: () => step(-1) }, h(IconMinus, { size: 16 })),
+            h('input', {
+              id: 'vq-concurrency', type: 'text', inputMode: 'numeric', autoComplete: 'off', value, disabled: locked,
+              'aria-label': t.dispatchLimit, 'aria-invalid': invalid, 'aria-describedby': 'vq-dispatch-info',
+              onChange: event => update(event.target.value),
+              onKeyDown: event => {
+                if (isComposing(event) || event.defaultPrevented || locked) return
+                if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); save() }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  if (event.key === 'ArrowDown' || limit < Number.MAX_SAFE_INTEGER) step(event.key === 'ArrowUp' ? 1 : -1)
+                }
+              },
+            }),
+            h('button', { type: 'button', disabled: locked || limit === Number.MAX_SAFE_INTEGER,
+              'aria-label': t.dispatchMore, onClick: () => step(1) }, h(IconPlus, { size: 16 }))) :
+            h('output', { id: 'vq-fixed-limit', className: 'vq-dispatch-fixed' },
+              mode === 'serial' ? t.dispatchSingle : t.dispatchUnlimited)),
+        h('div', { id: 'vq-dispatch-info', className: 'vq-dispatch-info', role: problem ? 'alert' : 'status' },
+          h(problem ? IconWarning : IconInfo, { size: 14 }),
+          h('div', null, problem || h('div', { className: 'vq-dispatch-hints' },
+            Object.entries(t.dispatchHints).map(([key, hint]) => h('span', { key, 'aria-hidden': key !== mode }, hint))),
+            !problem && !dispatch.persistent ? h('div', null, t.dispatchTemporary) : null)),
+        h('div', { className: 'vq-dispatch-counts' }, t.dispatchCount(dispatch.running, dispatch.held)),
+        h('div', { className: 'vq-dispatch-buttons' },
+          h(Button, { variant: 'ghost', disabled: saving, onClick: onClose }, t.cancel),
+          h(Button, { variant: 'primary', icon: saving ? IconRefresh : IconTick, spin: saving, disabled: locked || invalid,
+            onClick: save }, t.budgetEditSave)))
     }
 
     function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches, settings }) {

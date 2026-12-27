@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
   manually paused tasks across restarts and mode changes.
 - Label the settings button **Dispatch mode** even in narrow windows.
   Show restart instructions if the desktop still runs an older scheduler.
+- Fit the mode, concurrency limit and actions into a compact toolbar.
+  Keep controls in place when switching modes or wrapping translated hints.
 
 ### Changed
 
