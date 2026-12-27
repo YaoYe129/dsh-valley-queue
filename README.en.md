@@ -61,7 +61,7 @@ You can also ask in chat.
 
 [Task list screenshot](docs/preview-tasks.png) · [Delivery review screenshot](docs/preview-verify.png)
 
-**Timeline** opens on first use. Enter a count from 1 to 50 and choose **Refresh preview** to check each start time. The first candidate still needs an admission check. Dashed slots reserve no capacity. Estimates use the available slots only. A dash indicates missing data.
+**Tasks** appears before **Timeline**. The first visit opens **Timeline**. Later visits restore the last view you selected. Enter a count from 1 to 50 and choose **Refresh preview** to check each start time. The first candidate still needs an admission check. Dashed slots reserve no capacity. Estimates use the available slots only. A dash indicates missing data.
 
 Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 

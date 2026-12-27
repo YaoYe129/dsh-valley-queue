@@ -15,9 +15,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Restore the compact panel width, type sizes and row heights. Place Tasks before Timeline.
 - Show only public holidays from today through the same date next month
   in the pricing time zone. Show an empty message if there are none.
-
 - Open the timeline on first use. Inspect a task alongside its schedule and
   check individual trial starts, estimated cost and remaining budget.
 - Keep running and unresolved sessions visible in All. Expand completed
