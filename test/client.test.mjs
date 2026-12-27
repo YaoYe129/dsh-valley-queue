@@ -1461,6 +1461,8 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   assert.match(page.text(), /写周报/)
 })
 
+const dispatchEditor = page => nodes(page.tree).find(n => n.type === 'section' && n.props.id === 'vq-dispatch-settings')
+
 function dispatchPayload() {
   const data = structuredClone(PAYLOAD)
   data.queue.dispatch = { dispatchMode: 'limited', maxConcurrency: 3, running: 1, held: 1, persistent: true }
@@ -1479,7 +1481,7 @@ test('a desktop still running the old scheduler shows where to find dispatch set
   await page.act(() => clickable(page.tree, '派发模式'))
   assert.match(textOf(component(page, 'vq-dispatch-warning')), /完全退出并重新打开 DeepSeek Harness/)
   assert.equal(toggle().props['aria-expanded'], true)
-  assert.equal(component(page, 'vq-dispatch-editor'), undefined)
+  assert.equal(dispatchEditor(page), undefined)
   assert.equal(nodes(page.tree).some(n => n.props.id === 'vq-concurrency'), false)
   data = dispatchPayload()
   await page.act(() => clickable(page.tree, '刷新'))
@@ -1487,7 +1489,7 @@ test('a desktop still running the old scheduler shows where to find dispatch set
   assert.equal(toggle().props['aria-expanded'], false)
   assert.match(textOf(toggle()), /派发模式 并发 3/)
   await page.act(() => clickable(page.tree, '派发模式'))
-  assert.match(textOf(component(page, 'vq-dispatch-editor')), /串行执行 限制并发 错峰执行/)
+  assert.match(textOf(dispatchEditor(page)), /串行执行 限制并发 错峰执行/)
   assert.equal(page.calls.some(call => call.method === 'POST'), false)
 })
 
@@ -1499,7 +1501,7 @@ test('dispatch settings use the current queue, preserve the limit between modes 
     data.queue.dispatch = { ...data.queue.dispatch, dispatchMode, maxConcurrency }
     return { ok: true, result: { dispatchMode, maxConcurrency, persistent: true } }
   } })
-  const editor = () => component(page, 'vq-dispatch-editor')
+  const editor = () => dispatchEditor(page)
   const field = () => nodes(page.tree).find(n => n.props.id === 'vq-concurrency')
   const hints = () => nodes(component(page, 'vq-dispatch-hints')).filter(n =>
     n.type === 'span' && !n.props['aria-hidden']).map(textOf)
@@ -1510,7 +1512,10 @@ test('dispatch settings use the current queue, preserve the limit between modes 
   await page.act(() => clickable(page.tree, '并发 3'))
   assert.equal(editor().props['aria-label'], '派发模式')
   assert.doesNotMatch(textOf(editor()), /派发模式/, 'the toolbar already names the settings')
-  assert.equal(textOf(component(page, 'vq-dispatch-counts')), '执行中 1 · 等待派发 1')
+  const counts = component(page, 'vq-dispatch-counts')
+  assert.equal(textOf(counts), '执行中 1 等待派发 1')
+  assert.deepEqual(nodes(counts).filter(n => n.props['data-state']).map(n => n.props['data-state']), ['running', 'held'])
+  assert.ok(nodes(counts).every(n => n.type !== 'button'), 'dispatch counts do not change list filters')
   assert.equal(textOf(component(page, 'vq-dispatch-choices')), '串行执行 限制并发 错峰执行')
   assert.deepEqual(hints(), ['满额时排队，调低上限不中断任务。'])
   assert.equal(field().props.value, '3')
@@ -1544,10 +1549,13 @@ test('dispatch settings cancel without writes, show Host conflicts and work in t
   const data = dispatchPayload()
   const page = await mountList({ locale: 'en-US', respond: call => call.method === 'POST'
     ? { ok: false, result: { code: 'dispatch_changed' } } : data })
-  const editor = () => component(page, 'vq-dispatch-editor')
+  const editor = () => dispatchEditor(page)
   assert.match(page.text(), /Waiting for a slot/)
   assert.equal(textOf(component(page, 'vq-dispatch-name')), 'Dispatch mode')
   await page.act(() => clickable(page.tree, 'Dispatch mode'))
+  const counts = component(page, 'vq-dispatch-counts')
+  assert.equal(textOf(counts), 'Running 1 Waiting 1')
+  assert.equal(nodes(counts).find(n => n.props['data-state'] === 'held').props.title, 'Waiting for a slot')
   await page.act(() => clickable(editor(), 'Staggered'))
   assert.equal(textOf(component(page, 'vq-dispatch-fixed')), 'No limit')
   await page.act(() => editor().props.onKeyDown({ key: 'Escape' }))

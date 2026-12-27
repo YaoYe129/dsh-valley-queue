@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
         dispatchLimit: '最大并发数',
         dispatchSingle: '固定为 1', dispatchUnlimited: '不限',
         dispatchShort: n => '并发 ' + n,
-        dispatchCount: (n, held) => '执行中 ' + n + ' · 等待派发 ' + held,
+        dispatchHeld: '等待派发',
         dispatchLess: '减少最大并发数', dispatchMore: '增加最大并发数',
         dispatchSaved: '派发设置已保存',
         dispatchTemporary: '设置只在本次运行中生效，重载后恢复默认配置。',
@@ -689,7 +689,7 @@ window.__ModuleLoader__.load({
         dispatchLimit: 'Concurrency limit',
         dispatchSingle: 'Fixed at 1', dispatchUnlimited: 'No limit',
         dispatchShort: n => 'Limit ' + n,
-        dispatchCount: (n, held) => n + ' running · ' + held + ' waiting',
+        dispatchHeld: 'Waiting',
         dispatchLess: 'Decrease concurrency limit', dispatchMore: 'Increase concurrency limit',
         dispatchSaved: 'Dispatch settings saved',
         dispatchTemporary: 'These settings apply until the plugin reloads.',
@@ -1332,7 +1332,7 @@ window.__ModuleLoader__.load({
 .vq-chart{display:flex;flex-direction:column;min-width:0;padding:16px clamp(14px,2cqw,22px) 14px;
   border:1px solid var(--line);border-radius:var(--r-card);color:var(--ink-2);
   background:linear-gradient(130deg,color-mix(in srgb,var(--vq-b) 4%,transparent),transparent 65%),var(--panel)}
-.vq-page[data-theme="dark"][data-palette="island"] :is(.vq-chart,.vq-budget-edit){--panel:#07232c}
+.vq-page[data-theme="dark"][data-palette="island"] :is(.vq-chart,.vq-settings-bar){--panel:#07232c}
 .vq-chart-head,.vq-chart-caption{display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap}
 .vq-chart-head{min-height:24px;overflow-wrap:anywhere}
 .vq-chart-head h3{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--ink);margin:0}
@@ -1460,8 +1460,8 @@ window.__ModuleLoader__.load({
 .vq-activity{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:9px 0;border-bottom:1px solid var(--line-2)}
 .vq-state{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;min-height:30px;border:1px solid transparent;border-radius:9px;
   cursor:pointer;background:transparent;color:var(--ink-2);font:inherit;font-size:12px;line-height:1.4}
-.vq-state .vq-dot{background:var(--ink-3);width:6px;height:6px}
-.vq-state[data-state="running"] .vq-dot{background:var(--mint)}
+:is(.vq-state,.vq-dispatch-counts) .vq-dot{background:var(--ink-3);width:6px;height:6px}
+.vq-state[data-state="running"] .vq-dot,.vq-dispatch-counts [data-state="running"] .vq-dot{background:var(--mint)}
 .vq-state[data-state="review"] .vq-dot{background:var(--amber-dot);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber-dot) 16%,transparent)}
 .vq-state[data-state="review"]{color:var(--amber)}
 .vq-state:hover,.vq-state[aria-pressed="true"]{border-color:var(--line);color:var(--link);background:var(--selected)}
@@ -1576,7 +1576,7 @@ window.__ModuleLoader__.load({
 .vq-foot-tools .vq-link[aria-expanded="true"]:not(.vq-link--danger){color:var(--link);background:var(--selected)}
 .vq-foot-tools .vq-link--danger:enabled{color:var(--red)}
 
-/* Budget and confirmation each use the panel's own light/dark colors. */
+/* Inline settings and confirmations inherit the panel's light/dark colors. */
 .vq-editor{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--accent);
   display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px;padding:14px 17px;border:1px solid var(--line-2);
   border-radius:var(--r-card);background:linear-gradient(110deg,color-mix(in srgb,var(--near) 8%,transparent),
@@ -1588,15 +1588,17 @@ window.__ModuleLoader__.load({
 .vq-editor .vq-input,.vq-editor .vq-btn{font-size:13px;height:36px}
 .vq-editor .vq-input{font-variant-numeric:tabular-nums}
 .vq-editor [role="alert"]{color:var(--red);font-size:12px}
-/* Keep the editable amount independent of the quick range's upper bound. */
-.vq-editor.vq-budget-edit{display:grid;grid-template-columns:clamp(232px,21cqw,290px) minmax(0,1fr) clamp(118px,11cqw,164px) auto;
+/* Align the numeric fields and actions when budget and dispatch are open together. */
+.vq-editor.vq-settings-bar{--settings-field:clamp(118px,11cqw,164px);display:grid;
   padding:16px clamp(14px,2cqw,22px);column-gap:clamp(12px,1.6cqw,24px);border-color:var(--line)}
+.vq-settings-bar .vq-editor-actions{border-inline-start:1px solid var(--line-2);padding-inline-start:clamp(12px,1.5cqw,22px)}
+.vq-settings-bar .vq-editor-actions .vq-btn{height:36px;font-size:13px;padding-inline:14px}
+/* Keep the editable amount independent of the quick range's upper bound. */
+.vq-editor.vq-budget-edit{grid-template-columns:clamp(232px,21cqw,290px) minmax(0,1fr) var(--settings-field) auto}
 .vq-budget-edit .vq-editor-title label{font-size:14px}
 .vq-budget-edit .vq-input,.vq-currency-sign{grid-area:1/1}
 .vq-budget-edit .vq-input{min-width:0;padding-left:28px;font-size:14px;font-weight:550}
 .vq-currency-sign{align-self:center;justify-self:start;color:var(--ink-3);margin-left:12px;pointer-events:none;z-index:1}
-.vq-budget-edit .vq-editor-actions{border-left:1px solid var(--line-2);padding-left:clamp(12px,1.5cqw,22px)}
-.vq-budget-edit .vq-editor-actions .vq-btn{height:36px;font-size:13px;padding-inline:14px}
 .vq-budget-range{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;
   font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-3);min-width:0;direction:ltr}
 .vq-budget-range>span{line-height:28px;text-align:center}
@@ -1764,7 +1766,7 @@ window.__ModuleLoader__.load({
   transition:border-color .16s var(--ease),box-shadow .16s var(--ease)}
 .vq-input{height:40px;padding-top:0;padding-bottom:0}
 .vq-textarea{min-height:84px;resize:vertical;line-height:1.6}
-.vq-input:focus,.vq-textarea:focus{outline:none;border-color:var(--link);
+.vq-input:focus,.vq-textarea:focus,.vq-stepper:has(input:focus){outline:none;border-color:var(--link);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 14%,transparent)}
 .vq-err{font-size:11.5px;color:var(--red);margin-top:6px}
 
@@ -1847,7 +1849,8 @@ window.__ModuleLoader__.load({
 .vq-ws-row .vq-btn{position:absolute;right:4px;height:29px;padding:0 8px;font-size:12px;border-radius:6px;
   background:var(--panel-hi);color:var(--link)}
 .vq-ws-row .vq-btn:hover{background:var(--selected)}
-.vq-ws-row .vq-input[aria-invalid="true"],.vq-editor .vq-input[aria-invalid="true"]{
+.vq-ws-row .vq-input[aria-invalid="true"],.vq-editor .vq-input[aria-invalid="true"],
+.vq-editor .vq-stepper:has(input[aria-invalid="true"]){
   border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
 .vq-ws-new .vq-err{display:block}
 .vq-ws-new .vq-field .vq-label{margin-bottom:5px}
@@ -2246,48 +2249,47 @@ window.__ModuleLoader__.load({
 .vq-find button:hover{color:var(--link);background:var(--selected)}
 .vq-find span{white-space:nowrap;color:var(--link)}
 .vq-viewbar{container:vqviews/inline-size}
-.vq-findbar,.vq-dispatch-toggle,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-buttons,.vq-dispatch-warning{
+.vq-findbar,.vq-dispatch-toggle,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-warning{
   display:flex;align-items:center;gap:10px}
 .vq-findbar{container:vqtools/inline-size;margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
 .vq-findbar .vq-find{flex:1 1 0;max-width:22em;margin:0 0 0 auto;font-size:inherit}
 .vq-dispatch-toggle,.vq-dispatch-choices button,.vq-stepper button{font:inherit;cursor:pointer;color:var(--ink-2);
   appearance:none;background:none;border:0;padding:0;white-space:nowrap}
 .vq-dispatch-toggle{gap:.5em;max-width:48%;height:max(34px,calc(2.2em + 2px));padding:0 .8em;border-radius:.65em;
-  border:1px solid var(--rule);background:var(--panel-hi);font-weight:500}
+  font-weight:500;transition:background-color .16s}
 .vq-dispatch-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .vq-dispatch-name{flex:none}
-.vq-dispatch-value{border-inline-start:1px solid var(--rule);padding-inline-start:.6em;color:var(--link)}
+.vq-dispatch-value{border-inline-start:1px solid var(--line-2);padding-inline-start:.6em;color:var(--link)}
 .vq-dispatch-toggle svg,.vq-dispatch-warning svg{flex:none}
 .vq-dispatch-toggle svg:first-child{color:var(--link)}
-.vq-dispatch-toggle svg:last-child{transform:rotate(90deg)}
+.vq-dispatch-toggle svg:last-child{transform:rotate(90deg);transition:transform .2s var(--ease)}
 .vq-dispatch-toggle[aria-expanded="true"] svg:last-child{transform:rotate(-90deg)}
-.vq-dispatch-toggle:hover,.vq-dispatch-toggle[aria-expanded="true"]{border-color:var(--ring);color:var(--link)}
+.vq-dispatch-toggle:hover{background:var(--panel-hover);color:var(--link)}
+.vq-dispatch-toggle[aria-expanded="true"]{background:var(--selected);color:var(--link)}
 .vq-dispatch-editor,.vq-dispatch-warning{order:4;flex:1 1 100%;min-width:0;margin:0 0 6px}
-/* Match the search field and list tabs. Keep all three modes on the same
-   grid so switching never moves the limit, cancel or save controls. */
-.vq-dispatch-editor{--dispatch-size:34px;--dispatch-gap:clamp(12px,1.8cqw,22px);--dispatch-limit:110px;
-  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;
-  grid-template-areas:"modes limit actions" "info counts actions";gap:6px var(--dispatch-gap);
-  padding:12px clamp(12px,1.7cqw,20px);color:var(--ink-2);font-size:var(--unit);line-height:1.5;
-  border:1px solid var(--rule);border-radius:var(--r-md);
-  background:linear-gradient(105deg,color-mix(in srgb,var(--vq-a) 5%,transparent),transparent 55%),var(--panel)}
+/* Keep the same grid for every mode so the field and actions stay in place. */
+.vq-editor.vq-dispatch-editor{grid-template-columns:minmax(0,1fr) auto auto;
+  grid-template-areas:"modes limit actions" "info counts counts";row-gap:6px;
+  padding-block:12px;color:var(--ink-2);font-size:var(--unit);line-height:1.5}
 .vq-viewbar:has(.vq-dispatch-editor){border-bottom-color:transparent}
 .vq-dispatch-choices{grid-area:modes;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
-  padding:2px;gap:2px;min-width:0;width:min(100%,clamp(300px,32cqw,410px));
-  background:var(--bg);border:1px solid var(--line);border-radius:9px}
+  gap:4px;min-width:0;width:min(100%,clamp(300px,32cqw,410px))}
 .vq-dispatch-choices button{display:flex;align-items:center;justify-content:center;gap:6px;
-  padding:0 4px;min-height:calc(var(--dispatch-size) - 6px);border-radius:6px;border:1px solid transparent}
-.vq-dispatch-choices button:hover,.vq-stepper button:enabled:hover{color:var(--link);background:var(--panel-hi)}
-.vq-dispatch-choices button[aria-pressed="true"]{background:var(--selected);border-color:var(--ring);color:var(--link);font-weight:600}
+  padding:0 4px;min-height:36px;border-radius:.48em;font-weight:500;transition:background-color .16s}
+.vq-dispatch-choices button[aria-pressed="false"]:enabled:hover,.vq-stepper button:enabled:hover{
+  color:var(--link);background:var(--panel-hover)}
+.vq-dispatch-choices button[aria-pressed="true"]{font-weight:650}
+.vq-dispatch-choices button[aria-pressed="true"],.vq-queue .vq-tabs .vq-tab[aria-selected="true"]{
+  background:var(--selected);color:var(--link)}
 .vq-dispatch-limit{grid-area:limit;justify-content:flex-end;gap:10px;min-width:0}
 .vq-dispatch-limit label{font-weight:500;line-height:1.3;text-wrap:balance}
-.vq-stepper,.vq-dispatch-fixed{width:var(--dispatch-limit);height:var(--dispatch-size);border-radius:8px;flex:none}
-.vq-dispatch-fixed{display:grid;place-items:center;background:var(--control);color:var(--ink-2);font-weight:550}
-.vq-stepper{gap:0;background:var(--control);border:1px solid var(--control-edge);padding:1px}
-.vq-stepper:focus-within{border-color:var(--link)}
-.vq-stepper button{display:grid;place-items:center;width:calc(var(--dispatch-size) - 4px);height:100%;border-radius:6px;flex:none}
-.vq-stepper input{flex:1 1 0;font:inherit;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;min-width:0;
-  color:var(--ink);background:none;border:0;border-inline:1px solid var(--line-2);border-radius:0;padding:0 3px}
+.vq-stepper,.vq-dispatch-fixed{width:var(--settings-field);flex:none}
+.vq-dispatch-fixed{display:grid;place-items:center;height:36px;color:var(--link);font-weight:550}
+.vq-stepper{gap:0;padding:1px}
+.vq-stepper button{display:grid;place-items:center;width:32px;height:100%;border-radius:var(--r-sm);color:var(--link);flex:none}
+.vq-stepper input{flex:1 1 0;font:inherit;font-size:14px;font-weight:550;font-variant-numeric:tabular-nums;
+  text-align:center;min-width:0;color:var(--ink);background:none;border:0;padding:0 3px}
+.vq-stepper input:focus-visible{outline:none}
 .vq-stepper input[aria-invalid="true"],.vq-dispatch-info[role="alert"]{color:var(--red)}
 .vq-dispatch-editor button:disabled{cursor:default;opacity:.48}
 .vq-dispatch-info,.vq-dispatch-counts{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere;min-width:0}
@@ -2298,10 +2300,17 @@ window.__ModuleLoader__.load({
 .vq-dispatch-hints{display:grid;min-width:0}
 .vq-dispatch-hints span{grid-area:1/1;align-self:center}
 .vq-dispatch-hints span[aria-hidden="true"]{visibility:hidden}
-.vq-dispatch-counts{grid-area:counts;text-align:right;font-variant-numeric:tabular-nums}
-.vq-dispatch-buttons{grid-area:actions;gap:4px;padding-inline-start:var(--dispatch-gap);border-inline-start:1px solid var(--rule)}
-.vq-dispatch-buttons .vq-btn{height:var(--dispatch-size);font-size:var(--unit);padding-inline:12px;border-radius:8px}
+.vq-dispatch-counts{grid-area:counts;display:flex;justify-content:flex-end;gap:2px 10px;
+  flex-wrap:wrap;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.vq-dispatch-counts>span{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.vq-dispatch-counts strong{font-weight:600;color:var(--ink)}
+.vq-dispatch-buttons{grid-area:actions}
 .vq-dispatch-warning{color:var(--amber);font-size:var(--unit)}
+@media (forced-colors:active){
+  .vq-dispatch-choices button[aria-pressed="true"]{outline:1px solid Highlight;outline-offset:-2px}
+  .vq-dispatch-toggle[aria-expanded="true"]{outline:1px solid Highlight;outline-offset:-1px}
+  .vq-stepper:has(input:focus-visible){outline:2px solid Highlight}
+}
 .vq-line[data-kind="held"] .vq-node{border:1px dashed var(--link);background:var(--bg)}
 @container vqtools (max-width:440px){
   .vq-dispatch-value{display:none}
@@ -2310,38 +2319,41 @@ window.__ModuleLoader__.load({
   .vq-dispatch-toggle svg:first-child{display:none}
 }
 @container vqviews (min-width:920px){
-  .vq-dispatch-editor{grid-template-columns:clamp(300px,32cqw,410px) minmax(0,1fr) auto auto;
-    grid-template-areas:"modes info limit actions" "modes counts limit actions";row-gap:2px;padding-block:13px}
-  .vq-dispatch-limit{padding-inline-start:var(--dispatch-gap);border-inline-start:1px solid var(--rule)}
-  .vq-dispatch-info:not([role="alert"]){color:var(--ink-2)}
+  .vq-editor.vq-dispatch-editor{grid-template-columns:clamp(290px,31cqw,410px) minmax(0,1fr) auto auto;
+    grid-template-areas:"modes counts limit actions" "modes info limit actions";row-gap:2px;padding-block:13px}
   .vq-dispatch-info:not([role="alert"]) svg{display:none}
-  .vq-dispatch-counts{text-align:left}
+  .vq-dispatch-counts{justify-content:flex-start}
 }
 @container vqviews (min-width:1230px){
-  .vq-dispatch-editor{grid-template-columns:clamp(350px,29cqw,410px) minmax(0,1fr) auto auto auto;
+  .vq-editor.vq-dispatch-editor{grid-template-columns:clamp(350px,29cqw,410px) minmax(0,1fr) auto auto auto;
     grid-template-areas:"modes info counts limit actions";padding-block:14px}
   .vq-dispatch-choices{width:100%}
+}
+@container vqviews (max-width:820px){
+  .vq-editor.vq-dispatch-editor{column-gap:12px}
+  .vq-dispatch-editor .vq-dispatch-buttons{border:0;padding:0;justify-self:end}
 }
 @container vqviews (max-width:800px){
   .vq-findbar{order:3;flex:1 1 100%;margin:0 0 8px}
   .vq-findbar .vq-find{order:0;flex:1 1 0;max-width:none;margin:0}
 }
 @container vqviews (max-width:770px){
-  .vq-dispatch-editor{grid-template-columns:minmax(0,1fr) auto;
-    grid-template-areas:"modes limit" "info actions" "counts actions";row-gap:4px}
-  .vq-dispatch-choices{width:min(100%,356px);margin-bottom:4px}
-  .vq-dispatch-counts{text-align:left}
-  .vq-dispatch-buttons{border:0;padding:0;justify-self:end}
+  .vq-editor.vq-dispatch-editor{grid-template-columns:minmax(0,1fr) 8em var(--settings-field) auto;
+    grid-template-areas:"modes modes counts counts" "info limit limit actions";row-gap:10px}
+  .vq-dispatch-choices{width:min(100%,356px)}
 }
-@container vqviews (max-width:585px){
-  .vq-dispatch-editor{
-    grid-template-columns:minmax(0,1fr) auto;row-gap:9px;
-    grid-template-areas:"modes modes" "info info" "limit limit" "counts actions"}
-  .vq-dispatch-choices{width:100%;margin:0}
+@container vqviews (max-width:570px){
+  .vq-editor.vq-dispatch-editor{
+    grid-template-columns:minmax(0,1fr) 4em auto;gap:9px 10px;padding:13px;
+    grid-template-areas:"modes modes modes" "info counts counts" "limit limit actions"}
+  .vq-dispatch-choices{width:100%}
   .vq-dispatch-limit{justify-content:space-between}
-  .vq-dispatch-buttons .vq-btn{padding-inline:9px}
+  .vq-dispatch-editor .vq-dispatch-buttons .vq-btn{padding-inline:9px}
 }
 @container vqviews (max-width:460px){
+  .vq-editor.vq-dispatch-editor{grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"modes modes" "info info" "limit limit" "counts actions"}
+  .vq-dispatch-counts{justify-content:flex-start}
   .vq-dispatch-choices button svg{display:none}
   .vq-findbar{gap:6px}
   .vq-dispatch-toggle{padding-inline:.6em;gap:.35em}
@@ -2350,8 +2362,8 @@ window.__ModuleLoader__.load({
   .vq-dispatch-choices{font-size:12px;gap:1px}
   .vq-dispatch-choices button{white-space:normal;padding:1px;overflow-wrap:anywhere}
   .vq-dispatch-toggle svg:last-child{display:none}
-  .vq-dispatch-editor{padding:10px;column-gap:6px}
-  .vq-dispatch-buttons .vq-btn{padding-inline:7px}
+  .vq-editor.vq-dispatch-editor{padding:10px;column-gap:6px}
+  .vq-dispatch-editor .vq-dispatch-buttons .vq-btn{padding-inline:7px}
 }
 @container vqviews (max-width:750px){
   .vq-find{order:3;flex:1 1 100%;margin:0 0 8px}
@@ -2456,7 +2468,6 @@ window.__ModuleLoader__.load({
 .vq-queue .vq-tabs::after{content:none}
 .vq-queue .vq-tabs .vq-tab{font-size:inherit;padding:.25em .78em;gap:.45em;border-radius:.48em;min-height:max(34px,2em)}
 .vq-queue .vq-tab .vq-c,.vq-activity .vq-state strong{font:inherit;color:inherit}
-.vq-queue .vq-tabs .vq-tab[aria-selected="true"]{background:var(--selected);color:var(--link)}
 .vq-queue .vq-activity{padding:0;gap:.12em .6em;border-bottom:0;font-size:.9em}
 .vq-queue .vq-state{font-size:inherit;padding:.3em .48em}
 .vq-queue .vq-state svg{width:1.18em;height:1.18em}
@@ -2667,12 +2678,12 @@ window.__ModuleLoader__.load({
 .vq-select-record:has(:enabled){cursor:pointer}
 /* Paint above the scenery. The mask leaves chart tips, menus and focus rings unclipped. */
 .vq-sweep{display:none}
-:is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-budget-edit,.vq-trow.is-open){
+:is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-settings-bar,.vq-trow.is-open){
   position:relative;box-shadow:var(--card-shadow)}
 @supports (mask-composite:exclude){
   @media (forced-colors:none){
-    :is(.vq-hero,.vq-chart,.vq-editor.vq-budget-edit){border-color:transparent;--edge-inset:-1px}
-    :is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-budget-edit,.vq-trow.is-open,.vq-window-toggle)::after,
+    :is(.vq-hero,.vq-chart,.vq-editor.vq-settings-bar){border-color:transparent;--edge-inset:-1px}
+    :is(.vq-grid,.vq-wallet,.vq-hero,.vq-chart,.vq-settings-bar,.vq-trow.is-open,.vq-window-toggle)::after,
     .vq-sweep{
       content:"";position:absolute;inset:var(--edge-inset,0);border-radius:inherit;
       pointer-events:none;z-index:2;padding:1px;background:var(--card-edge);
@@ -6144,7 +6155,7 @@ window.__ModuleLoader__.load({
         unreadable ? h('div', { className: 'vq-pricing-source', role: 'alert' }, t.budgetLost) : null,
 
         editing ? h('section', {
-          id: 'vq-budget-edit', className: 'vq-editor vq-budget-edit', 'aria-label': t.budgetEdit,
+          id: 'vq-budget-edit', className: 'vq-editor vq-settings-bar vq-budget-edit', 'aria-label': t.budgetEdit,
           onKeyDown: event => { if (!saving) onEscape(event, cancelEdit) },
         },
           h('div', { className: 'vq-editor-title' },
@@ -6472,7 +6483,7 @@ window.__ModuleLoader__.load({
         }
       }
       return h('section', {
-        className: 'vq-dispatch-editor', id: 'vq-dispatch-settings', 'aria-label': t.dispatch, 'aria-busy': saving,
+        className: 'vq-editor vq-settings-bar vq-dispatch-editor', id: 'vq-dispatch-settings', 'aria-label': t.dispatch, 'aria-busy': saving,
         onKeyDown: event => { if (!sending.current) onEscape(event, onClose) },
       },
         h('div', { ref: choices, className: 'vq-dispatch-choices', role: 'group', 'aria-label': t.dispatch },
@@ -6482,7 +6493,7 @@ window.__ModuleLoader__.load({
           }, h(dispatchIcons[key], { size: 15 }), name))),
         h('div', { className: 'vq-dispatch-limit' },
           h('label', { htmlFor: mode === 'limited' ? 'vq-concurrency' : 'vq-fixed-limit' }, t.dispatchLimit),
-          mode === 'limited' ? h('div', { className: 'vq-stepper' },
+          mode === 'limited' ? h('div', { className: 'vq-input vq-stepper' },
             h('button', { type: 'button', disabled: locked || (valid && limit === 1),
               'aria-label': t.dispatchLess, onClick: () => step(-1) }, h(IconMinus, { size: 16 })),
             h('input', {
@@ -6507,8 +6518,11 @@ window.__ModuleLoader__.load({
           h('div', null, problem || h('div', { className: 'vq-dispatch-hints' },
             Object.entries(t.dispatchHints).map(([key, hint]) => h('span', { key, 'aria-hidden': key !== mode }, hint))),
             !problem && !dispatch.persistent ? h('div', null, t.dispatchTemporary) : null)),
-        h('div', { className: 'vq-dispatch-counts' }, t.dispatchCount(dispatch.running, dispatch.held)),
-        h('div', { className: 'vq-dispatch-buttons' },
+        h('div', { className: 'vq-dispatch-counts' },
+          ['running', 'held'].map(kind => h('span', { key: kind, 'data-state': kind, title: t.activity[kind] },
+            h('span', { className: 'vq-dot', 'aria-hidden': 'true' }),
+            kind === 'held' ? t.dispatchHeld : t.activity.running, h('strong', null, String(dispatch[kind]))))),
+        h('div', { className: 'vq-editor-actions vq-dispatch-buttons' },
           h(Button, { variant: 'ghost', disabled: saving, onClick: onClose }, t.cancel),
           h(Button, { variant: 'primary', icon: saving ? IconRefresh : IconTick, spin: saving, disabled: locked || invalid,
             onClick: save }, t.budgetEditSave)))
