@@ -3835,6 +3835,61 @@ test('a profile-only Host loads a saved cap before admission, survives reload an
   await last.dispose()
 })
 
+test('overlapping plugin instances cannot both confirm conflicting profile settings', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valley-settings-'))
+  const hosts = [queueSettingsFixture({}, false, dir), queueSettingsFixture({}, false, dir)]
+  t.after(async () => {
+    for (const host of hosts) await host.dispose()
+    for (const name of await readdir(dir)) await unlink(join(dir, name))
+    await rmdir(dir)
+  })
+  const budgets = await Promise.all(hosts.map((host, i) =>
+    host.send('budget', { dailyBudgetUsd: i + 1, expectedDailyBudgetUsd: 0 })))
+  const modes = await Promise.all(hosts.map((host, i) =>
+    host.send('dispatch', { dispatchMode: 'limited', maxConcurrency: i + 1,
+      expectedDispatchMode: 'limited', expectedMaxConcurrency: 3 })))
+  assert.equal(budgets.filter(reply => reply.ok).length, 1)
+  assert.equal(budgets.find(reply => !reply.ok).result.code, 'budget_changed')
+  assert.equal(modes.filter(reply => reply.ok).length, 1)
+  assert.equal(modes.find(reply => !reply.ok).result.code, 'dispatch_changed')
+  for (const host of hosts) {
+    const state = await host.send()
+    assert.equal(state.window.policy.dailyBudgetUsd, budgets.find(reply => reply.ok).result.dailyBudgetUsd)
+    assert.equal(state.queue.dispatch.maxConcurrency, modes.find(reply => reply.ok).result.maxConcurrency)
+  }
+  assert.equal((await readdir(dir)).some(name => name.endsWith('.tmp')), false)
+})
+
+test('a stale budget save cannot replace a limit repaired on disk and cannot ignore new corruption', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valley-budget-'))
+  t.after(async () => {
+    for (const name of await readdir(dir)) await unlink(join(dir, name))
+    await rmdir(dir)
+  })
+  const first = queueSettingsFixture({}, false, dir)
+  assert.equal((await first.send('budget', { dailyBudgetUsd: 0 })).ok, true)
+  await first.dispose()
+  const file = join(dir, (await readdir(dir)).find(name => name.endsWith('.budget.json')))
+  await writeFile(file, '{')
+  const second = queueSettingsFixture({}, false, dir)
+  assert.equal((await second.send()).window.budgetLoadFailed, true)
+  await writeFile(file, JSON.stringify({ version: 1, dailyBudgetUsd: 4 }))
+  const stale = await second.send('budget', { dailyBudgetUsd: 0 })
+  assert.equal(stale.result.code, 'budget_changed')
+  assert.equal((await second.send('budget')).result.dailyBudgetUsd, 4)
+  assert.equal((await second.send()).window.budgetLoadFailed, false)
+  await second.dispose()
+  const third = queueSettingsFixture({}, false, dir)
+  assert.equal((await third.send('budget')).result.dailyBudgetUsd, 4)
+  await writeFile(file, '{"version":1,"dailyBudgetUsd":-1}')
+  assert.equal((await third.send('budget', { dailyBudgetUsd: 0 })).result.code, 'budget_changed')
+  assert.equal((await third.send()).window.budgetLoadFailed, true)
+  assert.equal((await third.send('enqueue', { tasks: [{ prompt: 'guard' }] })).result.code, 'budget_unavailable')
+  assert.equal((await third.send('budget', { dailyBudgetUsd: null })).ok, true)
+  assert.equal((await third.send()).window.budgetLoadFailed, false)
+  await third.dispose()
+})
+
 test('a profile reload can park appointments while the model editor waits for disposal', { timeout: 3000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'valley-settings-'))
   t.after(() => rmdir(dir))

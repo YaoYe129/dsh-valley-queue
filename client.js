@@ -6466,15 +6466,17 @@ window.__ModuleLoader__.load({
             expectedDispatchMode: original.dispatchMode, expectedMaxConcurrency: original.maxConcurrency,
           })
           const response = await requestJson('/dispatch', { method: 'POST', body })
-          if (!response?.ok) {
-            const code = response?.result?.code
+          const result = response?.result
+          if (response?.ok !== true || result?.code || result?.dispatchMode !== mode ||
+              result.maxConcurrency !== limit || typeof result.persistent !== 'boolean') {
+            const code = result?.code
             setError(t.errors[code] || t.errors.dispatch_save_failed)
-            if (code === 'dispatch_changed') onRefresh({ manual: true })
+            if (!code || code === 'dispatch_changed') onRefresh({ manual: true })
             return
           }
           onClose()
           onRefresh({ manual: true })
-          onToast(response.result?.persistent === false ? t.dispatchTemporary : t.dispatchSaved)
+          onToast(result.persistent ? t.dispatchSaved : t.dispatchTemporary)
         } catch {
           setError(t.errors.dispatch_save_failed)
         } finally {
@@ -7314,22 +7316,29 @@ window.__ModuleLoader__.load({
       return /^(?:[a-z]:|[\\/]{2})/i.test(path) ? path.replace(/\\/g, '/').toLowerCase() : path
     }
 
-    function withFiles(prompt, files, heading) {
+    function withFiles(prompt, files, heading, eol = '\n') {
       if (!files.length) return prompt
-      return prompt + '\n\n' + heading + '\n' + files.map(path => '@"' + path + '"').join('\n')
+      return [prompt, '', heading, ...files.map(path => '@"' + path + '"')].join(eol)
+    }
+
+    function editedPrompt(draft, t) {
+      return withFiles(draft.prompt, draft.files, draft.fileHeading || t.fileHeading, draft.fileEol)
     }
 
     // Parse only the exact trailing block we write. Ordinary @ mentions and
-    // hand-written task instructions stay editable as plain text.
+    // hand-written task instructions stay editable as plain text. Keep the
+    // original line endings so opening a Windows task does not count as an edit.
     function splitFiles(prompt) {
       for (const { fileHeading } of [COPY.zh, COPY.en]) {
-        const marker = '\n\n' + fileHeading + '\n'
-        const start = prompt.lastIndexOf(marker)
-        if (start < 1) continue
-        const files = prompt.slice(start + marker.length).split('\n').map(line => line.slice(2, -1))
-        const text = prompt.slice(0, start)
-        if (files.every(validFilePath) && withFiles(text, files, fileHeading) === prompt) {
-          return { prompt: text, files, fileHeading }
+        for (const fileEol of ['\n', '\r\n']) {
+          const marker = fileEol + fileEol + fileHeading + fileEol
+          const start = prompt.lastIndexOf(marker)
+          if (start < 1) continue
+          const files = prompt.slice(start + marker.length).split(fileEol).map(line => line.slice(2, -1))
+          const text = prompt.slice(0, start)
+          if (files.every(validFilePath) && withFiles(text, files, fileHeading, fileEol) === prompt) {
+            return { prompt: text, files, fileHeading, fileEol }
+          }
         }
       }
       return { prompt, files: [] }
@@ -7337,8 +7346,8 @@ window.__ModuleLoader__.load({
 
     // Only send host paths, never file bytes. Preserve selection order across
     // batches, including when a user edits a task created on another machine.
-    async function inspectFiles(request, paths) {
-      const errors = new Map()
+    async function inspectFiles(request, paths, previous) {
+      const errors = new Map(previous)
       let unavailable = false
       for (let i = 0; i < paths.length; i += 64) {
         const batch = paths.slice(i, i + 64)
@@ -7353,7 +7362,8 @@ window.__ModuleLoader__.load({
           }
           results.forEach((state, idx) => {
             if (state === 'missing' || state === 'unreadable') errors.set(batch[idx], state)
-            else if (state !== 'ok') unavailable = true
+            else if (state === 'ok') errors.delete(batch[idx])
+            else unavailable = true
           })
         } catch {
           unavailable = true
@@ -8671,12 +8681,18 @@ window.__ModuleLoader__.load({
 
       const checkFiles = async paths => {
         const version = ++fileVersion.current
-        if (!paths.length || !payload?.canCheckFiles) {
-          setFileChecks(null)
-          return true
+        // A timeout does not make a known missing file readable. Drop a
+        // problem only when its path is removed or a check confirms success.
+        const errors = new Map()
+        for (const path of paths) {
+          if (fileChecks?.errors?.has(path)) errors.set(path, fileChecks.errors.get(path))
         }
-        setFileChecks({ checking: true })
-        const result = await inspectFiles(requestJson, paths)
+        if (!paths.length || !payload?.canCheckFiles) {
+          setFileChecks(errors.size ? { errors, unavailable: true } : null)
+          return !errors.size
+        }
+        setFileChecks({ checking: true, errors })
+        const result = await inspectFiles(requestJson, paths, errors)
         if (version !== fileVersion.current) return false
         setFileChecks(result)
         return !result.errors.size
@@ -8750,7 +8766,7 @@ window.__ModuleLoader__.load({
       const saveText = async () => {
         if (busy || editChanged || !textDraft) return
         const { id, title, originalTitle, originalPrompt, updatedAt } = textDraft
-        const prompt = withFiles(textDraft.prompt, textDraft.files, textDraft.fileHeading || t.fileHeading)
+        const prompt = editedPrompt(textDraft, t)
         if (!textDraft.prompt.trim()) {
           setPromptInvalid(true)
           return
@@ -9429,8 +9445,7 @@ window.__ModuleLoader__.load({
         if (discarding) return setDiscarding(false)
         const changed = textDraft && (followup
           ? followup.prompt || followup.title || followup.files.length
-          : textDraft.title !== textDraft.originalTitle ||
-            withFiles(textDraft.prompt, textDraft.files, textDraft.fileHeading || t.fileHeading) !== textDraft.originalPrompt)
+          : textDraft.title !== textDraft.originalTitle || editedPrompt(textDraft, t) !== textDraft.originalPrompt)
         if (!checkCreation && (changed || priorDraft.current)) return setDiscarding(true)
         dismissDialog()
       }

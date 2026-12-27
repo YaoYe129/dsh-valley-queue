@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -9,6 +9,7 @@ import { apply } from '../index.js'
 
 const time = hhmm => Date.parse('2026-12-28T' + hhmm + ':00Z')
 const iso = n => new Date(n).toISOString()
+const systemNow = Date.now
 const defaults = { dispatchMode: 'limited', maxConcurrency: 3 }
 const serial = { dispatchMode: 'serial', maxConcurrency: 3 }
 const staggered = { dispatchMode: 'staggered', maxConcurrency: 3 }
@@ -16,8 +17,7 @@ const staggered = { dispatchMode: 'staggered', maxConcurrency: 3 }
 // An independent Host clock fires *all* active due entries in one sweep.
 // Ending a schedule and finishing the corresponding Agent are separate events.
 async function fixture(t, settings = {}, options = {}) {
-  const clock = Date.now
-  let now = time('07:00')
+  let now = time(options.start ?? '07:00')
   Date.now = () => now
   const rows = options.rows ?? []
   const sessions = new Map()
@@ -66,13 +66,16 @@ async function fixture(t, settings = {}, options = {}) {
       async history({ id }) { return { id, records: [], earlierRecordsUnavailable: false, earlierRecordsPruned: false } },
       async create({ timing, title, prompt, target }) {
         const id = 'q' + ++counter
+        if (id === options.failCreate) throw new Error('Host refused this creation')
         assert.ok(Date.parse(timing.at) > now)
         const task = { id, title, prompt, kind: 'at', scheduledAt: timing.at, updatedAt: iso(now),
           status: 'active', createdAt: iso(now), target: target.kind === 'new_once'
             ? { ...target, sessionId: 'reserved-' + id } : target }
         rows.push(task)
         changed()
-        return structuredClone(task)
+        const result = options.liveCreate ? task : structuredClone(task)
+        options.afterCreate?.(task)
+        return result
       },
       async edit({ id, action, expectedUpdatedAt, patch }) {
         const row = find(id)
@@ -99,7 +102,9 @@ async function fixture(t, settings = {}, options = {}) {
     while (disposers.length) await disposers.pop()()
     events.clear()
   }
-  t.after(async () => { await stop(); Date.now = clock })
+  t.after(async () => {
+    try { await stop() } finally { Date.now = systemNow }
+  })
   apply(ctx, entry.config)
   const settle = async () => { changed(); await delay(85) }
   await delay(5)
@@ -113,6 +118,7 @@ async function fixture(t, settings = {}, options = {}) {
   return {
     rows, sessions, delivered, edits, entry, services, call, post, settle, stop, find,
     now: () => now,
+    elapse(ms) { now += ms },
     refuse(id) { refused = id },
     active: () => rows.filter(r => r.status === 'active').map(r => r.id),
     queue: () => call('queue', { active: false }),
@@ -124,7 +130,7 @@ async function fixture(t, settings = {}, options = {}) {
     set(value, expected = defaults) {
       return post('dispatch', { ...value, expectedDispatchMode: expected.dispatchMode, expectedMaxConcurrency: expected.maxConcurrency })
     },
-    async tick(when) {
+    async tick(when, { reconcile = true } = {}) {
       now = typeof when === 'number' ? when : time(when)
       for (const task of rows) {
         if (task.status !== 'active' || Date.parse(task.scheduledAt) > now) continue
@@ -139,7 +145,7 @@ async function fixture(t, settings = {}, options = {}) {
         task.status = 'ended'
         delivered.push(task.id)
       }
-      await settle()
+      if (reconcile) await settle()
     },
     async finish(id) {
       const row = find(id)
@@ -255,35 +261,142 @@ test('settings reject fractions, unsafe integers, unknown modes and stale editor
   assert.equal((await other.queue()).dispatch.dispatchMode, 'limited')
 })
 
-test('a restart retains the configured limit and only reclaims unmodified dispatch holds', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'valley-dispatch-'))
-  try {
-    const first = await fixture(t, {}, { dir, noEditor: true })
-    const choice = { dispatchMode: 'limited', maxConcurrency: 1 }
-    assert.equal((await first.set(choice)).result.persistent, true)
-    await first.add(4)
-    await first.call('pause', { ids: ['q4'] })
-    await first.stop()
-    const files = await readdir(dir)
-    const holds = files.find(file => file.endsWith('.holds.json'))
-    const contents = await readFile(join(dir, holds), 'utf8')
-    assert.doesNotMatch(contents, /private|prompt|session|title|target/i)
-    assert.deepEqual(JSON.parse(contents).markers.map(marker => marker.id), ['q2', 'q3'])
-    first.find('q3').updatedAt = iso(time('07:00') + 500)
-    const second = await fixture(t, {}, { rows: first.rows, dir, noEditor: true })
-    await second.settle()
-    assert.equal((await second.queue()).dispatch.maxConcurrency, 1)
-    assert.equal((await second.queue()).dispatch.held, 1)
-    assert.deepEqual(second.active(), ['q1'])
-    await second.set(staggered, choice)
-    assert.deepEqual(second.active(), ['q1', 'q2'])
-    assert.equal(second.find('q3').status, 'paused')
-    assert.equal(second.find('q4').status, 'paused')
-    await second.stop()
-  } finally {
-    for (const name of await readdir(dir)) await unlink(join(dir, name))
-    await rmdir(dir)
-  }
+function profileTest(name, run) {
+  test(name, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'valley-dispatch-'))
+    try {
+      await run(t, dir)
+    } finally {
+      for (const file of await readdir(dir)) await unlink(join(dir, file))
+      await rmdir(dir)
+    }
+  })
+}
+
+profileTest('a restart retains the configured limit and only reclaims unmodified dispatch holds', async (t, dir) => {
+  const first = await fixture(t, {}, { dir, noEditor: true })
+  const choice = { dispatchMode: 'limited', maxConcurrency: 1 }
+  assert.equal((await first.set(choice)).result.persistent, true)
+  await first.add(4)
+  await first.call('pause', { ids: ['q4'] })
+  await first.stop()
+  const files = await readdir(dir)
+  const holds = files.find(file => file.endsWith('.holds.json'))
+  const contents = await readFile(join(dir, holds), 'utf8')
+  assert.doesNotMatch(contents, /private|prompt|session|title|target/i)
+  assert.deepEqual(JSON.parse(contents).markers.map(marker => marker.id), ['q2', 'q3'])
+  first.find('q3').updatedAt = iso(time('07:00') + 500)
+  const second = await fixture(t, {}, { rows: first.rows, dir, noEditor: true })
+  await second.settle()
+  assert.equal((await second.queue()).dispatch.maxConcurrency, 1)
+  assert.equal((await second.queue()).dispatch.held, 1)
+  assert.deepEqual(second.active(), ['q1'])
+  await second.set(staggered, choice)
+  assert.deepEqual(second.active(), ['q1', 'q2'])
+  assert.equal(second.find('q3').status, 'paused')
+  assert.equal(second.find('q4').status, 'paused')
+  await second.stop()
+})
+
+profileTest('a same-window restart preserves the order of missed parked tasks and their waiting followers', async (t, dir) => {
+  const config = { dispatchMode: 'limited', maxConcurrency: 2, repairOnStart: true }
+  const first = await fixture(t, config, { dir, noEditor: true })
+  await first.add(6)
+  await first.call('pause', { ids: ['q6'] })
+  await first.stop()
+  const second = await fixture(t, config, { dir, noEditor: true, rows: first.rows, start: '07:30' })
+  await second.settle()
+  assert.deepEqual(second.active(), ['q1', 'q2'])
+  const times = second.rows.slice(0, 5).map(task => Date.parse(task.scheduledAt))
+  assert.ok(times[0] >= time('07:31'))
+  assert.ok(times.slice(1).every((at, i) => at - times[i] >= 300_000))
+  await second.tick(times[1])
+  assert.deepEqual(second.delivered, ['q1', 'q2'])
+  await second.finish('q1')
+  assert.deepEqual(second.active(), ['q3'])
+  assert.equal(second.find('q6').status, 'paused')
+  await second.stop()
+})
+
+profileTest('a restart during execution keeps the running slot and never replays a delivery', async (t, dir) => {
+  const first = await fixture(t, serial, { dir, noEditor: true })
+  await first.add(3)
+  await first.tick('07:01', { reconcile: false })
+  const snapshot = structuredClone(first.rows)
+  const sessionId = first.find('q1').lastDelivery.targetSessionId
+  await first.stop()
+  const second = await fixture(t, { ...serial, repairOnStart: true }, {
+    dir, noEditor: true, rows: snapshot, start: '07:13',
+  })
+  second.sessions.set(sessionId, { sessionId, running: true, blank: false })
+  await second.settle()
+  assert.equal((await second.queue()).dispatch.running, 1)
+  assert.deepEqual(second.active(), [])
+  await second.tick('07:20')
+  assert.deepEqual(second.delivered, [])
+  await second.finish('q1')
+  assert.deepEqual(second.active(), ['q2'])
+  await second.tick(Date.parse(second.find('q2').scheduledAt))
+  assert.deepEqual(second.delivered, ['q2'])
+  await second.stop()
+})
+
+test('a delayed config notification cannot trap the dispatcher on a superseded policy', async t => {
+  const h = await fixture(t)
+  await h.add(3)
+  Object.assign(h.entry.config, serial)
+  const refused = await h.set(staggered)
+  assert.equal(refused.result.code, 'dispatch_changed')
+  assert.equal(h.entry.config.dispatchMode, 'serial')
+  assert.equal((await h.queue()).dispatch.dispatchMode, 'serial')
+  assert.deepEqual(h.active(), ['q1'])
+  assert.equal((await h.set(defaults, serial)).ok, true)
+})
+
+profileTest('removing a saved dispatch file restores the configured limit on a conflicting save', async (t, dir) => {
+  const h = await fixture(t, serial, { dir, noEditor: true })
+  assert.equal((await h.set(staggered, serial)).ok, true)
+  await h.add(3)
+  const name = (await readdir(dir)).find(file => file.endsWith('.dispatch.json'))
+  await unlink(join(dir, name))
+  assert.equal((await h.set(defaults, staggered)).result.code, 'dispatch_changed')
+  assert.equal((await h.queue()).dispatch.dispatchMode, 'serial')
+  assert.deepEqual(h.active(), ['q1'])
+  assert.equal((await h.set(defaults, serial)).ok, true)
+  await h.stop()
+})
+
+profileTest('corrupt dispatch preferences observed on save fall back to serial and allow an explicit retry', async (t, dir) => {
+  const h = await fixture(t, {}, { dir, noEditor: true })
+  assert.equal((await h.set(staggered)).ok, true)
+  await h.add(3)
+  const path = join(dir, (await readdir(dir)).find(file => file.endsWith('.dispatch.json')))
+  await writeFile(path, '{"version":1,"dispatchMode":"broken"}')
+  assert.equal((await h.set(defaults, staggered)).result.code, 'dispatch_changed')
+  assert.equal((await h.queue()).dispatch.warning, true)
+  assert.deepEqual(h.active(), ['q1'])
+  assert.equal((await h.set(defaults, serial)).ok, true)
+  assert.equal((await h.queue()).dispatch.warning, undefined)
+  assert.deepEqual(h.active(), ['q1', 'q2', 'q3'])
+  assert.deepEqual(JSON.parse(await readFile(path)), { version: 1, ...defaults })
+  await h.stop()
+})
+
+profileTest('a repaired dispatch file is not overwritten by an editor opened during recovery', async (t, dir) => {
+  const first = await fixture(t, {}, { dir, noEditor: true })
+  assert.equal((await first.set(staggered)).ok, true)
+  await first.stop()
+  const path = join(dir, (await readdir(dir)).find(file => file.endsWith('.dispatch.json')))
+  await writeFile(path, '{')
+  const second = await fixture(t, {}, { dir, noEditor: true })
+  assert.equal((await second.queue()).dispatch.warning, true)
+  const corrected = { version: 1, ...defaults, maxConcurrency: 2 }
+  await writeFile(path, JSON.stringify(corrected))
+  assert.equal((await second.set(staggered, serial)).result.code, 'dispatch_changed')
+  assert.deepEqual(JSON.parse(await readFile(path)), corrected)
+  assert.equal((await second.queue()).dispatch.maxConcurrency, 2)
+  assert.equal((await second.queue()).dispatch.warning, undefined)
+  await second.stop()
 })
 
 test('delivery to a fresh session on older Hosts occupies a slot through approval and temporary read failures', async t => {
@@ -381,6 +494,164 @@ test('deleting a delivery does not free a slot until the Agent actually finishes
   assert.equal((await h.queue()).dispatch.running, 0)
 })
 
+test('an immediate follow-up rechecks occupancy after the Host validates its target', async t => {
+  const h = await fixture(t, serial)
+  await h.add(3)
+  await h.tick('07:01')
+  await h.finish('q1')
+  const source = h.find('q1').lastDelivery
+  const controller = h.services.sessionController
+  const list = controller.list
+  controller.list = async () => {
+    controller.list = list
+    await h.tick('07:06', { reconcile: false })
+    return list()
+  }
+  const reply = await h.post('followup', { id: 'q1', sessionId: source.targetSessionId, deliveredAt: source.deliveredAt,
+    mode: 'now', prompt: 'second turn', requestId: 'valley-followup-racing' })
+  assert.equal(reply.result.code, 'dispatch_full')
+  assert.equal(h.sessions.get(source.targetSessionId).running, false)
+  assert.deepEqual(h.delivered, ['q1', 'q2'])
+})
+
+test('a slow immediate acknowledgement cannot race the next scheduled delivery', async t => {
+  const h = await fixture(t, serial)
+  await h.add(3)
+  await h.tick('07:01')
+  await h.finish('q1')
+  const source = h.find('q1').lastDelivery
+  const controller = h.services.sessionController
+  const prompt = controller.prompt
+  h.elapse(299_000)
+  controller.prompt = async request => {
+    const receipt = await prompt(request)
+    await h.tick('07:06', { reconcile: false })
+    return receipt
+  }
+  const reply = await h.post('followup', { id: 'q1', sessionId: source.targetSessionId, deliveredAt: source.deliveredAt,
+    mode: 'now', prompt: 'continue', requestId: 'valley-followup-slow' })
+  assert.equal(reply.ok, true)
+  assert.deepEqual(h.delivered, ['q1'])
+  assert.equal((await h.queue()).dispatch.running, 1)
+  h.sessions.get(source.targetSessionId).running = false
+  await h.settle()
+  assert.deepEqual(h.active(), ['q2'])
+  await h.tick(Date.parse(h.find('q2').scheduledAt))
+  assert.deepEqual(h.delivered, ['q1', 'q2'])
+})
+
+test('an immediate follow-up needs a confirmed slot and releases it after an explicit refusal', async t => {
+  const h = await fixture(t, serial)
+  await h.add(2)
+  await h.tick('07:01')
+  await h.finish('q1')
+  const source = h.find('q1').lastDelivery
+  const body = { id: 'q1', sessionId: source.targetSessionId, deliveredAt: source.deliveredAt,
+    mode: 'now', prompt: 'continue', requestId: 'valley-followup-refused' }
+  let attempts = 0
+  h.services.sessionController.prompt = async () => { attempts++; return { accepted: false } }
+  h.refuse('q2')
+  assert.equal((await h.post('followup', body)).result.code, 'dispatch_full')
+  assert.equal(attempts, 0)
+  h.refuse(null)
+  assert.equal((await h.post('followup', body)).ok, false)
+  assert.equal(attempts, 1)
+  assert.deepEqual(h.active(), ['q2'])
+  assert.equal((await h.queue()).dispatch.running, 0)
+})
+
+test('a follow-up that finishes before its acknowledgement releases the slot', async t => {
+  const h = await fixture(t, serial)
+  await h.add(2)
+  await h.tick('07:01')
+  await h.finish('q1')
+  const source = h.find('q1').lastDelivery
+  const id = source.targetSessionId
+  h.services.sessionController.prompt = async () => {
+    const event = { type: 'turn/end', time: h.now() + 10, data: { reason: { kind: 'completed' } } }
+    h.services.sessions = new Map([[id, { seq: 1, snapshotEvents: () => [event] }]])
+    h.elapse(25)
+    return { accepted: true }
+  }
+  const reply = await h.post('followup', { id: 'q1', sessionId: id, deliveredAt: source.deliveredAt,
+    mode: 'now', prompt: 'a short turn', requestId: 'valley-followup-quick' })
+  assert.equal(reply.ok, true)
+  await h.settle()
+  assert.equal((await h.queue()).dispatch.running, 0)
+  assert.deepEqual(h.active(), ['q2'])
+})
+
+test('deleting a running delivery before the first scheduler poll keeps its slot occupied', async t => {
+  const h = await fixture(t, serial)
+  await h.add(2)
+  await h.tick('07:01', { reconcile: false })
+  const session = h.sessions.get(h.find('q1').lastDelivery.targetSessionId)
+  assert.deepEqual((await h.call('cancel', { ids: ['q1'] })).deleted, ['q1'])
+  assert.deepEqual(h.active(), [])
+  assert.equal((await h.queue()).dispatch.running, 1)
+  await h.tick('07:15')
+  assert.deepEqual(h.delivered, ['q1'])
+  session.running = false
+  await h.settle()
+  assert.deepEqual(h.active(), ['q2'])
+})
+
+test('zero lead time still books strictly future Host appointments in preview and execution', async t => {
+  const h = await fixture(t, { ...serial, minLeadSeconds: 0, staggerSeconds: 1 })
+  const preview = await h.call('preview', { count: 2 })
+  const slots = preview.slots.map(slot => slot.at)
+  assert.equal(slots[0], iso(h.now() + 1000))
+  await h.add(2)
+  assert.deepEqual(h.rows.map(task => task.scheduledAt), slots)
+  await h.tick(Date.parse(slots[0]))
+  assert.deepEqual(h.delivered, ['q1'])
+  await h.finish('q1')
+  await h.tick(Date.parse(slots[1]))
+  assert.deepEqual(h.delivered, ['q1', 'q2'])
+})
+
+for (const liveCreate of [false, true]) {
+  const kind = liveCreate ? 'live' : 'copied'
+  test(`a failed short-lead batch rolls back its own dispatch pauses with ${kind} Host rows`, async t => {
+    const h = await fixture(t, { ...serial, minLeadSeconds: 1, staggerSeconds: 1 }, { failCreate: 'q3', liveCreate })
+    const result = await h.call('enqueue', { tasks: [{ prompt: 'one' }, { prompt: 'two' }, { prompt: 'three' }] })
+    assert.equal(result.code, 'schedule_failed')
+    assert.deepEqual(result.rolledBack, ['q1', 'q2'])
+    assert.deepEqual(h.rows, [])
+    await h.tick('07:01')
+    assert.deepEqual(h.delivered, [])
+  })
+}
+
+test('a dispatch pause cannot authorize rollback over an intervening Host revision', async t => {
+  const h = await fixture(t, { ...serial, minLeadSeconds: 1, staggerSeconds: 1 }, {
+    failCreate: 'q3',
+    afterCreate(task) {
+      if (task.id === 'q2') task.updatedAt = iso(Date.now() + 100)
+    },
+  })
+  const result = await h.call('enqueue', { tasks: [{ prompt: 'one' }, { prompt: 'two' }, { prompt: 'three' }] })
+  assert.deepEqual(result.rolledBack, ['q1'])
+  assert.deepEqual(result.rollbackFailed, ['q2'])
+  assert.equal(h.edits.some(e => e.action === 'delete' && e.id === 'q2'), false)
+})
+
+test('a fresh legacy delivery removed before the first poll is checked until its approval finishes', async t => {
+  const h = await fixture(t, serial, { legacy: true })
+  await h.add(2)
+  await h.tick('07:01', { reconcile: false })
+  const session = h.sessions.get('session-q1')
+  session.pendingInput = ['approval']
+  session.running = false
+  await h.call('cancel', { ids: ['q1'] })
+  assert.deepEqual(h.active(), [])
+  await h.tick('07:15')
+  assert.deepEqual(h.delivered, ['q1'])
+  session.pendingInput = []
+  await h.settle()
+  assert.deepEqual(h.active(), ['q2'])
+})
+
 test('a confirmed early start outside the window moves a held task ahead without extra concurrency', async t => {
   const h = await fixture(t, { ...serial, windows: [{ start: '12:00', end: '14:00' }] })
   await h.add(3)
@@ -399,6 +670,25 @@ test('a confirmed early start outside the window moves a held task ahead without
   assert.deepEqual(h.active(), ['q1'])
   assert.equal(h.find('q1').scheduledAt, iso(time('12:00')))
 })
+
+for (const mode of [serial, { dispatchMode: 'limited', maxConcurrency: 2 }, staggered]) {
+  test(`a conflicting retime cannot let a later overdue task overtake the first in ${mode.dispatchMode} mode`, async t => {
+    const h = await fixture(t, serial)
+    await h.add(4)
+    await h.tick('07:25')
+    h.refuse('q3')
+    if (mode !== serial) await h.set(mode, serial)
+    await h.finish('q1')
+    assert.equal((await h.queue()).dispatch.warning, true)
+    h.refuse(null)
+    await h.settle()
+    const times = ['q2', 'q3', 'q4'].map(id => Date.parse(h.find(id).scheduledAt))
+    assert.ok(times[0] < times[1] && times[1] < times[2])
+    assert.equal(h.find('q2').status, 'active')
+    await h.tick(Math.min(...times))
+    assert.deepEqual(h.delivered, ['q1', 'q2'])
+  })
+}
 
 test('one conflicting pause does not prevent the other holds, and the list keeps appointment order', async t => {
   const h = await fixture(t, staggered)

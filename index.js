@@ -21,7 +21,7 @@ import {
 } from './src/valley-queue.js'
 import { valleyWindowsFromPeak } from './src/valley-peak.js'
 import { checkFollowupSession, sendFollowup } from './src/valley-followup.js'
-import { checkAttachments, readProfileBudget, writeProfileBudget } from './src/valley-panel.js'
+import { checkAttachments, INVALID_PROFILE_SETTING, readProfileBudget, writeProfileSettings } from './src/valley-panel.js'
 import {
   applyTaskPin, averageTaskCost, deliveredSessionIds, latestSessionDeliveries, modelLabel, parseModelRef, prepareTaskSession,
   readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace, workspaceDetails,
@@ -448,6 +448,7 @@ function resolveConfig(raw) {
   const number = (value, fallback, minimum) => (
     typeof value === 'number' && Number.isFinite(value) && value >= minimum ? value : fallback
   )
+  const lead = number(merged.minLeadSeconds, DEFAULT_CONFIG.minLeadSeconds, 0)
   // A Host can mount multiple queues. Never adopt titles seen by other
   // instances or by an earlier configuration without explicit opt-in.
   const titlePrefix = typeof merged.titlePrefix === 'string' && merged.titlePrefix.trim() !== ''
@@ -467,7 +468,9 @@ function resolveConfig(raw) {
     windows: normalizeWindows(windows),
     ...dispatchSettings(merged),
     staggerSeconds: number(merged.staggerSeconds, DEFAULT_CONFIG.staggerSeconds, 0),
-    minLeadSeconds: number(merged.minLeadSeconds, DEFAULT_CONFIG.minLeadSeconds, 0),
+    // Host appointments must be strictly in the future. Keep previews,
+    // enqueues and resumes aligned when the configured lead rounds to zero.
+    minLeadSeconds: Math.round(lead * 1000) > 0 ? lead : 1,
     minWindowRemainingSeconds: number(merged.minWindowRemainingSeconds, DEFAULT_CONFIG.minWindowRemainingSeconds, 0),
     maxTasks: Math.min(MAX_TASKS_PER_CALL, Math.round(number(merged.maxTasks, DEFAULT_CONFIG.maxTasks, 1))),
     maxPerWindow: Math.max(0, Math.round(number(merged.maxPerWindow, DEFAULT_CONFIG.maxPerWindow, 0))),
@@ -896,11 +899,29 @@ function panelAmount(raw) {
   return Number.isFinite(value) && value >= 0 ? value : null
 }
 
+function applyStoredBudget(state, stored) {
+  state.lastStored = stored
+  // Keep the last known amount for reference, but block new bookings
+  // until a damaged cap is repaired or explicitly reset.
+  if (stored === INVALID_PROFILE_SETTING) {
+    state.failed = true
+    return
+  }
+  state.amount = stored === undefined ? state.configured : stored
+  state.failed = stored === undefined && state.invalidConfig
+}
+
+function updateBudgetConfig(state, raw) {
+  state.configured = panelAmount(raw)
+  state.invalidConfig = raw?.panelBudgetUsd != null && state.configured === null
+  if (!state.file || state.lastStored === undefined) applyStoredBudget(state, undefined)
+}
+
 // The row default, the saved sidebar value and a temporary valley_budget
 // override are independent. A blank sidebar field returns to the row default.
 function bindPanelBudget(config, raw, restart) {
-  const configured = panelAmount(raw)
-  const state = { amount: configured, configured, file: null, failed: raw?.panelBudgetUsd != null && configured === null }
+  const state = { file: null }
+  updateBudgetConfig(state, raw)
   panelBudgets.set(config, state)
   if (!restart) return
   const file = restart.replace(/\.json$/, '.budget.json')
@@ -908,14 +929,10 @@ function bindPanelBudget(config, raw, restart) {
     const prior = readProfileBudget(file)
     // Keep using the same storage if a Host upgrade adds the editor.
     if (prior !== undefined || !defaultsEditor(config)) state.file = file
-    if (prior !== undefined) {
-      state.lastStored = state.amount = prior
-      state.failed = false
-    }
+    if (prior !== undefined) applyStoredBudget(state, prior)
   } catch {
-    // Never silently resume unlimited admission after losing a saved cap.
     state.file = file
-    state.failed = true
+    applyStoredBudget(state, INVALID_PROFILE_SETTING)
   }
 }
 
@@ -934,15 +951,13 @@ async function savePanelBudget(config, tool, body) {
   const before = state.amount
   try {
     if (state.file) {
-      if (!state.failed) {
+      const written = await writeProfileSettings(state.file, { dailyBudgetUsd: daily }, () => {
         const stored = readProfileBudget(state.file)
-        if (stored !== state.lastStored) {
-          state.lastStored = stored
-          state.amount = stored === undefined ? state.configured : stored
-          return { code: 'budget_changed' }
-        }
-      }
-      await writeProfileBudget(state.file, daily)
+        if (stored === state.lastStored) return true
+        applyStoredBudget(state, stored)
+        return false
+      })
+      if (!written) return { code: 'budget_changed' }
       state.lastStored = daily
     } else {
       await target.editor.edit(target.entry, current => {
@@ -989,10 +1004,7 @@ function bindModelDefaults(owner, config, raw) {
       if (!isDeepStrictEqual(previous, dispatchSettings(config))) dispatcher.request()
     }
     const budget = panelBudgets.get(config)
-    if (budget && !budget.file) {
-      budget.amount = panelAmount(candidate)
-      budget.failed = candidate?.panelBudgetUsd != null && budget.amount === null
-    }
+    if (budget) updateBudgetConfig(budget, candidate)
   })
 }
 
@@ -1589,13 +1601,18 @@ async function followupTask(ctx, config, input) {
   const matches = task => task?.id === id && !task.code && ownsTitle(task.title, config) &&
     task.status === 'ended' && task.lastDelivery?.targetSessionId === sessionId &&
     task.lastDelivery.deliveredAt === deliveredAt
-  const queued = await readQueue(ctx, config)
-  if (!queued.some(matches)) return { code: 'followup_changed' }
-  const budget = await readBudget(ctx, config, queued)
+  const initial = await readQueue(ctx, config)
+  if (!initial.some(matches)) return { code: 'followup_changed' }
+  const budget = await readBudget(ctx, config, initial)
   const problem = await checkFollowupSession(ctx, sessionId)
   if (problem) return { code: problem }
   const original = await queueSchedule(ctx).view({ id })
   if (!matches(original)) return { code: 'followup_changed' }
+  // Host deliveries continue during billing and target checks. Re-read the
+  // queue before counting busy sessions or booking the next available seat.
+  // A direct send needs the actual Host pauses for its reservation check.
+  const queued = await readQueue(ctx, config, immediate)
+  if (!queued.some(matches)) return { code: 'followup_changed' }
   const targetId = original.lastDelivery.targetSessionId
   if (!immediate && expectedPricing !== undefined && expectedPricing !== pricingKey(config)) {
     return { code: 'pricing_changed' }
@@ -1608,10 +1625,12 @@ async function followupTask(ctx, config, input) {
   let result
   if (immediate) {
     const dispatcher = dispatchers.get(ctx)
-    if (await dispatcher?.full(queued, targetId)) return { code: 'dispatch_full' }
+    if (dispatcher && !await dispatcher.reserveDirect(queued, targetId)) return { code: 'dispatch_full' }
+    // A short turn may finish before prompt() returns its acknowledgement.
+    const startedAt = Date.now()
     const sent = await sendFollowup(ctx, targetId, prompt, 'valley-followup-' + requestId)
     if (sent.code && sent.code !== 'followup_uncertain') return sent
-    dispatcher?.direct(targetId)
+    dispatcher?.direct(targetId, startedAt)
     result = sent.ok ? { mode, accepted: true } : { code: 'followup_uncertain' }
   } else {
     const prefix = config.titlePrefix
@@ -2350,6 +2369,7 @@ async function resumeTasks(ctx, config, ids, restart = null) {
       available -= 1
       claimed.push(placed?.at ?? plan.kept[0].at)
       changed.push(task.id)
+      if (restart && placed && at <= nowMs) dispatchers.get(ctx)?.caughtUp(at, placed.at, nowMs)
       if (placed !== undefined) {
         moved.push({
           id: task.id,
@@ -2975,13 +2995,14 @@ async function uncertainCreation(ctx, config, priorIds, taskNumber) {
 }
 
 async function rollbackCreation(ctx, original) {
-  // Never take a fresh version as authority to undo the original write.
-  // An absent version only matches a still-unversioned legacy row.
+  // Only accept the creation version or its own confirmed dispatch pause.
+  // Readback still has to match the original contents and that exact revision.
   if (!original || original.status !== 'active' || original.lastDelivery || original.executionActive) return false
-  const current = await matchingReservation(ctx, original)
-  if (!current || current.updatedAt !== original.updatedAt) return false
+  const updatedAt = dispatchers.get(ctx)?.rollbackVersion(original) ?? original.updatedAt
+  const current = await matchingReservation(ctx, { ...original, updatedAt })
+  if (!current || current.updatedAt !== updatedAt) return false
   const result = await queueSchedule(ctx).edit({
-    id: original.id, action: 'delete', expectedUpdatedAt: original.updatedAt ?? null,
+    id: original.id, action: 'delete', expectedUpdatedAt: updatedAt ?? null,
   })
   return result?.deleted === true && result.code === undefined
 }
@@ -3473,7 +3494,7 @@ function registerTools(ctx, config) {
           }
           const removal = { id, action: 'delete' }
           if (typeof task.updatedAt === 'string') removal.expectedUpdatedAt = task.updatedAt
-          const result = await queueSchedule(ctx).edit(removal)
+          const result = await queueSchedule(ctx).edit(removal, task)
           if (result?.deleted === true && result.code === undefined) {
             deleted.push(id)
             const sessionId = preparedSessions(ctx).get(id)?.sessionId

@@ -3,11 +3,10 @@
  * closed. Keep a bounded set armed. Excess reservations live in the Host as
  * versioned pauses, never as a second copy of a prompt or a new schedule.
  */
-import { readFileSync } from 'node:fs'
 import { planResume } from './valley-queue.js'
 import { readHolds, samePause, waitingOnce, writeRestarts } from './valley-restart.js'
 import { readSessionIndex, receiptFor } from './valley-session.js'
-import { writeProfileSettings } from './valley-panel.js'
+import { INVALID_PROFILE_SETTING, readProfileSettings, writeProfileSettings } from './valley-panel.js'
 
 export const DISPATCH_DEFAULTS = { dispatchMode: 'limited', maxConcurrency: 3 }
 const modes = ['limited', 'serial', 'staggered']
@@ -26,47 +25,46 @@ export function dispatchLimit(config) {
 }
 
 function matches(a, b) {
-  return a?.dispatchMode === b?.dispatchMode && a?.maxConcurrency === b?.maxConcurrency
+  if (a == null || b == null || a === INVALID_PROFILE_SETTING || b === INVALID_PROFILE_SETTING) return a === b
+  return a.dispatchMode === b.dispatchMode && a.maxConcurrency === b.maxConcurrency
 }
 
 function readSettings(file) {
-  try {
-    const data = JSON.parse(readFileSync(file, 'utf8'))
+  return readProfileSettings(file, data => {
     const value = dispatchSettings(data)
-    if (data?.version !== 1 || !matches(data, value)) throw new Error('Invalid dispatch settings')
-    return value
-  } catch (error) {
-    if (error.code === 'ENOENT') return
-    throw error
-  }
+    return matches(data, value) ? value : INVALID_PROFILE_SETTING
+  })
 }
 
 // Prefer the Host row so a profile edit and the panel share the same policy.
 // Older Hosts can store only these two settings beside their restart metadata.
 export function dispatchPreferences(config, restart, editor) {
   let file, saved
-  let failed = false
+  let configured = dispatchSettings(config)
   const set = value => {
     Object.assign(config, value)
     if (config.staticBase) Object.assign(config.staticBase, value)
+  }
+  const applySaved = value => {
+    saved = value
+    set(saved === INVALID_PROFILE_SETTING ? { ...configured, dispatchMode: 'serial' } : saved ?? configured)
   }
   if (restart) {
     const path = restart.replace(/\.json$/, '.dispatch.json')
     try {
       saved = readSettings(path)
-      if (saved || !editor()) file = path
-      if (saved) set(saved)
     } catch {
-      file = path
-      failed = true
-      set({ dispatchMode: 'serial' })
+      saved = INVALID_PROFILE_SETTING
     }
+    if (saved !== undefined || !editor()) file = path
+    if (file) applySaved(saved)
   }
   return {
-    get failed() { return failed },
+    get failed() { return saved === INVALID_PROFILE_SETTING },
     get persistent() { return Boolean(file || editor()) },
     update(candidate) {
-      if (!file) set(dispatchSettings(candidate))
+      configured = dispatchSettings(candidate)
+      if (!file) set(configured)
     },
     async save(body) {
       const next = dispatchSettings(body)
@@ -74,32 +72,33 @@ export function dispatchPreferences(config, restart, editor) {
       const expected = { dispatchMode: body.expectedDispatchMode, maxConcurrency: body.expectedMaxConcurrency }
       if (!matches(config, expected)) return { code: 'dispatch_changed' }
       const target = editor()
-      let conflict = false
+      let conflict
       try {
         if (file) {
-          if (!failed) {
+          const written = await writeProfileSettings(file, next, () => {
             const previous = readSettings(file)
-            if (!matches(saved, previous)) {
-              saved = previous
-              if (previous) set(previous)
-              return { code: 'dispatch_changed' }
-            }
-          }
-          await writeProfileSettings(file, next)
+            if (matches(saved, previous)) return true
+            applySaved(previous)
+            return false
+          })
+          if (!written) return { code: 'dispatch_changed' }
           saved = next
         } else if (target) {
           await target.editor.edit(target.entry, current => {
-            if (!matches(dispatchSettings(current), expected)) {
-              conflict = true
+            const actual = dispatchSettings(current)
+            if (!matches(actual, expected)) {
+              conflict = actual
               throw new Error('Dispatch settings changed')
             }
             return { ...current, ...next }
           })
         }
       } catch {
+        // A profile edit can be visible to the editor before its change
+        // notification arrives. Refresh the policy without overwriting it.
+        if (conflict && matches(config, expected)) set(conflict)
         return { code: conflict ? 'dispatch_changed' : 'dispatch_save_failed' }
       }
-      failed = false
       set(next)
       return { ...next, persistent: Boolean(file || target) }
     },
@@ -118,16 +117,31 @@ function executionTracker(ctx) {
   const direct = new Map()
   const settled = new Map()
   const liveReceipts = new Map()
+  const unpolled = new Map()
   let running = new Set()
   let uncertain = false
   const native = typeof ctx.schedule.deliveryLimits === 'function'
-  const note = id => {
-    direct.set(id, new Date(Date.now()).toISOString())
+  const note = (id, startedAt) => {
+    direct.set(id, new Date(startedAt).toISOString())
     running.add(id)
+  }
+  // A delete can win the race against the first schedule/changed poll.
+  // Retain the receipt we just verified, even if the edit response is lost.
+  // On Hosts without a busy flag, probe it once like an ordinary delivery.
+  function removing(task) {
+    const id = sessionId(task)
+    const stamp = task.lastDelivery?.deliveredAt
+    if (!id || !stamp) return
+    if (task.executionActive) {
+      if (!liveReceipts.has(id) || Date.parse(stamp) > Date.parse(liveReceipts.get(id))) liveReceipts.set(id, stamp)
+    } else if ((!native || task.target?.kind !== 'session') && settled.get(id) !== stamp &&
+        (!unpolled.has(id) || Date.parse(stamp) > Date.parse(unpolled.get(id).stamp))) {
+      unpolled.set(id, { stamp, native: false })
+    }
   }
   async function read(tasks) {
     const busy = new Set()
-    const latest = new Map()
+    const latest = new Map(unpolled)
     for (const task of tasks) {
       const id = sessionId(task)
       if (task.executionActive) busy.add(id || task.id)
@@ -135,7 +149,7 @@ function executionTracker(ctx) {
       // Once the Host has asserted executionActive for this exact delivery,
       // its removal is an idle signal even on older schedule implementations.
       if (id && stamp && task.executionActive) settled.set(id, stamp)
-      if (id && stamp && (!latest.has(id) || Date.parse(stamp) > Date.parse(latest.get(id).stamp))) {
+      if (id && stamp && (!latest.has(id) || Date.parse(stamp) >= Date.parse(latest.get(id).stamp))) {
         latest.set(id, { stamp, native: native && task.target?.kind === 'session' })
       }
     }
@@ -170,18 +184,26 @@ function executionTracker(ctx) {
         }
       }
     }
+    unpolled.clear()
     liveReceipts.clear()
     for (const id of busy) if (latest.has(id)) liveReceipts.set(id, latest.get(id).stamp)
     running = busy
     return running
   }
-  return { read, note, native, get running() { return running }, get uncertain() { return uncertain } }
+  return { read, note, removing, native, get running() { return running }, get uncertain() { return uncertain } }
 }
 
 /** Wrap only this plugin's schedule calls. Never replace a shared Host service. */
 export function createDispatcher(ctx, config, { files = [], read, run, preferences, approved, log = () => {} }) {
   const tracker = executionTracker(ctx)
   const held = new Map()
+  // Only a pause from the exact creation revision may extend a rollback.
+  // Its provenance is local to this instance and never written to disk.
+  const pausedFrom = new WeakMap()
+  // A parked task can acquire a fresh time on restart while its followers
+  // still carry their old, now overdue times. Only the verified pauses can
+  // inherit this floor. A user edit or a successful retime drops it.
+  const afterRestart = new WeakMap()
   const paths = files.map(file => file.replace(/\.json$/, '.holds.json'))
   let dirty = false
   let changed = false
@@ -234,26 +256,39 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
         result.status !== (patch.active ? 'active' : 'paused') || result.lastDelivery || result.executionActive ||
         result.scheduledAt !== (patch.timing?.at ?? task.scheduledAt)) throw new Error('Dispatch change not confirmed')
     if (patch.active) forget(task.id)
-    else remember(result)
+    else {
+      remember(result)
+      if (task.status === 'active') pausedFrom.set(held.get(task.id), task.updatedAt)
+    }
     return result
   }
 
-  async function balance() {
-    const tasks = (await read()).map(task => ({ ...task }))
+  async function balance(snapshot, reserveFor) {
+    const tasks = snapshot.map(task => ({ ...task }))
     if (stopped) return
     const byId = new Map(tasks.map(task => [task.id, task]))
     for (const id of held.keys()) if (!owns(byId.get(id))) forget(id)
-    const limit = dispatchLimit(config)
     const running = await tracker.read(tasks)
+    const limit = dispatchLimit(config)
+    if (reserveFor && (limit === Infinity || running.has(reserveFor))) return true
     if (stopped || (limit === Infinity && !held.size)) return
     const time = Date.now()
     const pending = tasks.filter(task => task.kind === 'at' && !task.lastDelivery && !task.executionActive &&
-      (task.status === 'active' || owns(task))).sort(compare)
+      (task.status === 'active' || owns(task)))
+    const floors = new Map()
+    for (const task of pending) {
+      const floor = afterRestart.get(held.get(task.id))
+      if (floor) floors.set(task.id, floor)
+    }
+    const start = task => floors.get(task.id) ?? Date.parse(task.scheduledAt)
+    pending.sort((a, b) => start(a) - start(b) || compare(a, b))
     // Overdue active records may already be in the Host's delivery transaction.
     // Count them, but never pause and replay them without a verified receipt.
     const movable = pending.filter(task => owns(task) || (waitingOnce(task) && Date.parse(task.scheduledAt) > time))
     const fixed = pending.length - movable.length
-    const available = Math.max(0, limit - running.size - fixed)
+    const free = limit - running.size - fixed
+    if (reserveFor && free < 1) return false
+    const available = Math.max(0, free - (reserveFor ? 1 : 0))
     const eligible = movable.slice(0, available)
     const excess = movable.slice(available)
     // Disarm before arming. This also covers a new reservation in a gap ahead
@@ -270,8 +305,9 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
       }
     }
     if (failed) throw failed
+    if (reserveFor) return true
     const release = eligible.filter(owns)
-    if (!release.length) return
+    if (!release.length && !floors.size) return
     // If a delayed start has moved past later reservations, reseat that tail
     // in order too. Otherwise a later task could overtake it on the next tick.
     const waiting = [...release, ...excess]
@@ -283,19 +319,27 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
     const plan = planResume({
       ...config, nowMs, minLeadSeconds: 2, keepFromMs: nowMs + 250,
       claimed: pending.filter(task => !held.has(task.id) || early.has(task.id)).map(task => Date.parse(task.scheduledAt)),
-      tasks: waiting.filter(task => !early.has(task.id)),
+      tasks: waiting.filter(task => !early.has(task.id)).map(task => floors.has(task.id)
+        ? { ...task, scheduledAt: new Date(floors.get(task.id)).toISOString() } : task),
     })
     const positions = new Map([...plan.kept, ...plan.placed].map(row => [row.id, row.at]))
+    const retime = []
+    const activate = []
     for (const [i, task] of waiting.entries()) {
       const at = early.get(task.id) ?? positions.get(task.id)
       if (!Number.isFinite(at)) break
       const active = i < release.length
       const moved = at !== Date.parse(task.scheduledAt)
-      if (!active && !moved) continue
-      const marker = held.get(task.id)
+      const timing = moved ? { kind: 'at', at: new Date(at).toISOString() } : undefined
+      if (moved && (i || !active)) retime.push({ id: task.id, patch: { active: false, timing } })
+      if (active) activate.push({ id: task.id, patch: !i && moved ? { active, timing } : { active } })
+    }
+    // Move the tail back first, still paused. If any change conflicts, the
+    // next scan must not sort an overdue follower ahead of its predecessor.
+    // Only the first task can safely move and start in a single edit.
+    for (const { id, patch } of [...retime.reverse(), ...activate]) {
+      const marker = held.get(id)
       if (!marker) throw new Error('Dispatch hold changed')
-      const patch = { active }
-      if (moved) patch.timing = { kind: 'at', at: new Date(at).toISOString() }
       await transition(marker, patch)
     }
   }
@@ -304,7 +348,7 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
     if (stopped) return
     dirty = false
     try {
-      await balance()
+      await balance(await read())
       problem = false
     } catch (error) {
       problem = true
@@ -330,11 +374,21 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
       const task = await ctx.schedule.create(request, ...args)
       if (waitingOnce(task)) {
         dirty = true
-        if (Date.parse(task.scheduledAt) - Date.now() < 5000) await reconcile()
+        if (Date.parse(task.scheduledAt) - Date.now() < 5000) {
+          // Some Hosts edit the same object in place when we pause it.
+          // Keep the revision returned by create for the batch rollback.
+          const created = { ...task }
+          await reconcile()
+          return created
+        }
       }
       return task
     },
-    async edit(request) {
+    async edit(request, previous) {
+      if (request.action === 'delete' && previous?.id === request.id && previous.lastDelivery) {
+        tracker.removing(previous)
+        dirty = true
+      }
       const marker = held.get(request.id)
       const owned = marker && marker.updatedAt === request.expectedUpdatedAt
       // A plugin edit to a held task keeps its hold. A user's explicit pause
@@ -354,6 +408,20 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
 
   return {
     schedule, project, reconcile, request, preferences,
+    caughtUp(from, to, now) {
+      const floor = to + Math.max(1000, Math.round(config.staggerSeconds * 1000))
+      for (const marker of held.values()) {
+        const at = Date.parse(marker.scheduledAt)
+        if (at > from && at <= now && floor > (afterRestart.get(marker) ?? 0)) afterRestart.set(marker, floor)
+      }
+    },
+    rollbackVersion(task) {
+      const marker = held.get(task.id)
+      if (marker && task.updatedAt && marker.scheduledAt === task.scheduledAt && pausedFrom.get(marker) === task.updatedAt) {
+        return marker.updatedAt
+      }
+      return task.updatedAt
+    },
     async flush() { if (dirty || changed) await reconcile() },
     start() {
       ctx.on?.('schedule/changed', () => request())
@@ -371,13 +439,27 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
         ...(problem || preferences.failed || tracker.uncertain ? { warning: true } : {}),
       }
     },
-    async full(tasks, target) {
+    async full(tasks) {
       if (config.dispatchMode === 'staggered') return false
-      const running = await tracker.read(tasks)
-      return !running.has(target) && running.size >= dispatchLimit(config)
+      return (await tracker.read(tasks)).size >= dispatchLimit(config)
     },
-    direct(id) {
-      tracker.note(id)
+    async reserveDirect(tasks, target) {
+      if (config.dispatchMode === 'staggered') return !stopped
+      // An armed reservation can fire while prompt() waits for a receipt.
+      // Pause the tail first. The write's final flush rebalances on refusal
+      // too, so a rejected message never consumes a slot.
+      dirty = true
+      try {
+        if (!await balance(tasks, target)) return false
+        await persist()
+        return !stopped
+      } catch (error) {
+        log('could not reserve a follow-up slot', String(error))
+        return false
+      }
+    },
+    direct(id, startedAt) {
+      tracker.note(id, startedAt)
       dirty = true
     },
   }

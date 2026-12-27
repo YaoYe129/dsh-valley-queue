@@ -126,6 +126,8 @@ Lowering the limit lets active tasks finish. Sessions waiting for approval or in
 
 Deleting a delivery record leaves the session running. The host may send a deletion notice to that session. Its slot stays occupied until it becomes idle. To stop a task, interrupt it in the session.
 
+If another instance saves budget or dispatch settings during a reload, reopen the settings to review the current values. A damaged local budget file blocks new bookings until you save a valid limit or restore the default. A damaged dispatch file temporarily switches the queue to serial mode.
+
 Tasks **Waiting for a slot** still count toward the queue limit. The plugin temporarily pauses them in the host scheduler to prevent excess deliveries. Manage them in Valley Queue. Manual pauses stay paused. When a profile directory is available, a file ending in `.holds.json` records only reservation IDs, times and versions. An external edit invalidates the old record. The panel flags temporary settings. Work started directly in the host scheduler, other queues or other apps is outside this limit.
 
 ### Continue an existing conversation
@@ -252,7 +254,7 @@ windows:
 | `dispatchMode` | `limited` | Queue-wide dispatch policy. Choose `serial`, `limited` or `staggered`. |
 | `maxConcurrency` | `3` | Maximum simultaneous tasks in limited mode. Use a positive integer. |
 | `staggerSeconds` | `300` | Minimum gap in seconds between reservations, in all modes and across batches. |
-| `minLeadSeconds` | `60` | Minimum lead time in seconds for a new start. |
+| `minLeadSeconds` | `60` | Minimum lead time in seconds for a new start. A value that rounds to zero milliseconds uses one second so the host receives a future appointment. |
 | `minWindowRemainingSeconds` | `900` | Seconds of continuous off-peak time required at launch. Use 0 to disable the margin. |
 | `maxTasks` | `20` | Maximum tasks per request, capped at 50. |
 | `maxPerWindow` | `0` | Cap shared by all batches within one window. Zero uses available slots. |

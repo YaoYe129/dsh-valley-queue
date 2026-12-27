@@ -1545,6 +1545,26 @@ test('dispatch settings use the current queue, preserve the limit between modes 
   assert.match(textOf(component(page, 'vq-dispatch-toggle')), /并发 8/)
 })
 
+test('dispatch keeps the draft when an acknowledgement is incomplete or names a different policy', async () => {
+  const data = dispatchPayload()
+  const replies = [{}, { dispatchMode: 'limited', maxConcurrency: 3, persistent: true },
+    { dispatchMode: 'serial', maxConcurrency: 3, persistent: false }]
+  const page = await mount({ respond: call => call.url.endsWith('/dispatch')
+    ? { ok: true, result: replies.shift() } : data })
+  await page.act(() => clickable(page.tree, '并发 3'))
+  await page.act(() => clickable(dispatchEditor(page), '串行执行'))
+  for (let i = 0; i < 2; i++) {
+    await page.act(() => clickable(dispatchEditor(page), '保存'))
+    assert.ok(dispatchEditor(page))
+    assert.match(textOf(dispatchEditor(page)), /派发设置保存失败/)
+    assert.equal(textOf(component(page, 'vq-dispatch-fixed')), '固定为 1')
+    assert.doesNotMatch(page.text(), /派发设置已保存/)
+  }
+  await page.act(() => clickable(dispatchEditor(page), '保存'))
+  assert.equal(dispatchEditor(page), undefined)
+  assert.match(page.text(), /设置只在本次运行中生效/)
+})
+
 test('dispatch settings cancel without writes, show Host conflicts and work in the English list', async () => {
   const data = dispatchPayload()
   const page = await mountList({ locale: 'en-US', respond: call => call.method === 'POST'
@@ -1769,6 +1789,27 @@ test('editing without a path bridge still shows and removes existing attachments
   await page.act(() => clickable(page.tree, '保存修改'))
   const sent = page.calls.find(c => c.url.endsWith('/retask'))
   assert.equal(JSON.parse(sent.body).prompt, '写周报')
+})
+
+test('Windows line endings preserve attachment checks and do not make an untouched edit dirty', async t => {
+  mockHostPaths(t)
+  const data = structuredClone(PAYLOAD)
+  data.canCheckFiles = true
+  const prompt = '写周报\r\n保留原文'
+  Object.assign(data.queue.items[0], { updatedAt: 'v1', prompt: prompt +
+    '\r\n\r\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\r\n@"D:\\资料\\原文.pdf"\r\n@"D:\\资料\\计划.txt"' })
+  const page = await mountList({ respond: call => call.url.endsWith('/check-files')
+    ? { ok: true, results: ['ok', 'ok'] } : data })
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), '编辑任务'))
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, prompt)
+  assert.deepEqual(attachmentNames(page), ['原文.pdf', '计划.txt'])
+  const check = page.calls.find(c => c.url.endsWith('/check-files'))
+  assert.deepEqual(JSON.parse(check.body).paths, ['D:\\资料\\原文.pdf', 'D:\\资料\\计划.txt'])
+  await page.act(() => clickable(page.tree, '取消'))
+  assert.equal(taskControl(page, 'vq-task-prompt'), undefined)
+  assert.equal(page.calls.some(c => c.url.endsWith('/retask')), false)
 })
 
 test('a failed attachment selection can be dismissed without sending invalid paths', async t => {
@@ -4171,6 +4212,32 @@ test('file checks detect missing, unreadable and moved files and revalidate just
   const submitted = page.calls.find(call => call.url.endsWith('/enqueue'))
   assert.match(submitted.body, /新文件\.pdf/)
   assert.doesNotMatch(submitted.body, /拒绝|缺失|private contents/)
+})
+
+test('an unavailable recheck cannot erase a confirmed missing file or carry errors over to a replacement', async t => {
+  mockHostPaths(t, file => 'D:\\资料\\' + file.name)
+  let response = { ok: true, results: ['missing'] }
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/check-files')) return response
+    if (call.url.endsWith('/enqueue')) return { ok: true, result: { scheduledCount: 1 } }
+    return { ...PAYLOAD, canCheckFiles: true }
+  } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'read')
+  await selectFiles(page, '缺失.pdf')
+  assert.match(page.text(), /文件不存在或已移动/)
+  response = { ok: false }
+  await page.act(() => clickable(page.tree, '重新检查'))
+  assert.match(page.text(), /暂时无法检查文件/)
+  assert.match(page.text(), /文件不存在或已移动/)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+  await page.act(() => clickable(page.tree, '重新选择附件 缺失.pdf'))
+  await selectFiles(page, '新文件.pdf')
+  assert.doesNotMatch(page.text(), /文件不存在或已移动/)
+  response = { ok: true, results: ['ok'] }
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.match(page.calls.find(call => call.url.endsWith('/enqueue')).body, /新文件\.pdf/)
 })
 
 test('task search reveals folded history, matches content and workspaces, and follows both views', async () => {

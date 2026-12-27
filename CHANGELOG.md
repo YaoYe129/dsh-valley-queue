@@ -25,6 +25,20 @@ All notable changes to this project are documented here. The format follows
   window is full and the scheduler has found another slot. The window
   capacity calculation is unchanged.
 
+### Fixed
+
+- Keep running sessions counted after their delivery records are deleted.
+  Reserve a slot before sending an immediate follow-up and release it when
+  the host refuses the message or the turn finishes.
+- Preserve the order of missed tasks after a restart or a scheduling conflict.
+  Roll back short-lead batches even when the dispatcher paused a new task.
+  Allow one second for a new reservation when the lead time rounds to zero.
+- Recheck saved budgets and dispatch limits before replacing them. A stale
+  save can no longer overwrite settings repaired during a reload.
+- Verify the dispatch mode and limit before confirming a save. Recognize
+  attachments with Windows line endings and keep known file errors until a
+  successful check or removal.
+
 ## [1.0.0]
 
 ### Added

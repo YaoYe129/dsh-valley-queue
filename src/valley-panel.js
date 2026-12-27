@@ -25,30 +25,48 @@ export async function checkAttachments(paths) {
   return Promise.all(paths.map(check))
 }
 
-// On Hosts without the config editor, keep the override beside the profile's
-// restart metadata. Resolve it *before* exposing the first enqueue operation.
-export function readProfileBudget(file) {
+// Missing, malformed and explicitly cleared settings are separate states.
+// A real I/O error must stop a save, even when an earlier read also failed.
+export const INVALID_PROFILE_SETTING = Symbol('invalid profile setting')
+
+export function readProfileSettings(file, parse) {
   let data
   try {
     data = JSON.parse(readFileSync(file, 'utf8'))
   } catch (error) {
     if (error.code === 'ENOENT') return undefined
+    if (error instanceof SyntaxError) return INVALID_PROFILE_SETTING
     throw error
   }
-  if (data?.version !== 1 || (data.dailyBudgetUsd !== null &&
-      !(Number.isFinite(data.dailyBudgetUsd) && data.dailyBudgetUsd >= 0))) throw new Error('Invalid budget')
-  return data.dailyBudgetUsd
+  return data?.version === 1 ? parse(data) : INVALID_PROFILE_SETTING
 }
 
-export async function writeProfileBudget(file, dailyBudgetUsd) {
-  return writeProfileSettings(file, { dailyBudgetUsd })
+export function readProfileBudget(file) {
+  return readProfileSettings(file, ({ dailyBudgetUsd: value }) =>
+    value === null || (Number.isFinite(value) && value >= 0) ? value : INVALID_PROFILE_SETTING)
 }
 
-export async function writeProfileSettings(file, settings) {
+// During a Host reload, two instances can share a profile but have different
+// configuration locks. Serialize the final read and replacement by file.
+const profileWrites = new Map()
+
+export async function writeProfileSettings(file, settings, isCurrent) {
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(temporary, JSON.stringify({ version: 1, ...settings }), { flag: 'wx', mode: 0o600 })
-    await rename(temporary, file)
+    const prior = profileWrites.get(file) ?? Promise.resolve()
+    const commit = prior.then(async () => {
+      if (!isCurrent()) return false
+      await rename(temporary, file)
+      return true
+    })
+    const done = commit.then(() => {}, () => {})
+    profileWrites.set(file, done)
+    try {
+      return await commit
+    } finally {
+      if (profileWrites.get(file) === done) profileWrites.delete(file)
+    }
   } finally {
     await unlink(temporary).catch(() => {})
   }
