@@ -572,8 +572,9 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.doesNotMatch(text, /session-/, 'session ids are shortened before display')
 })
 
-test('the all-day weekend view groups equivalent schedules, keeps holiday dates and draws a zero baseline', async () => {
-  const dates = ['09-25', '09-26', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07'].map(day => '2026-' + day)
+test('the weekend view groups schedules and lists only holidays through the same day next month', async () => {
+  const dates = ['2026-12-26', '2027-01-01', '2027-01-26']
+  const allDates = Object.freeze(['2027-01-27', dates[2], '2026-12-25', dates[1], dates[0], dates[1]])
   const window = {
     ...PAYLOAD.window,
     nowLocal: '2026-12-26 16:09:00',
@@ -584,7 +585,7 @@ test('the all-day weekend view groups equivalent schedules, keeps holiday dates 
       { start: '12:00', end: '14:00', weekdays: [5, 4, 3, 2, 1] },
       { start: '18:00', end: '00:00', weekdays: [1, 2, 3, 4, 5] },
       { start: '00:00', end: '00:00', weekdays: [0, 6] },
-      { start: '00:00', end: '00:00', dates },
+      { start: '00:00', end: '00:00', dates: allDates },
     ],
     currentValley: { startLocal: '2026-12-26 00:00', endsAtLocal: '2026-12-27 00:00', capacityRemaining: 90 },
     nextValley: { capacity: 286 },
@@ -598,8 +599,9 @@ test('the all-day weekend view groups equivalent schedules, keeps holiday dates 
     ['周一至周五 00:00–09:00 12:00–14:00 18:00–00:00', '周末 全天'])
   assert.equal(content.filter(node => node.props.className === 'vq-rule').length, 3)
   const holidays = content.find(node => node.type === 'details' && node.props.className === 'vq-dates')
-  assert.equal(textOf(nodes(holidays).find(node => node.type === 'summary')), '9 天')
+  assert.equal(textOf(nodes(holidays).find(node => node.type === 'summary')), '3 天')
   assert.deepEqual(nodes(holidays).filter(node => node.type === 'time').map(node => node.props.dateTime), dates)
+  assert.doesNotMatch(textOf(details), /最近一个月暂无法定节假日/)
   assert.equal(content.filter(node => node.props['data-tier'] === 'valley').length, 24)
   assert.match(textOf(details), /现在 16:09/)
   assert.match(textOf(details), /全天 · 24 小时/)
@@ -615,13 +617,46 @@ test('the all-day weekend view groups equivalent schedules, keeps holiday dates 
   assert.equal(days.at(-1).props['aria-label'], '2026-12-26 · ¥0.00')
 })
 
+test('the holiday list clamps at the end of February in the pricing time zone', async () => {
+  for (const [year, last] of [[2027, 28], [2028, 29]]) {
+    const dates = [year + '-01-30', year + '-01-31', year + '-02-' + last, year + '-03-01']
+    const window = {
+      ...PAYLOAD.window, nowLocal: year + '-01-30 16:05', nowWindow: year + '-01-31 00:05',
+      timeZone: 'UTC', windowZone: 'Asia/Shanghai',
+      windows: [{ start: '00:00', end: '00:00', dates }],
+    }
+    const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
+    const list = nodes(page.tree).find(node => node.props.className === 'vq-dates')
+    assert.deepEqual(nodes(list).filter(node => node.type === 'time').map(node => node.props.dateTime), dates.slice(1, 3))
+  }
+})
+
+test('an empty month has one holiday message and never turns hidden dates into daily hours', async () => {
+  const regular = { start: '00:30', end: '08:30' }
+  const past = { start: '00:00', end: '00:00', dates: ['2026-11-18'] }
+  const later = { ...past, dates: ['2026-12-20'] }
+  for (const windows of [[regular], [regular, past, later], [later], []]) {
+    const window = { ...PAYLOAD.window, windows }
+    const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
+    const block = nodes(page.tree).find(node => node.props['aria-label'] === '今日价段分布')
+    assert.equal(nodes(block).filter(node => node.type === 'dd' && textOf(node) === '最近一个月暂无法定节假日').length, 1)
+    assert.ok(!nodes(block).some(node => node.props.className === 'vq-dates'))
+    assert.doesNotMatch(textOf(block), /每日 全天|2026-11-18|2026-12-20/)
+    assert.equal(textOf(block).includes('没有谷价时段可排'), windows.length === 0)
+    assert.equal(textOf(block).includes('每日 00:30–08:30'), windows.includes(regular))
+  }
+  const english = await mount({ locale: 'en-US', respond: () => PAYLOAD })
+  assert.match(english.text(), /No public holidays in the next month/)
+})
+
 test('price rules keep separate date sets, non-contiguous days and the window clock', async () => {
   const window = {
     ...PAYLOAD.window, nowLocal: '2026-11-19 16:01', nowWindow: '2026-11-20 00:01', timeZone: 'UTC', windowZone: 'Asia/Shanghai',
     windows: [
       { start: '00:00', end: '05:00', weekdays: [1, 3, 5] },
-      { start: '10:00', end: '11:00', dates: ['2026-11-20'] },
+      { start: '10:00', end: '11:00', dates: ['2026-11-19', '2026-11-20'] },
       { start: '12:00', end: '13:00', dates: ['2026-11-21'] },
+      { start: '02:00', end: '04:00', dates: ['2027-01-01'] },
     ],
   }
   const page = await mount({ locale: 'en-US', respond: () => ({ ...PAYLOAD, window }) })

@@ -4,9 +4,9 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Preview the schedule, choose a workspace and execution identity, then open the target session to check the result.
 
-> **1.0.0-preview.1** opens with the timeline and shows task details alongside the schedule. This preview builds on 0.15.1. UI checks used a simulated host. Testing in a live DSH instance is pending.
+> **1.0.0** opens with the timeline and shows task details alongside the schedule. Expand the pricing and spending section to see public holidays in the coming month.
 
-![Preview timeline with estimated starts and budget in the Chinese interface](docs/preview-timeline.png)
+![Timeline with estimated starts and budget in the Chinese interface](docs/preview-timeline.png)
 
 > **Keep the host running.** Off-peak hours determine when a task is scheduled to start. Long tasks can continue into peak hours. The budget check and optional wrap-up reminder cannot stop a running session.
 
@@ -14,38 +14,15 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Try the preview** in a separate DSH profile. Both builds use the same plugin ID. Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.0-preview.1.tgz`. Leave the archive compressed. If your test profile is named `preview`, you can also run this command in the directory containing the archive.
+**Install the local 1.0.0 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.0.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+
+You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
 ```
 
-<details>
-<summary>Installation and compatibility for stable 0.15.1</summary>
-
-Version 0.15.1 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1). Check the main folder in **Add task** when upgrading to a multi-directory workspace.
-
-**Install in Harness** — Open **Plugins → Add plugin**, paste the following into the package name field and click **Install**. Enable the plugin or reload the host when prompted.
-
-```text
-dsh-valley-queue
-```
-
-The package name installs the current stable release. Use `dsh-valley-queue@0.15.1` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
-
-```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.15.1/dsh-valley-queue-0.15.1.tgz
-```
-
-You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
-
-**Use the CLI** — This installs into the web profile. Replace `web` with your profile name if needed.
-
-```sh
-dsh plugin --profile web add dsh-valley-queue
-```
-
-</details>
+Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
 
 <details>
 <summary>Build and install from source</summary>
@@ -55,7 +32,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
 ```
 
 </details>
@@ -89,6 +66,8 @@ You can also ask in chat.
 Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
 **Tasks** offers queue and session filters. Only confirmed ended sessions collapse under **All**. Open **Manage queue** for repair, preview or clearing pending tasks. Pricing and spending appear below both views.
+
+**Holidays** lists the dates in the price table from today through the same date next month in the pricing time zone. When the next month is shorter, the list ends on its last day. Scheduling uses the full price table.
 
 Use the header swatch to choose Island, Aurora or Sunset, switch modes or change currency. Island dark is the default. Sunset uses the same sun and three ridges in both modes and in the task dialog. View, palette, mode and currency are saved separately on this device. The gallery below shows the published 0.15.1 design, including its previous light Sunset background.
 

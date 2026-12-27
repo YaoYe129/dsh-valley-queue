@@ -4,9 +4,9 @@
 
 把适合稍后处理的任务交给 DeepSeek Harness（DSH）。插件按谷价时间寻找空位，错开启动，每项任务使用独立会话。你可以提前看排期、选择工作区和执行身份，投递后从队列打开对应会话。
 
-> **1.0.0-preview.1 · 首个预览版**　基于 0.15.1，默认打开时间线，可并排查看任务与排期。预览版已在模拟宿主中验证界面，尚未在真实 DSH 中联调。
+> **1.0.0** 默认打开时间线，可并排查看任务和排期。展开「价段与花费」可查看未来一个月内的节假日。
 
-![谷价队列预览版的时间线、排期与预算](docs/preview-timeline.png)
+![谷价队列的时间线、排期与预算](docs/preview-timeline.png)
 
 > **请保持宿主运行。** 谷价窗口决定预计启动时间。长任务可能持续到峰价时段，预算和收尾提醒都不会强制终止运行中的会话。
 
@@ -14,38 +14,15 @@
 
 插件要求 Node.js 20 或更高版本，兼容的 DSH 版本范围为 `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`。运行宿主时还需满足该版本 DSH 的 Node.js 要求。侧栏面板随插件提供，无需单独构建前端。
 
-**试用预览版**　预览版与正式版使用相同的插件 ID。请使用独立的 DSH 测试配置，避免覆盖正在使用的版本。在「插件 → 添加插件」中填写 `dsh-valley-queue-1.0.0-preview.1.tgz` 的绝对路径，无需解压。如果使用名为 `preview` 的独立配置，也可以在安装包所在目录运行以下命令。
+**安装本地 1.0.0**　打开「插件 → 添加插件」，填写 `dsh-valley-queue-1.0.0.tgz` 的绝对路径，无需解压。按提示启用插件或重新加载宿主。预览版与正式版使用同一个插件 ID，安装前请确认目标配置。
+
+也可以在安装包所在目录运行以下命令。若使用自定义配置，请将 `web` 改为对应名称。
 
 ```sh
-dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
 ```
 
-<details>
-<summary>正式版 0.15.1 的安装方式与兼容性</summary>
-
-0.15.1 已在 Harness 0.2.2-rc.5、0.3.0-rc.5 和 [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1) 验证。0.4 系列首次引入多目录工作区，升级后请在「加入任务」确认主目录。
-
-**在 Harness 中安装**　打开「插件 → 添加插件」，将下面的内容粘贴到「包名」框，点击「安装」。按提示启用插件或重新加载宿主。
-
-```text
-dsh-valley-queue
-```
-
-包名会安装当前正式版。要固定版本，可填 `dsh-valley-queue@0.15.1`。若安装源尚未同步，将下面的发行包地址粘贴到同一栏。
-
-```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.15.1/dsh-valley-queue-0.15.1.tgz
-```
-
-也可以从 [GitHub 发行页](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1)下载安装包，填写文件的绝对路径，无需解压。要试用主分支代码，填入 `git+https://github.com/YaoYe129/dsh-valley-queue.git`。
-
-**使用命令行**　以下命令安装到 Web 配置。若使用自定义配置，请将 `web` 改为对应名称。
-
-```sh
-dsh plugin --profile web add dsh-valley-queue
-```
-
-</details>
+直接输入包名 `dsh-valley-queue` 会安装 npm 上的公开版本。可在 [GitHub 发行页](https://github.com/YaoYe129/dsh-valley-queue/releases)核对公开版本和校验文件。
 
 <details>
 <summary>从源码打包安装</summary>
@@ -55,7 +32,7 @@ dsh plugin --profile web add dsh-valley-queue
 ```sh
 npm test
 npm pack
-dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
 ```
 
 </details>
@@ -89,6 +66,8 @@ dsh plugin --profile preview add "$PWD/dsh-valley-queue-1.0.0-preview.1.tgz"
 点击任务名查看详情。「查看原因」会在时间线旁打开核对面板。遇到缺失回执，先在宿主查看定时记录和会话。仅当宿主允许、且你已确认未投递时，才能核对并重排。切换任务或记录版本变化会清除勾选。
 
 **任务列表**提供全部、未执行、历史和会话状态筛选。只有确认结束的会话会在「全部」里折叠。展开「队列管理」可重新排期、预览或清空未执行任务。「价段与花费」位于页面底部。
+
+**节假日**按价表时区显示从今天到下个月同日的日期，包含首尾两天。下个月没有同日时，显示到月末。价表在这段时间内没有节假日时显示「最近一个月暂无法定节假日」。排期仍使用完整价表。
 
 点击顶部色样切换海岛、极光、晚霞、明暗模式或显示货币。默认使用海岛深色。晚霞的深浅模式共用落日和三层山脊，主面板与任务弹窗同步切换。视图、明暗、配色与显示货币分别保存在本机。
 

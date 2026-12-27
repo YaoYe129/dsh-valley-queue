@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.0-preview.1'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.0'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -110,6 +110,7 @@ window.__ModuleLoader__.load({
         allDay: '全天',
         specJoin: '，',
         holidays: '节假日',
+        noHolidays: '最近一个月暂无法定节假日',
         dateCount: n => n + ' 天',
         weekend: '周末',
         weekdayRange: (first, last) => first + '至' + last,
@@ -521,6 +522,7 @@ window.__ModuleLoader__.load({
         allDay: 'all day',
         specJoin: ', ',
         holidays: 'Holidays',
+        noHolidays: 'No public holidays in the next month',
         dateCount: n => n + (n === 1 ? ' day' : ' days'),
         weekend: 'Weekend',
         weekdayRange: (first, last) => first + '–' + last,
@@ -2235,11 +2237,25 @@ window.__ModuleLoader__.load({
 
     // Only share a row for identical sets of dates or weekdays. In particular,
     // a holiday must never inherit the regular weekday hours in the next row.
-    function scheduleRows(t, windows) {
+    function scheduleRows(t, windows, now) {
+      // Use the pricing calendar, including today and the matching day next
+      // month. Clamp Jan 31 to the last day of February instead of rolling over.
+      const first = new Date(Date.UTC(now.y, now.mo - 1, now.d)).toISOString().slice(0, 10)
+      const end = new Date(Date.UTC(now.y, now.mo + 1, 0))
+      end.setUTCDate(Math.min(now.d, end.getUTCDate()))
+      const last = end.toISOString().slice(0, 10)
+      const upcoming = date => {
+        if (typeof date !== 'string' || date < first || date > last) return false
+        const ms = Date.parse(date + 'T00:00:00Z')
+        return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date
+      }
       const groups = new Map()
       for (const entry of Array.isArray(windows) ? windows : []) {
         if (!entry?.start || !entry.end) continue
-        const dates = Array.isArray(entry.dates) ? [...new Set(entry.dates.map(String))].sort() : []
+        const dated = Array.isArray(entry.dates) && entry.dates.length > 0
+        const dates = dated ? [...new Set(entry.dates.filter(upcoming))].sort() : []
+        // A hidden holiday rule must never become a recurring daily rule.
+        if (dated && !dates.length) continue
         const weekdays = Array.isArray(entry.weekdays) ? entry.weekdays : []
         const days = [...new Set(weekdays.map(Number).map(day => day === 0 ? 7 : day))].sort((a, b) => a - b)
         const key = dates.length ? 'dates:' + dates.join(',') : 'days:' + days.join(',')
@@ -3009,7 +3025,8 @@ window.__ModuleLoader__.load({
       const markTime = `${pad2(Math.floor(minuteOfDay / 60))}:${pad2(minuteOfDay % 60)}`
       const ranges = priceRanges(info, now)
       const summary = t.bandSummary(ranges.map(range => tierLabel(t, range)).join(t.specJoin))
-      const rows = scheduleRows(t, info?.windows)
+      const rows = scheduleRows(t, info?.windows, now)
+      const hasWindows = Array.isArray(info?.windows) && info.windows.length > 0
       const zone = info?.windowZone || info?.timeZone
       const position = percent.toFixed(2) + '%'
 
@@ -3025,16 +3042,18 @@ window.__ModuleLoader__.load({
           h('b', { className: 'vq-now-label', style: { '--pos': position } }, t.nowMark(markTime))),
         h('div', { className: 'vq-band-labels' },
           ['00:00', '06:00', '12:00', '18:00', '24:00'].map(time => h('span', { key: time }, time))),
-        rows.length ? h('dl', { className: 'vq-schedule', 'aria-label': t.scheduleTitle },
+        !hasWindows ? h('p', { className: 'vq-warning' }, t.noWindows) : null,
+        h('dl', { className: 'vq-schedule', 'aria-label': t.scheduleTitle },
           rows.map(row => h('div', { className: 'vq-rule', key: row.key },
             h('dt', null, row.label),
             h('dd', null,
               Array.from(row.spans).sort().map(span => h('span', { key: span }, span)),
               row.dates.length ? h('details', { className: 'vq-dates' },
                 h('summary', null, t.dateCount(row.dates.length), h(IconChevron, { className: 'vq-chev', size: 12 })),
-                h('div', null, row.dates.map(date => h('time', { key: date, dateTime: date }, date)))) : null))))
-          : h('p', { className: 'vq-warning' }, t.noWindows),
-        rows.length ? h('div', { className: 'vq-chart-caption' },
+                h('div', null, row.dates.map(date => h('time', { key: date, dateTime: date }, date)))) : null))),
+          rows.some(row => row.dates.length) ? null : h('div', { className: 'vq-rule' },
+            h('dt', null, t.holidays), h('dd', null, t.noHolidays))),
+        hasWindows ? h('div', { className: 'vq-chart-caption' },
           h('span', { className: info?.hoursOrigin === 'fallback' ? 'vq-warning' : undefined },
             t.scheduleTitle, ' · ', sourceText(t, info)),
           zone ? h('span', null, zone) : null) : null,
