@@ -1461,6 +1461,77 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
   assert.match(page.text(), /写周报/)
 })
 
+function dispatchPayload() {
+  const data = structuredClone(PAYLOAD)
+  data.queue.dispatch = { dispatchMode: 'limited', maxConcurrency: 3, running: 1, held: 1, persistent: true }
+  data.queue.items[0].dispatchHeld = true
+  data.queue.items[0].scheduledAt = '2026-11-18T22:00:00Z'
+  data.window.nowUtc = '2026-11-19T00:10:00Z'
+  return data
+}
+
+test('dispatch settings use the current queue, preserve the limit between modes and submit once', async () => {
+  const data = dispatchPayload()
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/dispatch')) return data
+    const { dispatchMode, maxConcurrency } = JSON.parse(call.body)
+    data.queue.dispatch = { ...data.queue.dispatch, dispatchMode, maxConcurrency }
+    return { ok: true, result: { dispatchMode, maxConcurrency, persistent: true } }
+  } })
+  const editor = () => component(page, 'vq-dispatch-editor')
+  const field = () => nodes(page.tree).find(n => n.props.id === 'vq-concurrency')
+  const posts = () => page.calls.filter(call => call.method === 'POST').map(call => JSON.parse(call.body))
+  assert.match(textOf(track(page)), /等待派发/)
+  assert.doesNotMatch(textOf(track(page)), /逾期无回执|待核对/)
+  await page.act(() => clickable(page.tree, '并发 3'))
+  assert.match(textOf(editor()), /派发模式 执行中 1 · 等待派发 1 串行执行 限制并发 错峰执行/)
+  assert.equal(field().props.value, '3')
+  await page.act(() => clickable(editor(), '增加最大并发数'))
+  assert.equal(field().props.value, '4')
+  await page.act(() => clickable(editor(), '串行执行'))
+  assert.equal(field(), undefined)
+  assert.match(textOf(editor()), /前一个任务结束后/)
+  await page.act(() => clickable(editor(), '错峰执行'))
+  assert.match(textOf(editor()), /不限制同时执行/)
+  await page.act(() => clickable(editor(), '限制并发'))
+  assert.equal(field().props.value, '4')
+  for (const value of ['', '0', '-1', '2.5', '1e3', '9007199254740992']) {
+    await page.act(() => field().props.onChange({ target: { value } }))
+    assert.equal(field().props['aria-invalid'], true)
+    assert.match(textOf(editor()), /大于 0 的整数/)
+    assert.equal(nodes(editor()).find(n => textOf(n) === '保存' && n.type === 'button').props.disabled, true)
+  }
+  assert.deepEqual(posts(), [])
+  await page.act(() => field().props.onChange({ target: { value: '8' } }))
+  await page.act(() => { clickable(editor(), '保存'); clickable(editor(), '保存') })
+  assert.deepEqual(posts(), [{ dispatchMode: 'limited', maxConcurrency: 8, expectedDispatchMode: 'limited', expectedMaxConcurrency: 3 }])
+  assert.equal(editor(), undefined)
+  assert.match(textOf(component(page, 'vq-dispatch-toggle')), /并发 8/)
+})
+
+test('dispatch settings cancel without writes, show Host conflicts and work in the English list', async () => {
+  const data = dispatchPayload()
+  const page = await mountList({ locale: 'en-US', respond: call => call.method === 'POST'
+    ? { ok: false, result: { code: 'dispatch_changed' } } : data })
+  const editor = () => component(page, 'vq-dispatch-editor')
+  assert.match(page.text(), /Waiting for a slot/)
+  await page.act(() => clickable(page.tree, 'Dispatch mode'))
+  await page.act(() => clickable(editor(), 'Staggered'))
+  await page.act(() => editor().props.onKeyDown({ key: 'Escape' }))
+  assert.equal(editor(), undefined)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
+  await page.act(() => clickable(page.tree, 'Dispatch mode'))
+  await page.act(() => clickable(editor(), 'Serial'))
+  await page.act(() => clickable(editor(), 'Save'))
+  const posted = page.calls.find(c => c.url.endsWith('/dispatch'))
+  assert.equal(JSON.parse(posted.body).dispatchMode, 'serial')
+  assert.match(textOf(editor()), /Dispatch settings changed elsewhere/)
+  assert.match(textOf(component(page, 'vq-dispatch-toggle')), /Limit 3/)
+  await page.act(() => clickable(editor(), 'Cancel'))
+  assert.equal(editor(), undefined)
+})
+
+
 test('the add-task dialog validates, submits and toasts', async () => {
   const page = await mount()
   await page.act(() => clickable(page.tree, '加入任务'))

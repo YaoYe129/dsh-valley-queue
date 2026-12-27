@@ -11,6 +11,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { readRestarts, restartFile, samePause, waitingOnce, writeRestarts } from './src/valley-restart.js'
+import { createDispatcher, DISPATCH_DEFAULTS, dispatchPreferences, dispatchSettings } from './src/valley-dispatch.js'
 import {
   clockText, continuousValleyEnd, formatLocal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
 } from './src/valley-window.js'
@@ -50,6 +51,9 @@ const MAX_TITLE_LENGTH = 120
 /** The live config survives price refreshes and belongs to just one plugin instance. */
 const budgetOverrides = new WeakMap()
 const panelBudgets = new WeakMap()
+const dispatchers = new WeakMap()
+const dispatchByConfig = new WeakMap()
+const queueSchedule = ctx => dispatchers.get(ctx)?.schedule ?? ctx.schedule
 
 // Tool calls, panel requests and automatic repair share a Host schedule. Read
 // its current occupancy only after the previous write has finished, even if
@@ -59,7 +63,14 @@ const pendingWrites = new WeakMap()
 const PANEL_TIMING = Symbol('panel timing confirmation')
 function serializeWrite(owner, operation) {
   const previous = pendingWrites.get(owner) ?? Promise.resolve()
-  const result = previous.then(operation)
+  const result = previous.then(async () => {
+    try {
+      return await operation()
+    } finally {
+      // Rebalance before admitting another write, including a partial batch.
+      await dispatchers.get(owner)?.flush()
+    }
+  })
   pendingWrites.set(owner, result.then(() => {}, () => {}))
   return result
 }
@@ -85,6 +96,7 @@ const DEFAULT_CONFIG = {
   // meter plugin already keeps, so a provider price change is followed without
   // editing this row. `config` pins the literal `windows` above instead.
   windowsSource: 'costMeter',
+  ...DISPATCH_DEFAULTS,
   staggerSeconds: 300,
   minLeadSeconds: 60,
   minWindowRemainingSeconds: 900,
@@ -356,15 +368,16 @@ function ownershipPrefixes(config) {
 }
 
 /** A page of finished or unrelated entries may hide active reservations. */
-async function readQueue(ctx, config) {
+async function readQueue(ctx, config, raw = false) {
   const prefixes = ownershipPrefixes(config)
+  const dispatcher = !raw && dispatchers.get(ctx)
   let page = await ctx.schedule.list({ limit: LIST_LIMIT })
   if (!Array.isArray(page?.items)) throw new Error('Schedule list unavailable')
   const queued = []
   const rememberPage = current => {
     for (const task of queuedTasks(current, prefixes)) {
       if (task.lastDelivery || task.status === 'ended') preparedByHost.get(ctx)?.delete(task.id)
-      queued.push(task)
+      queued.push(dispatcher ? dispatcher.project(task) : task)
     }
   }
   rememberPage(page)
@@ -452,6 +465,7 @@ function resolveConfig(raw) {
     displayZone: timeZone,
     windowsSource: merged.windowsSource === 'config' ? 'config' : 'costMeter',
     windows: normalizeWindows(windows),
+    ...dispatchSettings(merged),
     staggerSeconds: number(merged.staggerSeconds, DEFAULT_CONFIG.staggerSeconds, 0),
     minLeadSeconds: number(merged.minLeadSeconds, DEFAULT_CONFIG.minLeadSeconds, 0),
     minWindowRemainingSeconds: number(merged.minWindowRemainingSeconds, DEFAULT_CONFIG.minWindowRemainingSeconds, 0),
@@ -580,7 +594,9 @@ async function refreshConfig(ctx, target, base) {
   const source = base?.staticBase ?? base
   const next = await deriveConfig(ctx, source)
   // A settings write may finish while the price lookup is pending.
-  Object.assign(target, next, { defaultModel: source.defaultModel, defaultReasoningEffort: source.defaultReasoningEffort })
+  Object.assign(target, next, {
+    ...dispatchSettings(source), defaultModel: source.defaultModel, defaultReasoningEffort: source.defaultReasoningEffort,
+  })
   target.staticBase = source
   return target
 }
@@ -730,6 +746,7 @@ function windowInfo(config, nowMs, claimed = []) {
     holidayDays: config.holidayDays ?? [],
     lastRepair: config.lastRepair ?? null,
     policy: {
+      ...dispatchSettings(config),
       staggerSeconds: config.staggerSeconds,
       minLeadSeconds: config.minLeadSeconds,
       minWindowRemainingSeconds: config.minWindowRemainingSeconds,
@@ -957,12 +974,20 @@ function bindModelDefaults(owner, config, raw) {
     delete rest.defaultModel
     delete rest.defaultReasoningEffort
     delete rest.panelBudgetUsd
+    delete rest.dispatchMode
+    delete rest.maxConcurrency
     return rest
   }
   const original = otherSettings(raw)
   owner.on?.('internal/update', (candidate, next) => {
     if (!isDeepStrictEqual(otherSettings(candidate), original)) return next()
     setModelDefaults(config, resolveConfig(candidate))
+    const dispatcher = dispatchByConfig.get(config)
+    if (dispatcher) {
+      const previous = dispatchSettings(config)
+      dispatcher.preferences.update(candidate)
+      if (!isDeepStrictEqual(previous, dispatchSettings(config))) dispatcher.request()
+    }
     const budget = panelBudgets.get(config)
     if (budget && !budget.file) {
       budget.amount = panelAmount(candidate)
@@ -1250,7 +1275,7 @@ async function pauseUnsafe(ctx, config, tasks, report, now, isActive, manualRepa
   let retry = false
   for (const task of tasks) {
     if (!isActive()) break
-    if (!waitingOnce(task) || moved.has(task.id)) continue
+    if (task.dispatchHeld || !waitingOnce(task) || moved.has(task.id)) continue
     const time = now()
     const at = Date.parse(task.scheduledAt)
     if (allowedEarlyStart(config, task, time) || coversStart(config, at, time)) continue
@@ -1321,7 +1346,7 @@ function watchDeadlines(ctx, config) {
       try {
         const tasks = await readQueue(ctx, config)
         if (stopped || current !== generation) return
-        records = tasks.filter(waitingOnce).map(({ id, updatedAt, scheduledAt }) =>
+        records = tasks.filter(task => !task.dispatchHeld && waitingOnce(task)).map(({ id, updatedAt, scheduledAt }) =>
           ({ id, updatedAt, scheduledAt, at: Date.parse(scheduledAt) })).sort((a, b) => a.at - b.at)
         arm()
       } catch {
@@ -1569,7 +1594,7 @@ async function followupTask(ctx, config, input) {
   const budget = await readBudget(ctx, config, queued)
   const problem = await checkFollowupSession(ctx, sessionId)
   if (problem) return { code: problem }
-  const original = await ctx.schedule.view({ id })
+  const original = await queueSchedule(ctx).view({ id })
   if (!matches(original)) return { code: 'followup_changed' }
   const targetId = original.lastDelivery.targetSessionId
   if (!immediate && expectedPricing !== undefined && expectedPricing !== pricingKey(config)) {
@@ -1582,8 +1607,11 @@ async function followupTask(ctx, config, input) {
   const before = tally?.count ?? 0
   let result
   if (immediate) {
+    const dispatcher = dispatchers.get(ctx)
+    if (await dispatcher?.full(queued, targetId)) return { code: 'dispatch_full' }
     const sent = await sendFollowup(ctx, targetId, prompt, 'valley-followup-' + requestId)
     if (sent.code && sent.code !== 'followup_uncertain') return sent
+    dispatcher?.direct(targetId)
     result = sent.ok ? { mode, accepted: true } : { code: 'followup_uncertain' }
   } else {
     const prefix = config.titlePrefix
@@ -1597,11 +1625,11 @@ async function followupTask(ctx, config, input) {
     if (!slot) return { code: 'capacity_exceeded' }
     const at = new Date(slot.at).toISOString()
     try {
-      const entry = await ctx.schedule.create({
+      const entry = await queueSchedule(ctx).create({
         title, prompt, timing: { kind: 'at', at }, target: { kind: 'session', sessionId: targetId },
       })
       if (entry?.code) return { code: 'schedule_failed' }
-      const stored = entry?.id && !entry.target ? await ctx.schedule.view({ id: entry.id }) : entry
+      const stored = entry?.id && !entry.target ? await queueSchedule(ctx).view({ id: entry.id }) : entry
       result = typeof entry?.id === 'string' && entry.id.trim() && stored?.id === entry.id &&
         stored.target?.kind === 'session' && stored.target.sessionId === targetId
         ? { mode, id: entry.id, scheduledAtLocal: formatLocal(Date.parse(stored.scheduledAt ?? at), config.displayZone) }
@@ -1624,7 +1652,13 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
   const next = config.windows.length && summary.active < config.maxQueued
     ? planAroundClaims({ ...config, nowMs: now, count: 1, claimed }).slots[0] ?? null
     : null
-  const items = ours
+  // The Host sorts pauses by last edit. Dispatch holds are still queued, so
+  // merge them back into chronological order without reordering history.
+  const ordered = ours.some(task => task.dispatchHeld) ? [...ours].sort((a, b) => {
+    if (a.status === 'active' && b.status === 'active') return Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt)
+    return Number(b.status === 'active') - Number(a.status === 'active')
+  }) : ours
+  const items = ordered
     .filter(task => args?.active === false || task.status === 'active')
     .map(task => {
       const pin = parsePin(task.title)
@@ -1634,7 +1668,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
       // session's path after a host-side retarget, even for the same task id.
       const prepared = known?.sessionId && known.sessionId === task.target?.sessionId ? known : null
       const workspaceId = task.target?.create?.workspaceId || prepared?.workspaceId
-      const sessionId = task.target?.sessionId
+      const sessionId = task.target?.kind === 'new_once' ? null : task.target?.sessionId
       const workspace = workspaceId || sessionId ? queuedWorkspace(ctx, workspaceId, sessionId) : null
       const cwd = task.target?.create?.cwd || prepared?.cwd || (!sessionId ? workspace?.path : null)
       const item = {
@@ -1642,6 +1676,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
         title: pin.title,
         ...(followup ? { followup: true } : {}),
         status: task.status,
+        ...(task.dispatchHeld ? { dispatchHeld: true } : {}),
         scheduledAt: task.scheduledAt,
         scheduledAtLocal: formatLocal(Date.parse(task.scheduledAt), config.displayZone),
         createdAt: task.createdAt ?? null,
@@ -1655,14 +1690,14 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
         cwd: cwd || null,
         ...(workspace?.directories ? { workspaceId: workspace.id, workspaceTitle: workspace.title } : {}),
         ...(workspaceId && !workspace ? { workspaceMissing: true } : {}),
-        usesHostDirectory: !cwd && !workspaceId && task.target?.kind === 'new' && !task.lastDelivery,
+        usesHostDirectory: !cwd && !workspaceId && ['new', 'new_once'].includes(task.target?.kind) && !task.lastDelivery,
         // A task that pins a model or a permission runs in a Session the
         // queue created up front, so the pins survive in the title and the
         // Session is known even before the task fires.
         model: pin.model,
         reasoningEffort: pin.reasoningEffort ?? null,
         permission: pin.permission,
-        sessionId: task.target?.sessionId ?? null,
+        sessionId: sessionId ?? null,
       }
       // A fired task never comes back to the queue, so its only durable
       // trace is the Host delivery receipt: the Session it started and when
@@ -1688,6 +1723,7 @@ function queueInfo(config, ours, now, args, claimed = claimedInstants(ours), ctx
     })
   return {
     summary,
+    dispatch: dispatchers.get(ctx)?.summary(ours) ?? { ...dispatchSettings(config), persistent: false },
     // The panel strips the queue prefix from row titles: the page already
     // implies "valley queue", and the prefix would otherwise show up as
     // hardcoded Chinese inside the English copy.
@@ -1897,6 +1933,18 @@ async function handleHttp(config, tools, req, res, ctx) {
     if (path === '/api/valley-queue/state') {
       if (req.method !== 'GET') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       await sendPanelState(ctx, config, tools, req, res)
+      return
+    }
+    if (path === '/api/valley-queue/dispatch') {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      const body = await readJsonBody(req)
+      const dispatcher = dispatchers.get(ctx)
+      if (!dispatcher) return writeJson(res, 503, { ok: false, error: 'dispatch_unavailable' })
+      // Config editors can wait for plugin disposal. Never hold the schedule
+      // lock across a config edit, only for the subsequent reservation changes.
+      const result = await serializeWrite(config, () => dispatcher.preferences.save(body))
+      if (!result.code || result.code === 'dispatch_changed') await serializeWrite(ctx, dispatcher.reconcile)
+      writeJson(res, 200, { ok: !result.code, result })
       return
     }
     if (path === '/api/valley-queue/model-default') {
@@ -2139,7 +2187,7 @@ async function selectForTransition(ctx, config, ids, active) {
     if (seen.has(id)) continue
     seen.add(id)
     try {
-      const task = await ctx.schedule.view({ id })
+      const task = await queueSchedule(ctx).view({ id })
       if (task?.code === 'schedule_not_found' || task?.id === undefined) {
         skipped.push({ id, reason: 'not_found' })
         continue
@@ -2205,11 +2253,11 @@ function skipCode(skipped, mixed) {
 // A Host can return an error as data, or acknowledge an edit without including
 // the resulting task. Confirm ambiguous responses before consuming a place.
 async function setActive(ctx, task, patch) {
-  const result = await ctx.schedule.edit(editRequest(task, patch))
+  const result = await queueSchedule(ctx).edit(editRequest(task, patch))
   if (result?.code !== undefined) return result.code
   const expected = patch.active ? 'active' : 'paused'
   if (result?.id === task.id && result.status === expected) return null
-  const stored = await ctx.schedule.view({ id: task.id })
+  const stored = await queueSchedule(ctx).view({ id: task.id })
   return stored?.id === task.id && stored.status === expected ? null : 'edit_failed'
 }
 
@@ -2327,7 +2375,7 @@ function pinSnapshot(task) {
 }
 
 async function matchingReservation(ctx, expected) {
-  const task = await ctx.schedule.view({ id: expected.id })
+  const task = await queueSchedule(ctx).view({ id: expected.id })
   if (!task || task.code || task.lastDelivery || task.executionActive || task.id !== expected.id ||
       task.title !== expected.title || task.status !== expected.status ||
       task.scheduledAt !== expected.scheduledAt || task.prompt !== expected.prompt ||
@@ -2361,7 +2409,7 @@ async function updateLivePin(ctx, saved, changes, originalTitle, notes) {
       if (!applied.previous || !await apply({ key: applied.key, value: applied.previous })) return 'identity_unconfirmed'
       if (!await matchingReservation(ctx, saved)) return 'identity_unconfirmed'
     }
-    const restored = await ctx.schedule.edit(editRequest(saved, { title: originalTitle }))
+    const restored = await queueSchedule(ctx).edit(editRequest(saved, { title: originalTitle }))
     if (restored?.code || !await matchingReservation(ctx, {
       ...saved, title: originalTitle, updatedAt: restored?.updatedAt,
     })) return 'identity_unconfirmed'
@@ -2406,7 +2454,7 @@ async function updateTaskText(ctx, config, task, request) {
   try {
     if (!await matchingReservation(ctx, task)) return { code: 'edit_conflict' }
     writing = true
-    const result = await ctx.schedule.edit({ ...editRequest(task, patch), expectedUpdatedAt: task.updatedAt ?? null })
+    const result = await queueSchedule(ctx).edit({ ...editRequest(task, patch), expectedUpdatedAt: task.updatedAt ?? null })
     if (result?.code) return { code: result.code === 'schedule_conflict' || result.code === 'edit_conflict'
       ? 'edit_conflict' : 'schedule_failed' }
     const saved = await matchingReservation(ctx, { ...task, ...patch, updatedAt: result?.updatedAt })
@@ -2430,7 +2478,7 @@ async function retaskPin(ctx, config, request) {
   if (id === '') return { code: 'invalid_input', message: 'id must be a schedule id' }
   let task
   try {
-    task = await ctx.schedule.view({ id })
+    task = await queueSchedule(ctx).view({ id })
   } catch (error) {
     return { code: 'schedule_failed', message: error instanceof Error ? error.message : String(error) }
   }
@@ -2509,7 +2557,8 @@ async function retaskPin(ctx, config, request) {
     }
   }
 
-  const sessionId = typeof task.target?.sessionId === 'string' && task.target.sessionId !== '' ? task.target.sessionId : null
+  const sessionId = task.target?.kind !== 'new_once' && typeof task.target?.sessionId === 'string' &&
+    task.target.sessionId !== '' ? task.target.sessionId : null
   const wanted = { model: wantedModel, permission: wantedPermission, ...(effort ? { reasoningEffort: effort } : {}) }
   if (!modelChanged && wantedPermission === current.permission) {
     return { id, title: text, ...wanted, sessionId, changed: false, notes }
@@ -2578,7 +2627,7 @@ async function retaskPin(ctx, config, request) {
       return { code: 'edit_conflict', message: 'the task changed during the identity edit', notes }
     }
     editing = true
-    const result = await ctx.schedule.edit(editRequest(task, patch))
+    const result = await queueSchedule(ctx).edit(editRequest(task, patch))
     if (result?.code) {
       if (target) await discardSessions(ctx, [target.sessionId])
       const conflict = result.code === 'edit_conflict' || result.code === 'schedule_conflict'
@@ -2604,7 +2653,7 @@ async function retaskPin(ctx, config, request) {
 // A receipt can be lost after dispatch. Only the user can check the actual
 // sessions, and only an unarmed one-shot can be put back after that check.
 function needsDeliveryCheck(task, now) {
-  if (task.lastDelivery || task.executionActive) return false
+  if (task.dispatchHeld || task.lastDelivery || task.executionActive) return false
   if (task.status === 'ended') return true
   const at = Date.parse(task.scheduledAt)
   if (task.status === 'paused') return at <= now && !(Date.parse(task.updatedAt) < at)
@@ -2633,7 +2682,7 @@ async function replaceTiming(ctx, config, task, at) {
   const to = new Date(at).toISOString()
   const patch = { active: true, timing: { kind: 'at', at: to } }
   try {
-    const result = await ctx.schedule.edit(editRequest(task, patch))
+    const result = await queueSchedule(ctx).edit(editRequest(task, patch))
     if (result?.code) return { code: result.code === 'schedule_conflict' ? 'edit_conflict' : 'schedule_failed' }
   } catch {
     // The Host may already have committed. Read back once, never retry.
@@ -2720,7 +2769,7 @@ async function rescheduleOne(ctx, config, request) {
     advanceQuotes.delete(config)
   }
   const eligible = advance ? canAdvance : canRequeue
-  const original = await ctx.schedule.view({ id })
+  const original = await queueSchedule(ctx).view({ id })
   if (original?.id !== id || original.code || !ownsTitle(original.title, config)) return { code: 'not_found' }
   if (original.updatedAt !== expectedUpdatedAt || !eligible(original, Date.now())) return { code: 'edit_conflict' }
   const task = pinSnapshot(original)
@@ -2743,6 +2792,7 @@ async function rescheduleOne(ctx, config, request) {
   })
   if (refusal) return { code: refusal.code }
   if (advance) {
+    if (await dispatchers.get(ctx)?.full(queued)) return { code: 'dispatch_full' }
     const state = checkAdvance(config, others, now, budget)
     if (state.code) return state
     if (action === 'preview_advance') return quoteAdvance(config, current, state, now)
@@ -2819,6 +2869,7 @@ async function repairSeats(ctx, config, options = {}) {
   const moved = []
   const rejected = []
   const candidates = queued.filter(task => {
+    if (task.dispatchHeld && Date.parse(task.scheduledAt) <= nowMs) return false
     if (task.status !== 'active' || task.lastDelivery || task.executionActive ||
         (task.kind && task.kind !== 'at') || (wanted && !wanted.has(task.id))) return false
     const at = Date.parse(task.scheduledAt)
@@ -2867,7 +2918,7 @@ async function repairSeats(ctx, config, options = {}) {
       // Re-read automatic moves, then retain the Host's optimistic version check.
       let current = task
       if (options.queued && typeof ctx.schedule.view === 'function') {
-        current = await ctx.schedule.view({ id: task.id })
+        current = await queueSchedule(ctx).view({ id: task.id })
         if (options.isActive && !options.isActive()) break
         if (current?.id !== task.id || current.status !== 'active' || current.lastDelivery || current.executionActive ||
             !ownsTitle(current.title, config) || current.scheduledAt !== task.scheduledAt ||
@@ -2883,13 +2934,13 @@ async function repairSeats(ctx, config, options = {}) {
         continue
       }
       const patch = { active: true, timing: { kind: 'at', at: new Date(placed.at).toISOString() } }
-      const result = await ctx.schedule.edit(editRequest(current, patch))
+      const result = await queueSchedule(ctx).edit(editRequest(current, patch))
       if (result?.code !== undefined) {
         rejected.push({ id: placed.id, reason: result.code })
         continue
       }
       const saved = result?.id === current.id && result.status === 'active' && result.scheduledAt === patch.timing.at
-        ? result : await ctx.schedule.view({ id: current.id })
+        ? result : await queueSchedule(ctx).view({ id: current.id })
       if (saved?.id !== current.id || saved.status !== 'active' || saved.scheduledAt !== patch.timing.at) {
         rejected.push({ id: placed.id, reason: 'edit_unconfirmed' })
         continue
@@ -2929,7 +2980,7 @@ async function rollbackCreation(ctx, original) {
   if (!original || original.status !== 'active' || original.lastDelivery || original.executionActive) return false
   const current = await matchingReservation(ctx, original)
   if (!current || current.updatedAt !== original.updatedAt) return false
-  const result = await ctx.schedule.edit({
+  const result = await queueSchedule(ctx).edit({
     id: original.id, action: 'delete', expectedUpdatedAt: original.updatedAt ?? null,
   })
   return result?.deleted === true && result.code === undefined
@@ -3247,7 +3298,7 @@ function registerTools(ctx, config) {
         const pinned = sessions.get(index)
         const slot = plan.slots[index]
         try {
-          const entry = await ctx.schedule.create({
+          const entry = await queueSchedule(ctx).create({
             title: task.title,
             prompt: task.prompt,
             timing: { kind: 'at', at: new Date(slot.at).toISOString() },
@@ -3393,7 +3444,7 @@ function registerTools(ctx, config) {
           continue
         }
         try {
-          const task = await ctx.schedule.view({ id })
+          const task = await queueSchedule(ctx).view({ id })
           if (task?.code === 'schedule_not_found') {
             skipped.push({ id, reason: 'not_found' })
             continue
@@ -3422,7 +3473,7 @@ function registerTools(ctx, config) {
           }
           const removal = { id, action: 'delete' }
           if (typeof task.updatedAt === 'string') removal.expectedUpdatedAt = task.updatedAt
-          const result = await ctx.schedule.edit(removal)
+          const result = await queueSchedule(ctx).edit(removal)
           if (result?.deleted === true && result.code === undefined) {
             deleted.push(id)
             const sessionId = preparedSessions(ctx).get(id)?.sessionId
@@ -3707,6 +3758,15 @@ export function apply(ctx, rawConfig) {
     const files = [...new Set(ownershipPrefixes(config).map(prefix => restartFile(scoped, prefix)).filter(Boolean))]
     const [file] = files
     bindPanelBudget(config, rawConfig, file)
+    const preferences = dispatchPreferences(config, file, () => defaultsEditor(config))
+    const dispatcher = createDispatcher(scoped, config, {
+      files, preferences, read: () => readQueue(scoped, config, true),
+      approved: (task, now) => allowedEarlyStart(config, task, now),
+      run: operation => serializeWrite(scoped, operation), log: debugReminder,
+    })
+    dispatchers.set(scoped, dispatcher)
+    dispatchByConfig.set(config, dispatcher)
+    dispatcher.start()
     registerTools(scoped, config)
     const monitor = createWindowMonitor(scoped, config)
     watchDeadlines(scoped, config)
@@ -3734,6 +3794,9 @@ export function apply(ctx, rawConfig) {
           })
         }
         await monitor(options)
+        if (options.isActive() && (options.initial || options.changed) && (file || typeof scoped.on === 'function')) {
+          await serializeWrite(scoped, dispatcher.reconcile)
+        }
       },
     })
   })

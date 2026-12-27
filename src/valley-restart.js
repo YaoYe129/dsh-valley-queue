@@ -4,6 +4,7 @@
  * parked ourselves. The Host remains the only source of task content.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 
@@ -53,6 +54,21 @@ export async function readRestarts(file) {
     if (error.code === 'ENOENT') return []
     throw error
   }
+  return parseMarkers(raw)
+}
+
+// Queue admission can run before the first asynchronous price lookup finishes.
+// Recover only versioned, plugin-owned dispatch holds before exposing the tools.
+export function readHolds(file) {
+  try {
+    return parseMarkers(readFileSync(file, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+function parseMarkers(raw) {
   const data = JSON.parse(raw)
   if (data?.version !== 1 || !Array.isArray(data.markers)) return []
   const ids = new Set()

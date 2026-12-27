@@ -186,11 +186,27 @@ window.__ModuleLoader__.load({
         tabLive: '未执行',
         tabEnded: '历史',
         activityLabel: '按会话状态筛选',
-        activity: { review: '待核对', running: '执行中', waiting: '等待用户响应', completed: '已完成', failed: '执行异常', pending: '等待响应', done: '会话已结束', notFound: '未找到会话', loading: '读取中' },
+        dispatch: '派发模式',
+        dispatchModes: { serial: '串行执行', limited: '限制并发', staggered: '错峰执行' },
+        dispatchHints: {
+          serial: '前一个任务结束后，再按排期启动下一个。执行失败也会释放名额。',
+          limited: '达到上限后，后续任务等待空位。调低上限不会中断执行中的任务。',
+          staggered: '按预约时间错开启动，不限制同时执行的任务数。',
+        },
+        dispatchLimit: '最大并发数',
+        dispatchShort: n => '并发 ' + n,
+        dispatchCount: (n, held) => '执行中 ' + n + ' · 等待派发 ' + held,
+        dispatchLess: '减少最大并发数', dispatchMore: '增加最大并发数',
+        dispatchSaved: '派发设置已保存',
+        dispatchTemporary: '设置只在本次运行中生效，重载后恢复默认配置。',
+        dispatchInvalid: '最大并发数必须是大于 0 的整数。',
+        dispatchWarning: '暂时无法确认派发状态，请检查宿主的预约和会话。插件将自动复查。',
+        activity: { review: '待核对', running: '执行中', held: '等待派发', waiting: '等待用户响应', completed: '已完成', failed: '执行异常', pending: '等待响应', done: '会话已结束', notFound: '未找到会话', loading: '读取中' },
         activityClear: '清除筛选',
         reviewHint: '待核对表示投递记录或会话状态需要确认。展开任务查看原因，确认前请勿重复执行。',
         reviewReasons: { manual: '预约仍有效', overdue: '逾期无回执', verify: '暂停待确认', missing: '缺少回执', unknown: '状态未知' },
         receiptNote: {
+          held: '名额可用后按排期启动，错过原时间将顺延至可用的谷价时段。',
           syncing: '消息已送达，正在同步会话状态。稍后会自动更新。',
           pending: '已投递，正在等会话响应。',
           waiting: '会话正在等待审批或回答，请打开会话处理。',
@@ -457,6 +473,9 @@ window.__ModuleLoader__.load({
 
         errors: {
           queue_full: '队列已排满',
+          dispatch_full: '已达并发上限，请等待任务结束或按谷价排期。',
+          dispatch_changed: '派发设置已在别处修改，请重新打开核对。',
+          dispatch_save_failed: '派发设置保存失败，请重试。',
           daily_limit: '今天排得太多了',
           budget_exceeded: '超出今日预算',
           budget_unavailable: '无法读取今日花费。核验预算后才能入队，请稍后重试。',
@@ -657,9 +676,25 @@ window.__ModuleLoader__.load({
         activityLabel: 'Filter by session status',
         reviewHint: 'Check the delivery or session status. Expand a task for details before running it again.',
         reviewReasons: { manual: 'Still armed', overdue: 'Overdue', verify: 'On hold', missing: 'No receipt', unknown: 'Unknown' },
-        activity: { review: 'Check', running: 'Running', waiting: 'Needs input', completed: 'Completed', failed: 'Execution issue', pending: 'Pending', done: 'Session ended', notFound: 'Session not found', loading: 'Loading' },
+        dispatch: 'Dispatch mode',
+        dispatchModes: { serial: 'Serial', limited: 'Limited', staggered: 'Staggered' },
+        dispatchHints: {
+          serial: 'Wait for the previous task to finish before the next scheduled start. A failed task also frees a slot.',
+          limited: 'Tasks wait for a free slot. Lowering the limit lets active tasks finish.',
+          staggered: 'Start at the scheduled times with no limit on overlapping tasks.',
+        },
+        dispatchLimit: 'Max concurrent tasks',
+        dispatchShort: n => 'Limit ' + n,
+        dispatchCount: (n, held) => n + ' running · ' + held + ' waiting for a slot',
+        dispatchLess: 'Decrease concurrency limit', dispatchMore: 'Increase concurrency limit',
+        dispatchSaved: 'Dispatch settings saved',
+        dispatchTemporary: 'These settings apply until the plugin reloads.',
+        dispatchInvalid: 'Enter a positive whole number.',
+        dispatchWarning: 'Dispatch status unavailable. Check the host schedule and sessions. The queue will retry.',
+        activity: { review: 'Check', running: 'Running', held: 'Waiting for a slot', waiting: 'Needs input', completed: 'Completed', failed: 'Execution issue', pending: 'Pending', done: 'Session ended', notFound: 'Session not found', loading: 'Loading' },
         activityClear: 'Clear filter',
         receiptNote: {
+          held: 'Starts when a slot is available, at the scheduled time or a later off-peak time.',
           syncing: 'Delivered. The session status will update automatically.',
           pending: 'Delivered. Waiting for a response from the session.',
           waiting: 'Open the session to answer a question or approve a request.',
@@ -918,6 +953,9 @@ window.__ModuleLoader__.load({
 
         errors: {
           queue_full: 'The queue is full',
+          dispatch_full: 'Concurrency limit reached. Wait for a task to finish or schedule for off-peak hours.',
+          dispatch_changed: 'Dispatch settings changed elsewhere. Reopen to review them.',
+          dispatch_save_failed: 'Could not save dispatch settings. Try again.',
           daily_limit: 'Too many tasks today',
           budget_exceeded: "Over today's budget",
           budget_unavailable: "Today's spend is unavailable. New tasks cannot be queued until the budget can be checked. Please retry shortly.",
@@ -2204,6 +2242,66 @@ window.__ModuleLoader__.load({
 .vq-find button:hover{color:var(--link);background:var(--selected)}
 .vq-find span{white-space:nowrap;color:var(--link)}
 .vq-viewbar{container:vqviews/inline-size}
+.vq-findbar,.vq-dispatch-toggle,.vq-dispatch-fields,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-buttons,
+.vq-dispatch-heading,.vq-dispatch-bottom,.vq-dispatch-warning{display:flex;align-items:center;gap:10px}
+.vq-findbar{margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
+.vq-findbar .vq-find{flex:1 1 0;max-width:22em;margin:0 0 0 auto;font-size:inherit}
+.vq-dispatch-toggle,.vq-dispatch-choices button,.vq-stepper button{font:inherit;cursor:pointer;color:var(--ink-2);
+  appearance:none;background:none;border:0;padding:0;white-space:nowrap}
+.vq-dispatch-toggle{gap:.5em;max-width:48%;height:max(34px,calc(2.2em + 2px));padding:0 .8em;border-radius:.65em;
+  border:1px solid var(--rule);background:var(--panel-hi);font-weight:500}
+.vq-dispatch-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.vq-dispatch-toggle svg,.vq-dispatch-warning svg{flex:none}
+.vq-dispatch-toggle svg:first-child{color:var(--link)}
+.vq-dispatch-toggle svg:last-child{transform:rotate(90deg)}
+.vq-dispatch-toggle[aria-expanded="true"] svg:last-child{transform:rotate(-90deg)}
+.vq-dispatch-toggle:hover,.vq-dispatch-toggle[aria-expanded="true"]{border-color:var(--ring);color:var(--link)}
+.vq-dispatch-editor,.vq-dispatch-warning{order:4;flex:1 1 100%;min-width:0;margin:0 0 12px}
+.vq-dispatch-editor{display:grid;gap:14px;padding:clamp(12px,1.55cqw,20px);color:var(--ink-2);background:var(--panel);
+  border-radius:var(--r-card);border:1px solid var(--rule);font-size:14px;line-height:1.5}
+.vq-dispatch-heading,.vq-dispatch-bottom{justify-content:space-between;flex-wrap:wrap}
+.vq-dispatch-heading{gap:3px 10px}
+.vq-dispatch-heading strong{color:var(--ink);font-size:15px}
+.vq-dispatch-heading span,.vq-dispatch-bottom,.vq-dispatch-warning{font-size:13px}
+.vq-dispatch-fields{flex-wrap:wrap;justify-content:space-between;gap:12px clamp(14px,2cqw,32px)}
+.vq-dispatch-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px;gap:3px;
+  flex:1 1 23em;max-width:34em;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:11px}
+.vq-dispatch-choices button{display:flex;align-items:center;justify-content:center;gap:7px;padding:0 4px;min-height:34px;
+  border-radius:8px;border:1px solid transparent}
+.vq-dispatch-choices button:hover,.vq-stepper button:hover{color:var(--link);background:var(--panel-hi)}
+.vq-dispatch-choices button[aria-pressed="true"]{background:var(--selected);border-color:var(--ring);color:var(--link);font-weight:600}
+.vq-dispatch-limit{justify-content:space-between;flex-wrap:wrap;gap:5px 12px}
+.vq-stepper{gap:0;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;padding:2px}
+.vq-stepper:focus-within{border-color:var(--link)}
+.vq-stepper button{display:grid;place-items:center;width:32px;height:32px;font-size:19px;border-radius:7px}
+.vq-stepper input{width:4.5em;font:inherit;font-variant-numeric:tabular-nums;text-align:center;min-width:0;
+  color:var(--ink);font-weight:600;background:none;border:0;border-inline:1px solid var(--line-2);border-radius:0;padding:1px 3px}
+.vq-stepper input[aria-invalid="true"],.vq-dispatch-bottom [role="alert"]{color:var(--red)}
+.vq-dispatch-editor button:disabled{cursor:default;opacity:.48}
+.vq-dispatch-bottom>div:first-child{flex:1 1 21em;overflow-wrap:anywhere}
+.vq-dispatch-buttons{margin-left:auto;gap:5px}
+.vq-dispatch-warning{color:var(--amber);font-size:13px}
+.vq-line[data-kind="held"] .vq-node{border:1px dashed var(--link);background:var(--bg)}
+@container vqviews (max-width:800px){
+  .vq-findbar{order:3;flex:1 1 100%;margin:0 0 8px}
+  .vq-findbar .vq-find{order:0;flex:1 1 0;max-width:none;margin:0}
+  .vq-dispatch-choices{max-width:none}
+  .vq-dispatch-limit{flex:1 1 auto}
+}
+@container vqviews (max-width:460px){
+  .vq-dispatch-editor{gap:10px;font-size:13px}
+  .vq-dispatch-choices button svg{display:none}
+  .vq-dispatch-limit{flex-basis:100%}
+  .vq-dispatch-heading span,.vq-dispatch-bottom{font-size:12px}
+  .vq-findbar{gap:6px}
+  .vq-dispatch-toggle{padding-inline:.6em;gap:.35em}
+}
+@container vqviews (max-width:333px){
+  .vq-dispatch-choices{font-size:12px;gap:1px}
+  .vq-dispatch-choices button{white-space:normal;padding:1px;overflow-wrap:anywhere}
+  .vq-dispatch-toggle svg:last-child{display:none}
+  .vq-stepper input{width:3.4em}
+}
 @container vqviews (max-width:750px){
   .vq-find{order:3;flex:1 1 100%;margin:0 0 8px}
 }
@@ -3112,6 +3210,7 @@ window.__ModuleLoader__.load({
       if (item.status !== 'ended') {
         if (sent) return { kind: 'review', reason: 'manual' }
         if (item.executionActive) return { kind: 'running' }
+        if (item.dispatchHeld && item.status === 'active') return { kind: 'held', reason: 'held' }
         if (item.verifyBeforeResume) return { kind: 'review', reason: 'verify' }
         if (item.status === 'active' && now - Date.parse(item.scheduledAt) >= 60000) {
           return { kind: 'review', reason: 'overdue' }
@@ -6269,26 +6368,136 @@ window.__ModuleLoader__.load({
     const IconArchive = icon(['M3 4h18v4H3z', 'M5 8v12h14V8M10 12h4'])
     const IconRestoreHistory = icon(['M3 5v6h6', 'M3 11a9 9 0 1 1 2 7'])
 
-    function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches }) {
+    const IconDispatch = icon(['M3 12h3a4 4 0 0 0 4-4 3 3 0 0 1 3-3h8m-3-3 3 3-3 3M6 12a4 4 0 0 1 4 4 3 3 0 0 0 3 3h8m-3-3 3 3-3 3'])
+    const IconSerial = icon(['M3 12h18m-5-5 5 5-5 5M7 8v8'])
+    const IconStaggered = icon(['M3 5h9m-6 7h10m-5 7h10'])
+    const dispatchIcons = { serial: IconSerial, limited: IconDispatch, staggered: IconStaggered }
+
+    function DispatchEditor({ t, settings, draft, setDraft, onClose, saving, setPending }) {
+      const { dispatch, requestJson, onRefresh, onToast, busy } = settings
+      const sending = useRef(false)
+      const choices = useRef(null)
+      useLayoutEffect(() => {
+        if (draft) choices.current?.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true })
+      }, [Boolean(draft)])
+      if (!draft) return null
+      const { original, mode, value, error } = draft
+      const setError = message => setDraft({ ...draft, error: message })
+      const stale = dispatch.maxConcurrency !== original.maxConcurrency || dispatch.dispatchMode !== original.dispatchMode
+      const number = Number(value)
+      const valid = /^\d+$/.test(value) && Number.isSafeInteger(number) && number > 0
+      const invalid = mode === 'limited' && !valid
+      const locked = saving || busy || stale
+      const limit = valid ? number : original.maxConcurrency
+      const update = next => setDraft({ ...draft, value: next, error: '' })
+      const step = amount => update(String(Math.max(1, limit + amount)))
+      const problem = stale ? t.errors.dispatch_changed : invalid ? t.dispatchInvalid : error
+      const save = async () => {
+        if (locked || invalid || sending.current) return
+        sending.current = true
+        setPending(true)
+        setError('')
+        try {
+          const body = JSON.stringify({
+            dispatchMode: mode, maxConcurrency: limit,
+            expectedDispatchMode: original.dispatchMode, expectedMaxConcurrency: original.maxConcurrency,
+          })
+          const response = await requestJson('/dispatch', { method: 'POST', body })
+          if (!response?.ok) {
+            const code = response?.result?.code
+            setError(t.errors[code] || t.errors.dispatch_save_failed)
+            if (code === 'dispatch_changed') onRefresh({ manual: true })
+            return
+          }
+          onClose()
+          onRefresh({ manual: true })
+          onToast(response.result?.persistent === false ? t.dispatchTemporary : t.dispatchSaved)
+        } catch {
+          setError(t.errors.dispatch_save_failed)
+        } finally {
+          setPending(false)
+          sending.current = false
+        }
+      }
+      return h('section', {
+        className: 'vq-dispatch-editor', id: 'vq-dispatch-settings', 'aria-label': t.dispatch, 'aria-busy': saving,
+        onKeyDown: event => { if (!sending.current) onEscape(event, onClose) },
+      },
+        h('div', { className: 'vq-dispatch-heading' },
+          h('strong', null, t.dispatch), h('span', null, t.dispatchCount(dispatch.running, dispatch.held))),
+        h('div', { className: 'vq-dispatch-fields' },
+          h('div', { ref: choices, className: 'vq-dispatch-choices', role: 'group', 'aria-label': t.dispatch },
+            Object.entries(t.dispatchModes).map(([key, name]) => h('button', {
+              key, type: 'button', 'aria-pressed': mode === key, disabled: locked,
+              onClick: () => setDraft({ ...draft, mode: key, error: '' }),
+            }, h(dispatchIcons[key], { size: 17 }), name))),
+          mode === 'limited' ? h('div', { className: 'vq-dispatch-limit' },
+            h('label', { htmlFor: 'vq-concurrency' }, t.dispatchLimit),
+            h('div', { className: 'vq-stepper' },
+              h('button', { type: 'button', disabled: locked || (valid && limit === 1),
+                'aria-label': t.dispatchLess, onClick: () => step(-1) }, '−'),
+              h('input', {
+                id: 'vq-concurrency', type: 'text', inputMode: 'numeric', autoComplete: 'off', value, disabled: locked,
+                'aria-label': t.dispatchLimit, 'aria-invalid': invalid, 'aria-describedby': 'vq-dispatch-info',
+                onChange: event => update(event.target.value),
+                onKeyDown: event => {
+                  if (isComposing(event) || event.defaultPrevented || locked) return
+                  if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); save() }
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault()
+                    if (event.key === 'ArrowDown' || limit < Number.MAX_SAFE_INTEGER) step(event.key === 'ArrowUp' ? 1 : -1)
+                  }
+                },
+              }),
+              h('button', { type: 'button', disabled: locked || limit === Number.MAX_SAFE_INTEGER,
+                'aria-label': t.dispatchMore, onClick: () => step(1) }, h(IconPlus, { size: 16 })))) : null),
+        h('div', { className: 'vq-dispatch-bottom' },
+          h('div', { id: 'vq-dispatch-info' },
+            h('span', { 'aria-live': 'polite' }, t.dispatchHints[mode]),
+            problem ? h('div', { role: 'alert' }, problem) : !dispatch.persistent ? h('div', null, t.dispatchTemporary) : null),
+          h('div', { className: 'vq-dispatch-buttons' },
+            h(Button, { variant: 'ghost', disabled: saving, onClick: onClose }, t.cancel),
+            h(Button, { variant: 'primary', icon: saving ? IconRefresh : IconTick, spin: saving, disabled: locked || invalid,
+              onClick: save }, t.budgetEditSave))))
+    }
+
+    function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches, settings }) {
       const timeline = view === 'timeline'
+      const [draft, setDraft] = useState(null)
+      const [pending, setPending] = useState(false)
+      const trigger = useRef(null)
+      const dispatch = settings.dispatch
+      const mode = dispatch?.dispatchMode
+      const label = mode === 'limited' ? t.dispatchShort(dispatch.maxConcurrency) : t.dispatchModes[mode]
+      const close = () => { setDraft(null); trigger.current?.focus({ preventScroll: true }) }
+      const search = h('div', { className: 'vq-find' },
+        h(IconFindTask, { size: 16 }),
+        h('input', {
+          type: 'search', value: query, placeholder: t.findTask, 'aria-label': t.searchTasks,
+          autoComplete: 'off', onChange: event => onQuery(event.target.value),
+          onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
+        }),
+        query.trim() ? h('span', { role: 'status' }, t.matches(matches)) : null,
+        query ? h('button', { type: 'button', 'aria-label': t.clearSearch, title: t.clearSearch,
+          onClick: event => {
+            event.currentTarget?.parentElement?.querySelector('input')?.focus()
+            onQuery('')
+          } }, h(IconClose, { size: 15 })) : null)
       return h('div', { className: 'vq-viewbar' },
         h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
           ['list', 'timeline'].map(key => h('button', {
             key, type: 'button', 'aria-pressed': view === key, onClick: () => onView(key),
           }, key === 'timeline' ? t.timeline : t.taskList))),
-        h('div', { className: 'vq-find' },
-          h(IconFindTask, { size: 16 }),
-          h('input', {
-            type: 'search', value: query, placeholder: t.findTask, 'aria-label': t.searchTasks,
-            autoComplete: 'off', onChange: event => onQuery(event.target.value),
-            onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
-          }),
-          query.trim() ? h('span', { role: 'status' }, t.matches(matches)) : null,
-          query ? h('button', { type: 'button', 'aria-label': t.clearSearch, title: t.clearSearch,
-            onClick: event => {
-              event.currentTarget?.parentElement?.querySelector('input')?.focus()
-              onQuery('')
-            } }, h(IconClose, { size: 15 })) : null),
+        label ? h('div', { className: 'vq-findbar' }, search,
+          h('button', {
+            ref: trigger, type: 'button', className: 'vq-dispatch-toggle', disabled: pending,
+            'aria-expanded': Boolean(draft), 'aria-controls': draft ? 'vq-dispatch-settings' : undefined,
+            'aria-label': t.dispatch + ' · ' + label, title: t.dispatch + ' · ' + t.dispatchModes[mode],
+            onClick: () => setDraft(draft ? null : { original: dispatch, mode, value: String(dispatch.maxConcurrency) }),
+          }, h(dispatchIcons[mode], { size: 16 }), h('span', null, label), h(IconChevron, { size: 13 }))) : search,
+        label ? h(DispatchEditor, { t, settings, draft, setDraft, saving: pending, setPending, onClose: close }) : null,
+        dispatch?.warning ? h('div', { className: 'vq-dispatch-warning', role: 'status' },
+          h(IconWarning, { size: 15 }), t.dispatchWarning) : null,
         timeline ? h('div', { className: 'vq-jumps' },
           review > 0 ? h(LinkButton, { icon: IconWarning, className: 'vq-review-link', onClick: () => onList('all', 'review') },
             t.activity.review, ' ', String(review)) : null,
@@ -6796,7 +7005,7 @@ window.__ModuleLoader__.load({
     function QueueTable(props) {
       const { t, tab, endedOpen, live, query } = props
       const states = new Map()
-      const totals = { review: 0, running: 0, waiting: 0, pending: 0, failed: 0, completed: 0, done: 0, notFound: 0 }
+      const totals = { review: 0, running: 0, held: 0, waiting: 0, pending: 0, failed: 0, completed: 0, done: 0, notFound: 0 }
       const archived = []
       const items = props.items.filter(item => {
         const state = taskActivity(item, props.pendingCosts, props.hostNow)
@@ -6914,7 +7123,7 @@ window.__ModuleLoader__.load({
         onCancelRetask: props.onCancelRetask,
       })
 
-      const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review,
+      const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review, settings: props.dispatchSettings,
         query, onQuery: props.onQuery, matches: props.view === 'timeline' ? visible.length : shown.length,
         onView: props.onView, onList: props.onList })
       if (props.view === 'timeline') {
@@ -9231,6 +9440,7 @@ window.__ModuleLoader__.load({
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
+            dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
             items, folderGroups, view, selectedTitle,
             onView: next => switchView(next),
             onList: (key, filter) => { setQuery(''); switchView('list', '', key, filter) },

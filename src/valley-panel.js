@@ -41,9 +41,13 @@ export function readProfileBudget(file) {
 }
 
 export async function writeProfileBudget(file, dailyBudgetUsd) {
+  return writeProfileSettings(file, { dailyBudgetUsd })
+}
+
+export async function writeProfileSettings(file, settings) {
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
-    await writeFile(temporary, JSON.stringify({ version: 1, dailyBudgetUsd }), { flag: 'wx', mode: 0o600 })
+    await writeFile(temporary, JSON.stringify({ version: 1, ...settings }), { flag: 'wx', mode: 0o600 })
     await rename(temporary, file)
   } finally {
     await unlink(temporary).catch(() => {})

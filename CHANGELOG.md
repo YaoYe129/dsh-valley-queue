@@ -6,12 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Choose serial, limited or staggered dispatch from the task list or
+  timeline. Limited mode defaults to three simultaneous tasks. You can
+  adjust the limit without interrupting work in progress.
+- Show which tasks are waiting for dispatch. Keep them separate from
+  manually paused tasks across restarts and mode changes.
+
 ### Changed
 
 - Planned for 1.0.1. Remove remaining capacity counts from Today's schedule
   and the task dialog. Explain a later start only when the current off-peak
-  window is full and the scheduler has found another slot. Scheduling rules
-  and queue limits are unchanged.
+  window is full and the scheduler has found another slot. The window
+  capacity calculation is unchanged.
 
 ## [1.0.0]
 

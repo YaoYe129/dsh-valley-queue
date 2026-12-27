@@ -108,6 +108,22 @@ Select the budget amount on the spending card. The slider adjusts the amount fro
 
 The panel stores the override in the plugin configuration or host profile directory when possible. Otherwise it flags the change as temporary. Amber indicates 80% used. At 100% the balance shows that the limit has been reached. Admission checks do not terminate running tasks.
 
+### Choose a dispatch mode
+
+Select **Limit 3** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. The button shows the current mode. Changes apply to this whole queue, including pending tasks. Switching modes preserves the last concurrency limit.
+
+| Mode | When the scheduled time arrives |
+| --- | --- |
+| **Limited (default)** | Run up to three tasks at once. Use the stepper or type a positive whole number in **Max concurrent tasks**. Other tasks wait for an opening. |
+| **Serial** | Start one task at a time. A task that finishes, fails or is interrupted releases its slot. |
+| **Staggered** | Deliver at the scheduled times with no queue limit on overlapping work. |
+
+Lowering the limit lets active tasks finish. Sessions waiting for approval or input still count. All modes respect scheduled times and off-peak rules. A free slot never advances a reservation. Tasks that miss their time wait in order for a suitable off-peak start. Early starts and immediate follow-ups cannot start another session when the limit is reached. A follow-up to a running session can still queue for its next turn.
+
+Deleting a delivery record leaves the session running. The host may send a deletion notice to that session. Its slot stays occupied until it becomes idle. To stop a task, interrupt it in the session.
+
+Tasks **Waiting for a slot** still count toward the queue limit. The plugin temporarily pauses them in the host scheduler to prevent excess deliveries. Manage them in Valley Queue. Manual pauses stay paused. When a profile directory is available, a file ending in `.holds.json` records only reservation IDs, times and versions. An external edit invalidates the old record. The panel flags temporary settings. Work started directly in the host scheduler, other queues or other apps is outside this limit.
+
 ### Continue an existing conversation
 
 Select a delivered task in the timeline or open **Tasks → History**. Choose **Add follow-up** in the details or the **•••** menu. Check the original task and session ID, then enter your instructions and attach any files. The original session keeps its context, workspace, model and permissions.
@@ -195,7 +211,7 @@ Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for 
 
 ## Scheduling and spending
 
-- **Staggered tasks can overlap.** New tasks take available slots in submission order within each batch. They can fill gaps between existing reservations. By default, the scheduler leaves at least one minute before the first start and five minutes between reservations. With an empty queue and enough off-peak time, three tasks submitted together at 20:00 are scheduled for 20:01, 20:06 and 20:11. Each starts independently. Keep dependent steps in one task.
+- **Schedule first, then apply the dispatch mode.** New tasks take available slots in submission order within each batch. They can fill gaps between existing reservations. By default, the scheduler leaves at least one minute before the first start and five minutes between reservations. With an empty queue and enough off-peak time, three tasks submitted together at 20:00 are scheduled for 20:01, 20:06 and 20:11. With a limit of two, the third task waits if the first two are still running at 20:11. Keep steps that require the previous step to succeed in one task.
 - **The margin applies at the actual transition to peak prices.** If peak pricing starts at 08:30, the default last start is 08:15. Adjacent or overlapping windows share a continuous off-peak period, with separate per-window limits. If enabled, the reminder goes out around 08:25 to confirmed running sessions that received tasks during that period. A missed reminder, unknown session state or unavailable automatic price schedule skips the message.
 - **Pricing changes.** Pausing releases a slot. Resuming tries the original start before moving later. Startup, pricing changes and bulk repair can move future reservations. Automatic moves stop in the last ten seconds. If no usable off-peak seat remains, the plugin tries to pause affected one-shots. Review the new hours before resuming. If automatic moves are disabled and a replacement is available, you have time to repair the seat manually. The plugin checks again near the original start.
 - **Clean restarts.** When the Host provides a profile directory and task versions, the plugin tries to pause waiting one-shots before unloading. A local `.dsh-valley-queue-*.json` file in the profile records only the ID, original time and paused version of each reservation. On restart the plugin restores only the unchanged reservations it parked and still manages. Manual pauses, edits, deliveries and cancellations are respected. Review paused tasks if the file is missing or unreadable.
@@ -229,7 +245,9 @@ windows:
 | `windows` | `00:30–08:30` | Custom or fallback rules. Use one or more intervals with optional seconds. End times at or before the start cross midnight. |
 | `windows[].weekdays` | `[]` | ISO weekdays from 1 to 7. Empty means every day. |
 | `windowsSource` | `costMeter` | Read the host price schedule every minute. Set `config` to use only your rules. |
-| `staggerSeconds` | `300` | Minimum gap between starts in seconds, including across batches. |
+| `dispatchMode` | `limited` | Queue-wide dispatch policy. Choose `serial`, `limited` or `staggered`. |
+| `maxConcurrency` | `3` | Maximum simultaneous tasks in limited mode. Use a positive integer. |
+| `staggerSeconds` | `300` | Minimum gap in seconds between reservations, in all modes and across batches. |
 | `minLeadSeconds` | `60` | Minimum lead time in seconds for a new start. |
 | `minWindowRemainingSeconds` | `900` | Seconds of continuous off-peak time required at launch. Use 0 to disable the margin. |
 | `maxTasks` | `20` | Maximum tasks per request, capped at 50. |

@@ -7,6 +7,8 @@
         windows:
           - start: '00:30'
             end: '08:30'
+        dispatchMode: limited
+        maxConcurrency: 3
         staggerSeconds: 300
         minLeadSeconds: 60
         minWindowRemainingSeconds: 900
