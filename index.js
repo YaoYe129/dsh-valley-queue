@@ -84,8 +84,13 @@ function effectiveBudget(config) {
   return { dailyBudgetUsd: budgetOverrides.get(config) ?? panelBudgets.get(config)?.amount ?? config.dailyBudgetUsd }
 }
 
-function budgetSnapshotChanged(config, budget) {
-  return panelBudgets.get(config)?.failed || (budget && budget.dailyBudgetUsd !== effectiveBudget(config).dailyBudgetUsd)
+// Keep the billing day out of the public payload. A reading may arrive
+// after midnight, or be held across midnight by a session or schedule check.
+const budgetDays = new WeakMap()
+function budgetSnapshotChanged(config, budget, now = Date.now()) {
+  return panelBudgets.get(config)?.failed || (budget && (
+    budget.dailyBudgetUsd !== effectiveBudget(config).dailyBudgetUsd ||
+    budgetDays.get(budget) !== startOfLocalDay(now, config.timeZone)))
 }
 
 /** Fallback configuration, in the user's own time zone for DeepSeek off-peak pricing. */
@@ -159,7 +164,7 @@ function dailyTally(config, nowMs, listed) {
 
 /** Preview and enqueue must use the same daily count, even after a cancellation. */
 function checkAdmission(config, tasks, batchSize, nowMs, budget, immediate = false) {
-  if (budgetSnapshotChanged(config, budget)) return { code: 'budget_unavailable' }
+  if (budgetSnapshotChanged(config, budget, nowMs)) return { code: 'budget_unavailable' }
   return admissionRefusal({
     config: { ...config, ...effectiveBudget(config), maxQueued: immediate ? Infinity : config.maxQueued },
     tasks, batchSize, nowMs, budget,
@@ -197,6 +202,19 @@ function preparedSessions(ctx) {
   return preparedByHost.get(ctx)
 }
 
+function idleForCleanup(item, id, listed) {
+  if (!item || item.code || (item.sessionId != null && item.sessionId !== id)) return false
+  const projected = item.projections?.values?.sessionListMetadata?.blank
+  if ((listed && item.blank !== true) || (item.blank !== undefined && item.blank !== true) ||
+      (projected !== undefined && projected !== true)) return false
+  for (const pending of [item.queue, item.pendingInput]) {
+    if (pending != null && (!Array.isArray(pending) || pending.length)) return false
+  }
+  const statuses = [item.status, item.state].filter(value => value != null)
+  return statuses.every(value => value === 'idle') &&
+    (item.running === false || (item.running == null && statuses.includes('idle')))
+}
+
 /** Archive only unreferenced, explicitly blank and idle sessions we created. */
 async function discardSessions(ctx, sessionIds) {
   const archived = []
@@ -206,24 +224,42 @@ async function discardSessions(ctx, sessionIds) {
     const registry = ctx.get?.('workspaceRegistry')
     const controller = ctx.get?.('sessionController')
     if (typeof registry?.archiveSession !== 'function' || typeof controller?.list !== 'function') return archived
-    const page = await ctx.schedule.list({ limit: LIST_LIMIT })
-    if (!Array.isArray(page?.items) || page.items.length >= LIST_LIMIT || page.total > page.items.length) return archived
-    for (const task of page.items) {
-      candidates.delete(task.target?.sessionId)
-      candidates.delete(task.lastDelivery?.targetSessionId)
-    }
-    if (!candidates.size) return archived
-    // Never use cached receipts for a destructive decision.
-    const sessions = await controller.list({})
+    // Never use cached receipts for a destructive decision. Bound the whole
+    // inspection even if a Host ignores the abort signal.
+    const signal = AbortSignal.timeout(4000)
+    const timeout = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once: true }))
+    const inspect = operation => Promise.race([operation, timeout])
+    const sessions = await inspect(controller.list({}, signal))
     const items = sessions?.items ?? sessions?.sessions ?? sessions?.data?.items ?? sessions?.data?.sessions
     if (!Array.isArray(items)) return archived
     for (const id of candidates) {
       const matches = items.filter(item => (item?.sessionId ?? item?.id) === id)
-      if (matches.length !== 1) continue
-      const item = matches[0]
-      const statuses = [item.status, item.state].filter(value => value != null)
-      if (item.blank !== true || statuses.some(value => value !== 'idle')) continue
-      if (item.running !== false && !(item.running == null && statuses.includes('idle'))) continue
+      if (matches.length !== 1 || !idleForCleanup(matches[0], id, true)) {
+        candidates.delete(id)
+        continue
+      }
+      if (typeof controller.state === 'function') {
+        if (signal.aborted) return archived
+        try {
+          const state = await inspect(controller.state({ sessionId: id }, signal))
+          if (!idleForCleanup(state, id, false)) candidates.delete(id)
+        } catch {
+          candidates.delete(id)
+        }
+      }
+    }
+    if (!candidates.size || signal.aborted) return archived
+    // A new schedule can claim the same session during a slow state read.
+    // Inspect all owners, including other plugins, immediately before archival.
+    const page = await inspect(ctx.schedule.list({ limit: LIST_LIMIT }))
+    if (!Array.isArray(page?.items) || page.items.length >= LIST_LIMIT) return archived
+    indexSchedulePage(page, 0, page.items.length, new Set())
+    for (const task of page.items) {
+      candidates.delete(task.target?.sessionId)
+      candidates.delete(task.lastDelivery?.targetSessionId)
+    }
+    for (const id of candidates) {
+      if (signal.aborted) break
       try {
         await registry.archiveSession(id)
         archived.push(id)
@@ -367,34 +403,39 @@ function ownershipPrefixes(config) {
   return [config.titlePrefix, ...(config.titlePrefixHistory ?? [])]
 }
 
+function indexSchedulePage(page, offset, total, ids) {
+  const count = page.items.length
+  if (!Number.isSafeInteger(total) || offset + count > total || (!count && offset < total) ||
+      (page.offset != null && page.offset !== offset) || (page.shown != null && page.shown !== count) ||
+      (page.total != null && page.total !== total)) {
+    throw new Error('Schedule list incomplete or changed. Please retry.')
+  }
+  // Check the entire page before filtering by ownership. A repeated ID
+  // could hide a live task, and no old ID can confirm a new reservation.
+  for (const task of page.items) {
+    if (!task?.id || ids.has(task.id)) throw new Error('Schedule list incomplete or changed. Please retry.')
+    ids.add(task.id)
+  }
+}
+
 /** A page of finished or unrelated entries may hide active reservations. */
-async function readQueue(ctx, config, raw = false) {
+async function readQueue(ctx, config, { raw = false, ids = new Set() } = {}) {
   const prefixes = ownershipPrefixes(config)
   const dispatcher = !raw && dispatchers.get(ctx)
-  let page = await ctx.schedule.list({ limit: LIST_LIMIT })
-  if (!Array.isArray(page?.items)) throw new Error('Schedule list unavailable')
   const queued = []
-  const rememberPage = current => {
-    for (const task of queuedTasks(current, prefixes)) {
+  let total, offset = 0
+  do {
+    const page = await ctx.schedule.list(offset ? { limit: LIST_LIMIT, offset } : { limit: LIST_LIMIT })
+    if (!Array.isArray(page?.items)) throw new Error('Schedule list unavailable')
+    const count = page.items.length
+    if (!offset) total = page.total ?? count
+    indexSchedulePage(page, offset, total, ids)
+    for (const task of queuedTasks(page, prefixes)) {
       if (task.lastDelivery || task.status === 'ended') preparedByHost.get(ctx)?.delete(task.id)
       queued.push(dispatcher ? dispatcher.project(task) : task)
     }
-  }
-  rememberPage(page)
-  const total = page.total
-  let offset = page.items.length
-  if (!(total > offset)) return queued
-  const seen = new Set(page.items.map(task => task.id))
-  while (offset < total) {
-    page = await ctx.schedule.list({ limit: LIST_LIMIT, offset })
-    if (!page?.items?.length || (page.offset != null && page.offset !== offset) ||
-        (page.total != null && page.total !== total) || page.items.some(task => seen.has(task.id))) {
-      throw new Error('Schedule list incomplete or changed. Please retry.')
-    }
-    for (const task of page.items) seen.add(task.id)
-    rememberPage(page)
-    offset += page.items.length
-  }
+    offset += count
+  } while (offset < total)
   return queued
 }
 
@@ -1153,6 +1194,7 @@ async function readBudget(ctx, config, tasks = [], sample, preferLocal = false) 
   const eff = effectiveBudget(config)
   if (!(eff.dailyBudgetUsd > 0)) return null
   try {
+    const day = startOfLocalDay(Date.now(), config.timeZone)
     const costMeter = ctx.get?.('costMeter')
     let local = null
     if (preferLocal) {
@@ -1174,7 +1216,7 @@ async function readBudget(ctx, config, tasks = [], sample, preferLocal = false) 
       // Only the projection is unavailable. The daily total can still be checked.
     }
     const averageRunCostUsd = history === null ? null : history.costUsd
-    return {
+    const budget = {
       spentTodayUsd: spent,
       dailyBudgetUsd: eff.dailyBudgetUsd,
       remainingUsd,
@@ -1187,6 +1229,9 @@ async function readBudget(ctx, config, tasks = [], sample, preferLocal = false) 
       // "unlimited" would be a claim the queue cannot make.
       affordableTasks: affordableTasks(eff.dailyBudgetUsd, spent, averageRunCostUsd),
     }
+    if (day !== startOfLocalDay(Date.now(), config.timeZone)) return null
+    budgetDays.set(budget, day)
+    return budget
   } catch {
     return null
   }
@@ -1611,21 +1656,34 @@ async function followupTask(ctx, config, input) {
   // Host deliveries continue during billing and target checks. Re-read the
   // queue before counting busy sessions or booking the next available seat.
   // A direct send needs the actual Host pauses for its reservation check.
-  const queued = await readQueue(ctx, config, immediate)
+  const priorIds = new Set()
+  const queued = await readQueue(ctx, config, { raw: immediate, ids: priorIds })
   if (!queued.some(matches)) return { code: 'followup_changed' }
   const targetId = original.lastDelivery.targetSessionId
   if (!immediate && expectedPricing !== undefined && expectedPricing !== pricingKey(config)) {
     return { code: 'pricing_changed' }
   }
-  const now = Date.now()
+  let now = Date.now()
   const refusal = checkAdmission(config, queued, 1, now, budget, immediate)
   if (refusal) return refusal
+  const dispatcher = dispatchers.get(ctx)
+  if (immediate && dispatcher) {
+    if (!await dispatcher.reserveDirect(queued, targetId)) return { code: 'dispatch_full' }
+    // Reserving a slot can wait for Host edits and profile storage. A new
+    // budget or a day change during that wait invalidates the earlier check.
+    if (budgetSnapshotChanged(config, budget)) return { code: 'budget_unavailable' }
+    // A different execution can finish while the Host pauses the next
+    // reservation. Refresh today's spend without scanning session logs twice.
+    const history = budget?.runSamples ? { costUsd: budget.averageRunCostUsd, samples: budget.runSamples } : null
+    const current = budget ? await readBudget(ctx, config, queued, { history }) : null
+    now = Date.now()
+    const changed = checkAdmission(config, queued, 1, now, current, true)
+    if (changed) return changed
+  }
   const tally = config.maxTasksPerDay > 0 ? dailyTally(config, now) : null
   const before = tally?.count ?? 0
   let result
   if (immediate) {
-    const dispatcher = dispatchers.get(ctx)
-    if (dispatcher && !await dispatcher.reserveDirect(queued, targetId)) return { code: 'dispatch_full' }
     // A short turn may finish before prompt() returns its acknowledgement.
     const startedAt = Date.now()
     const sent = await sendFollowup(ctx, targetId, prompt, 'valley-followup-' + requestId)
@@ -1644,14 +1702,12 @@ async function followupTask(ctx, config, input) {
     if (!slot) return { code: 'capacity_exceeded' }
     const at = new Date(slot.at).toISOString()
     try {
-      const entry = await queueSchedule(ctx).create({
+      const entry = await createReservation(ctx, priorIds, {
         title, prompt, timing: { kind: 'at', at }, target: { kind: 'session', sessionId: targetId },
       })
       if (entry?.code) return { code: 'schedule_failed' }
-      const stored = entry?.id && !entry.target ? await queueSchedule(ctx).view({ id: entry.id }) : entry
-      result = typeof entry?.id === 'string' && entry.id.trim() && stored?.id === entry.id &&
-        stored.target?.kind === 'session' && stored.target.sessionId === targetId
-        ? { mode, id: entry.id, scheduledAtLocal: formatLocal(Date.parse(stored.scheduledAt ?? at), config.displayZone) }
+      result = entry
+        ? { mode, id: entry.id, scheduledAtLocal: formatLocal(slot.at, config.displayZone) }
         : { code: 'followup_uncertain' }
     } catch {
       // The Host may have committed before the channel failed. Do not
@@ -2211,6 +2267,10 @@ async function selectForTransition(ctx, config, ids, active) {
         skipped.push({ id, reason: 'not_found' })
         continue
       }
+      if (task.id !== id || task.code) {
+        skipped.push({ id, reason: 'edit_conflict' })
+        continue
+      }
       if (!ownsTitle(task?.title, config)) {
         skipped.push({ id, reason: 'not_queued' })
         continue
@@ -2242,9 +2302,9 @@ async function selectForTransition(ctx, config, ids, active) {
  * @returns {object} Request for `ctx.schedule.edit`.
  */
 function editRequest(task, patch) {
-  const request = { id: task.id, action: 'update', patch }
-  if (typeof task.updatedAt === 'string') request.expectedUpdatedAt = task.updatedAt
-  return request
+  // Null asserts that a legacy row is still unversioned. Omitting the
+  // field would allow a concurrent first edit to be overwritten.
+  return { id: task.id, action: 'update', patch, expectedUpdatedAt: task.updatedAt ?? null }
 }
 
 /**
@@ -2980,18 +3040,67 @@ async function repairSeats(ctx, config, options = {}) {
   return { kept, moved, rejected }
 }
 
+// A Host acknowledgement also determines which rows the caller may roll
+// back. Read sparse receipts by ID, but never adopt an existing reservation
+// or a different destination. Null means a write could have committed.
+async function createReservation(ctx, priorIds, request, ...args) {
+  const schedule = queueSchedule(ctx)
+  // The Host can normalize its input in place. Keep our comparison independent.
+  const receipt = await schedule.create(structuredClone(request), ...args)
+  if (receipt?.code) return receipt
+  const id = receipt?.id
+  if (typeof id !== 'string' || !id.trim() || priorIds.has(id)) return null
+  let entry = receipt
+  if (!entry.target || !entry.title || !entry.scheduledAt || !entry.status) {
+    try {
+      entry = await schedule.view({ id })
+    } catch {
+      return null
+    }
+  }
+  if (entry?.id !== id || entry.code || entry.status !== 'active' || entry.executionActive || entry.lastDelivery ||
+      (entry.kind !== undefined && entry.kind !== 'at') || entry.title !== request.title.trim() ||
+      (entry.prompt !== undefined && entry.prompt !== request.prompt) ||
+      Date.parse(entry.scheduledAt) !== Date.parse(request.timing.at)) return null
+  const { target } = request
+  if (target.kind === 'session') {
+    if (entry.target?.kind !== 'session' || entry.target.sessionId !== target.sessionId) return null
+  } else {
+    if (!['new', 'new_once'].includes(entry.target?.kind)) return null
+    for (const key of ['cwd', 'workspaceId', 'agentPreset']) {
+      if (target.create?.[key] !== entry.target.create?.[key]) return null
+    }
+  }
+  return entry
+}
+
 // Only correlate a failed write with the change in the complete Host list.
 // A candidate is evidence to check, never permission to adopt or delete it.
-async function uncertainCreation(ctx, config, priorIds, taskNumber) {
+async function uncertainCreation(ctx, config, priorIds, taskNumber, ambiguous) {
   try {
     const current = await readQueue(ctx, config)
     const additions = current.filter(row => !priorIds.has(row.id))
-    if (!additions.length) return null
+    if (!additions.length && !ambiguous) return null
     return { taskNumber, candidateIds: additions.map(row => row.id) }
   } catch {
     // Without a trustworthy readback neither absence nor ownership is proven.
     return { taskNumber, candidateIds: [] }
   }
+}
+
+// A different task's acknowledgement is never proof of deletion. Older
+// Hosts may omit the ID, in which case check that exact record again.
+async function confirmedDeletion(ctx, task) {
+  const { id } = task
+  const removal = { id, action: 'delete', expectedUpdatedAt: task.updatedAt ?? null }
+  const result = await queueSchedule(ctx).edit(removal, task)
+  if (result?.deleted !== true || result.code !== undefined) return result?.code ?? 'not_deleted'
+  if (result.id === id) return null
+  if (result.id === undefined) {
+    const current = await queueSchedule(ctx).view({ id })
+    if (current?.code === 'schedule_not_found' && current.id === id) return null
+  }
+  return 'not_deleted'
 }
 
 async function rollbackCreation(ctx, original) {
@@ -3001,10 +3110,7 @@ async function rollbackCreation(ctx, original) {
   const updatedAt = dispatchers.get(ctx)?.rollbackVersion(original) ?? original.updatedAt
   const current = await matchingReservation(ctx, { ...original, updatedAt })
   if (!current || current.updatedAt !== updatedAt) return false
-  const result = await queueSchedule(ctx).edit({
-    id: original.id, action: 'delete', expectedUpdatedAt: updatedAt ?? null,
-  })
-  return result?.deleted === true && result.code === undefined
+  return await confirmedDeletion(ctx, current) === null
 }
 
 /**
@@ -3194,6 +3300,11 @@ function registerTools(ctx, config) {
       const pricingChanged = () => ({
         code: 'pricing_changed', ...batchOutcome(prepared, [], 'pricing_changed'),
       })
+      const cancelled = () => ({
+        code: 'schedule_failed', message: 'The batch was cancelled before scheduling.',
+        ...batchOutcome(prepared, [], 'not_attempted'),
+      })
+      if (exec?.signal?.aborted) return cancelled()
       if (args.expectedPricing !== undefined) {
         await refreshConfig(ctx, config, config)
         if (args.expectedPricing !== pricingKey(config)) return pricingChanged()
@@ -3226,29 +3337,16 @@ function registerTools(ctx, config) {
           }
         }
       }
-      const queued = await readQueue(ctx, config)
-      const budget = await readBudget(ctx, config, queued)
-      if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) return pricingChanged()
-      const now = Date.now()
-      const refusal = checkAdmission(config, queued, prepared.length, now, budget)
-      if (refusal !== null) return { ...refusal, ...batchOutcome(prepared, [], refusal.code) }
-      // Concurrent read-only previews may already have observed part of this batch.
-      const tally = config.maxTasksPerDay > 0 ? dailyTally(config, now) : null
-      const before = tally?.count ?? 0
-
-      const plan = planAroundClaims({
-        nowMs: now,
-        count: prepared.length,
-        windows: config.windows,
-        timeZone: config.timeZone,
-        staggerSeconds: config.staggerSeconds,
-        minLeadSeconds: config.minLeadSeconds,
-        minWindowRemainingSeconds: config.minWindowRemainingSeconds,
-        maxPerWindow: config.maxPerWindow,
-        claimed: claimedInstants(queued),
-      })
-      // Capacity is the only check that can intentionally admit a prefix.
-      if (plan.slots.length === 0) {
+      // Admission before setup avoids opening sessions for a rejected batch.
+      // Admission after setup uses the same rules, but only for the prefix
+      // whose workspace and session choices have actually been prepared.
+      const offer = (queued, budget, count) => {
+        if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) return pricingChanged()
+        const now = Date.now()
+        const refusal = checkAdmission(config, queued, prepared.length, now, budget)
+        if (refusal) return { ...refusal, ...batchOutcome(prepared, [], refusal.code) }
+        const plan = planAroundClaims({ ...config, nowMs: now, count, claimed: claimedInstants(queued) })
+        if (plan.slots.length) return { plan, now, budget }
         return {
           code: 'capacity_exceeded',
           message: 'No task fits in the planning horizon. Free a seat or retry later.',
@@ -3260,7 +3358,21 @@ function registerTools(ctx, config) {
           })),
         }
       }
-      const accepted = prepared.slice(0, plan.slots.length)
+      const priorIds = new Set()
+      const unavailable = () => ({
+        code: 'schedule_failed', message: 'The Host schedule could not be verified. No reservation was attempted.',
+        ...batchOutcome(prepared, [], 'not_attempted'),
+      })
+      let queued
+      try {
+        queued = await readQueue(ctx, config, { ids: priorIds })
+      } catch {
+        return unavailable()
+      }
+      const initial = await readBudget(ctx, config, queued)
+      let admission = offer(queued, initial, prepared.length)
+      if (admission.code) return admission
+      const accepted = prepared.slice(0, admission.plan.slots.length)
 
       // A specific task can override its batch. Only consult plugin defaults
       // when neither specifies a workspace or preset, including for pinned sessions.
@@ -3274,6 +3386,7 @@ function registerTools(ctx, config) {
       // than leaving half the tasks running as someone they were not meant to be.
       const sessions = new Map()
       for (const [index, task] of accepted.entries()) {
+        if (exec?.signal?.aborted) break
         if (task.model === null && task.permission === null) continue
         const cwd = task.cwd
         const preset = task.agentPreset !== '' ? task.agentPreset : presetFallback
@@ -3301,15 +3414,34 @@ function registerTools(ctx, config) {
         sessions.set(index, preparedSession.sessionId)
       }
 
-      if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) {
-        const discarded = await discardSessions(ctx, [...sessions.values()])
-        return { ...pricingChanged(), discarded }
+      // Setup, cost lookups and Host deliveries can all outlive the snapshot.
+      // Recheck before the first create, including the exact set of old IDs.
+      const preparedExternally = sessions.size > 0 || accepted.some(task => task.workspaceId)
+      if (exec?.signal?.aborted) {
+        admission = cancelled()
+      } else if (preparedExternally || initial || effectiveBudget(config).dailyBudgetUsd > 0 ||
+          Date.now() >= admission.plan.slots[0].at) {
+        try {
+          const current = preparedExternally ? await readBudget(ctx, config, queued) : initial
+          priorIds.clear()
+          admission = offer(await readQueue(ctx, config, { ids: priorIds }), current, accepted.length)
+        } catch {
+          admission = unavailable()
+        }
+      } else if (args.expectedPricing !== undefined && args.expectedPricing !== pricingKey(config)) {
+        admission = pricingChanged()
       }
-
+      if (admission.code) {
+        const discarded = await discardSessions(ctx, sessions.values())
+        return { ...admission, discarded }
+      }
+      const { plan, now, budget } = admission
+      // Concurrent read-only previews may already have observed part of this batch.
+      const tally = config.maxTasksPerDay > 0 ? dailyTally(config, now) : null
+      const before = tally?.count ?? 0
       const created = []
-      const priorIds = new Set(queued.map(task => task.id))
       const originals = new Map()
-      for (const [index, task] of accepted.entries()) {
+      for (const [index, task] of accepted.slice(0, plan.slots.length).entries()) {
         const create = {}
         const cwd = task.cwd
         if (task.workspaceTarget) create.workspaceId = task.workspaceId
@@ -3318,8 +3450,11 @@ function registerTools(ctx, config) {
         if (typeof preset === 'string' && preset !== '') create.agentPreset = preset
         const pinned = sessions.get(index)
         const slot = plan.slots[index]
+        const aborted = exec?.signal?.aborted
+        let ambiguous = false
         try {
-          const entry = await queueSchedule(ctx).create({
+          if (aborted) throw new Error('The batch was cancelled during scheduling.')
+          const entry = await createReservation(ctx, priorIds, {
             title: task.title,
             prompt: task.prompt,
             timing: { kind: 'at', at: new Date(slot.at).toISOString() },
@@ -3327,7 +3462,8 @@ function registerTools(ctx, config) {
               ? { kind: 'session', sessionId: pinned }
               : { kind: 'new', create },
           }, exec?.agent?.session?.id, exec?.signal)
-          if (entry?.code !== undefined || typeof entry?.id !== 'string' || !entry.id.trim()) {
+          if (!entry || entry.code) {
+            ambiguous = !entry
             throw new Error(entry?.code ?? 'Host did not confirm schedule creation')
           }
           priorIds.add(entry.id)
@@ -3350,7 +3486,7 @@ function registerTools(ctx, config) {
             permission: task.permission,
           })
         } catch (error) {
-          const unconfirmed = await uncertainCreation(ctx, config, priorIds, index + 1)
+          const unconfirmed = !aborted && await uncertainCreation(ctx, config, priorIds, index + 1, ambiguous)
           const rolledBack = []
           for (const entry of created) {
             try {
@@ -3369,7 +3505,7 @@ function registerTools(ctx, config) {
           const discarded = await discardSessions(ctx, unused.map(([, sessionId]) => sessionId))
           const outcome = batchOutcome(prepared, retained, i => {
             if (i < index) return 'rolled_back'
-            if (i === index) return 'create_failed'
+            if (i === index && !aborted) return 'create_failed'
             return i < accepted.length ? 'not_attempted' : 'capacity_exceeded'
           })
           if (unconfirmed) {
@@ -3391,6 +3527,10 @@ function registerTools(ctx, config) {
       }
 
       if (tally) tally.count = Math.max(tally.count, before + created.length)
+      if (created.length < accepted.length) {
+        const unused = [...sessions].filter(([i]) => i >= created.length)
+        await discardSessions(ctx, unused.map(([, id]) => id))
+      }
 
       return {
         timeZone: config.displayZone, windowZone: config.timeZone,
@@ -3470,6 +3610,10 @@ function registerTools(ctx, config) {
             skipped.push({ id, reason: 'not_found' })
             continue
           }
+          if (task?.id !== id || task.code) {
+            skipped.push({ id, reason: 'edit_conflict' })
+            continue
+          }
           if (!ownsTitle(task?.title, config)) {
             skipped.push({ id, reason: 'not_queued' })
             continue
@@ -3492,10 +3636,8 @@ function registerTools(ctx, config) {
             skipped.push({ id, reason: 'ended' })
             continue
           }
-          const removal = { id, action: 'delete' }
-          if (typeof task.updatedAt === 'string') removal.expectedUpdatedAt = task.updatedAt
-          const result = await queueSchedule(ctx).edit(removal, task)
-          if (result?.deleted === true && result.code === undefined) {
+          const reason = await confirmedDeletion(ctx, task)
+          if (reason === null) {
             deleted.push(id)
             const sessionId = preparedSessions(ctx).get(id)?.sessionId
             preparedSessions(ctx).delete(id)
@@ -3507,7 +3649,7 @@ function registerTools(ctx, config) {
               preserve.add(task.target?.sessionId)
               preserve.add(task.lastDelivery?.targetSessionId)
             }
-          } else skipped.push({ id, reason: result?.code ?? 'not_deleted' })
+          } else skipped.push({ id, reason })
         } catch (error) {
           skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
         }
@@ -3638,9 +3780,9 @@ function registerTools(ctx, config) {
     async execute(args) {
       const requested = Number.isSafeInteger(args.count) ? args.count : 1
       const count = Math.max(1, Math.min(MAX_TASKS_PER_CALL, requested))
-      const now = Date.now()
       const queued = await readQueue(ctx, config)
       const budget = await readBudget(ctx, config, queued)
+      const now = Date.now()
       if (config.windows.length === 0) {
         return {
           timeZone: config.displayZone,
@@ -3781,7 +3923,7 @@ export function apply(ctx, rawConfig) {
     bindPanelBudget(config, rawConfig, file)
     const preferences = dispatchPreferences(config, file, () => defaultsEditor(config))
     const dispatcher = createDispatcher(scoped, config, {
-      files, preferences, read: () => readQueue(scoped, config, true),
+      files, preferences, read: () => readQueue(scoped, config, { raw: true }),
       approved: (task, now) => allowedEarlyStart(config, task, now),
       run: operation => serializeWrite(scoped, operation), log: debugReminder,
     })

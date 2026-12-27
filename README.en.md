@@ -295,7 +295,8 @@ windows:
 
 - A failed quantity or budget check rejects the batch. If time is limited, the planner fills available slots in input order across at most 14 windows. `taskNumber` in `scheduled` and `unscheduled` starts at 1. Retry only the unplaced tasks.
 - For `create_unconfirmed`, timeouts or a dropped response, check the queue and the Host scheduler first. The panel preserves the draft and blocks another submission in that dialog. Tools list uncertain task numbers and possible IDs in `unconfirmed`. Even an empty `candidateIds` cannot prove the write failed. Retry only tasks you have verified are missing.
-- For `schedule_failed`, inspect `rolledBack` and `rollbackFailed`. Check any IDs whose removal was unconfirmed before retrying. The daily count keeps its high-water mark while running and is rebuilt from retained records after a reload.
+- The queue checks available slots and spending again after preparing sessions. An immediate follow-up stays unsent if the budget runs out while it waits for a dispatch slot.
+- For `schedule_failed`, you can retry after the host recovers if every task is marked `not_attempted`. If some tasks were created, inspect `rolledBack` and `rollbackFailed`. Check any IDs whose removal was unconfirmed before retrying. The daily count keeps its high-water mark while running and is rebuilt from retained records after a reload.
 - On `edit_unconfirmed`, refresh and inspect the original schedule before taking another action. The host may already have saved the change.
 - Identity changes check the schedule version. Refresh on `edit_conflict`. Partial failures trigger an attempt to restore the prior settings. For `identity_unconfirmed`, check the target session before it runs or before retrying.
 

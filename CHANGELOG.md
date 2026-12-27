@@ -38,6 +38,14 @@ All notable changes to this project are documented here. The format follows
 - Verify the dispatch mode and limit before confirming a save. Recognize
   attachments with Windows line endings and keep known file errors until a
   successful check or removal.
+- Verify reservation IDs, times and destinations before confirming a booking.
+  Check deletion receipts before offering a retry. Allow a safe retry when
+  the schedule could not be read before the first write.
+- Recheck available slots and spending after session setup. Ignore readings
+  from the previous day and stop a cancelled batch between tasks.
+- Keep sessions with queued messages, pending approvals or new schedule
+  references out of automatic cleanup. Recheck the dispatch limit when a
+  short-lead booking loses its acknowledgement.
 
 ## [1.0.0]
 

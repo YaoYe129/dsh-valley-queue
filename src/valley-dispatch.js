@@ -371,23 +371,26 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
       if (tracker.native && request.target?.kind === 'new' && config.dispatchMode !== 'staggered') {
         request = { ...request, target: { ...request.target, kind: 'new_once' } }
       }
-      const task = await ctx.schedule.create(request, ...args)
-      if (waitingOnce(task)) {
+      let task
+      try {
+        task = await ctx.schedule.create(request, ...args)
+      } finally {
+        // A timeout can follow a durable write and precede schedule/changed.
+        // Protect near-term slots before the caller starts a slow rollback.
         dirty = true
-        if (Date.parse(task.scheduledAt) - Date.now() < 5000) {
-          // Some Hosts edit the same object in place when we pause it.
-          // Keep the revision returned by create for the batch rollback.
-          const created = { ...task }
+        if (Date.parse(request.timing.at) - Date.now() < 5000) {
+          // Pausing a live Host row can mutate the creation revision in place.
+          if (task) task = { ...task }
           await reconcile()
-          return created
         }
       }
       return task
     },
     async edit(request, previous) {
+      // Edits can also commit before their acknowledgement is lost.
+      dirty = true
       if (request.action === 'delete' && previous?.id === request.id && previous.lastDelivery) {
         tracker.removing(previous)
-        dirty = true
       }
       const marker = held.get(request.id)
       const owned = marker && marker.updatedAt === request.expectedUpdatedAt
@@ -401,7 +404,6 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
         if (keep) remember(result)
         else if (result.deleted || result.status === 'paused') forget(request.id)
       }
-      if (owned || result?.updatedAt || result?.deleted) dirty = true
       return project(result)
     },
   }

@@ -72,7 +72,7 @@ async function fixture(t, settings = {}, options = {}) {
           status: 'active', createdAt: iso(now), target: target.kind === 'new_once'
             ? { ...target, sessionId: 'reserved-' + id } : target }
         rows.push(task)
-        changed()
+        if (!options.silentCreate) changed()
         const result = options.liveCreate ? task : structuredClone(task)
         options.afterCreate?.(task)
         return result
@@ -80,6 +80,7 @@ async function fixture(t, settings = {}, options = {}) {
       async edit({ id, action, expectedUpdatedAt, patch }) {
         const row = find(id)
         if (!row || row.updatedAt !== expectedUpdatedAt || id === refused) return { id, code: 'schedule_conflict' }
+        if (options.beforeEdit) await options.beforeEdit(id, patch)
         edits.push({ id, action, patch })
         if (action === 'delete') {
           rows.splice(rows.indexOf(row), 1)
@@ -514,6 +515,32 @@ test('an immediate follow-up rechecks occupancy after the Host validates its tar
   assert.deepEqual(h.delivered, ['q1', 'q2'])
 })
 
+for (const changeType of ['budget', 'spending']) {
+  test(`a change in ${changeType} while reserving a slot stops the send and restores the next appointment`, async t => {
+    let change
+    let spent = 0
+    const settings = changeType === 'spending' ? { ...serial, dailyBudgetUsd: 1 } : serial
+    const h = await fixture(t, settings, {
+      async beforeEdit(id, patch) {
+        if (id === 'q2' && patch?.active === false && change) await change()
+      },
+    })
+    h.services.costMeter = { getState: async () => ({ today: { cost: spent } }) }
+    await h.add(2)
+    await h.tick('07:01')
+    await h.finish('q1')
+    const source = h.find('q1').lastDelivery
+    change = changeType === 'spending' ? () => { spent = 1 }
+      : () => h.services.configEditor.edit(h.entry, current => ({ ...current, panelBudgetUsd: 1 }))
+    const result = await h.post('followup', { id: 'q1', sessionId: source.targetSessionId,
+      deliveredAt: source.deliveredAt, mode: 'now', prompt: 'next', requestId: 'budget-change-during-send' })
+    assert.equal(result.result.code, changeType === 'spending' ? 'budget_exceeded' : 'budget_unavailable')
+    assert.equal(h.sessions.get(source.targetSessionId).running, false)
+    assert.deepEqual(h.active(), ['q2'])
+    assert.equal((await h.queue()).dispatch.running, 0)
+  })
+}
+
 test('a slow immediate acknowledgement cannot race the next scheduled delivery', async t => {
   const h = await fixture(t, serial)
   await h.add(3)
@@ -593,6 +620,24 @@ test('deleting a running delivery before the first scheduler poll keeps its slot
   assert.deepEqual(h.delivered, ['q1'])
   session.running = false
   await h.settle()
+  assert.deepEqual(h.active(), ['q2'])
+})
+
+test('a lost creation acknowledgement cannot leave a second serial reservation armed', async t => {
+  const h = await fixture(t, { ...serial, minLeadSeconds: 1, staggerSeconds: 1 }, {
+    silentCreate: true,
+    afterCreate(task) {
+      if (task.id === 'q2') throw new Error('Host stored the task but the acknowledgement was lost')
+    },
+  })
+  await h.add(1)
+  const reply = await h.call('enqueue', { tasks: [{ prompt: 'only once' }] })
+  assert.equal(reply.code, 'create_unconfirmed')
+  assert.deepEqual(reply.unconfirmed, [{ taskNumber: 1, candidateIds: ['q2'] }])
+  assert.deepEqual(h.active(), ['q1'])
+  await h.tick('07:01', { reconcile: false })
+  assert.deepEqual(h.delivered, ['q1'])
+  await h.finish('q1')
   assert.deepEqual(h.active(), ['q2'])
 })
 

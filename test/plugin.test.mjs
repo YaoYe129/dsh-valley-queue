@@ -250,6 +250,47 @@ test('valley_enqueue enforces the daily creation limit', async () => {
   assert.equal(created.length, 0)
 })
 
+test('a delayed preview crossing midnight cannot reset the new daily allowance after cancellation', async t => {
+  let now = Date.parse('2027-01-12T23:59:59Z')
+  t.mock.method(Date, 'now', () => now)
+  const { ctx, tools } = trackCreated(harness({ timeZone: 'UTC', windows: allDay, windowsSource: 'config', maxTasksPerDay: 1 }))
+  const list = ctx.schedule.list
+  let resume
+  const wait = new Promise(resolve => { resume = resolve })
+  ctx.schedule.list = async request => {
+    ctx.schedule.list = list
+    const page = structuredClone(await list(request))
+    await wait
+    return page
+  }
+  const pending = tools.get('valley_preview').execute({ count: 1 })
+  now += 2000
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'first' }] }, { agent })
+  const first = await enqueue()
+  assert.equal(first.scheduledCount, 1)
+  await tools.get('valley_cancel').execute({ ids: [first.scheduled[0].id] })
+  resume()
+  const preview = await pending
+  assert.equal((await enqueue()).code, 'daily_limit')
+  assert.equal(preview.admissionRefused?.code, 'daily_limit')
+})
+
+test('an in-flight reading from yesterday cannot authorize spending today', async t => {
+  let now = Date.parse('2027-01-12T23:59:59Z')
+  t.mock.method(Date, 'now', () => now)
+  const costMeter = { async getState() {
+    const yesterday = now < Date.parse('2027-01-13T00:00:00Z')
+    now += 2000
+    return { today: { cost: yesterday ? 0 : 2 } }
+  } }
+  const { tools, created } = harness({ timeZone: 'UTC', windows: allDay, windowsSource: 'config', dailyBudgetUsd: 1 },
+    { costMeter })
+  const enqueue = () => tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'do not run' }] }, { agent })
+  assert.equal((await enqueue()).code, 'budget_unavailable')
+  assert.equal((await enqueue()).code, 'budget_exceeded')
+  assert.deepEqual(created, [])
+})
+
 test('a failing create rolls back tasks already armed', async () => {
   const { tools, scheduled, created, ctx } = harness({ windows: allDay })
   const original = ctx.schedule.create.bind(ctx.schedule)
@@ -272,6 +313,109 @@ test('a failing create rolls back tasks already armed', async () => {
   assert.deepEqual(result.unscheduled.map(item => item.reason), ['rolled_back', 'create_failed'])
   assert.equal(created.length, 1)
   assert.equal(scheduled.length, 0)
+})
+
+function duringPreparation(config, change) {
+  const controller = fakeController()
+  const archived = []
+  const registry = { archiveSession: async id => archived.push(id) }
+  controller.list = async () => ({ items: [{ sessionId: 'session-new-1', blank: true, running: false }] })
+  const meter = { spent: 0, getState: async () => ({ today: { cost: meter.spent } }) }
+  const host = trackCreated(harness({ windows: allDay, windowsSource: 'config', timeZone: 'UTC', ...config }, {
+    sessionController: controller, workspaceRegistry: registry, costMeter: meter,
+  }))
+  const select = controller.selectModel
+  controller.selectModel = async request => {
+    await change({ ...host, meter })
+    return select(request)
+  }
+  const enqueue = () => host.tools.get('valley_enqueue').execute({
+    tasks: [{ prompt: 'run', model: 'deepseek/deepseek-chat' }],
+  }, { agent })
+  return { ...host, enqueue, archived }
+}
+
+test('a delayed session setup cannot commit an expired slot or overlap a new reservation', async t => {
+  let now = Date.parse('2027-01-12T07:00:00Z')
+  t.mock.method(Date, 'now', () => now)
+  const h = duringPreparation({ minLeadSeconds: 1, staggerSeconds: 10 }, ({ scheduled }) => {
+    now += 4_000
+    scheduled.push({ id: 'external', title: '【谷价】existing', status: 'active', scheduledAt: new Date(now + 1000).toISOString() })
+  })
+  const reply = await h.enqueue()
+  assert.equal(reply.scheduledCount, 1)
+  assert.equal(Date.parse(h.created[0].timing.at), now + 11_000)
+  assert.deepEqual(h.archived, [])
+})
+
+test('an exhausted budget during model setup refuses the batch and releases only the unused session', async () => {
+  const h = duringPreparation({ dailyBudgetUsd: 1 }, ({ meter }) => { meter.spent = 1 })
+  const result = await h.enqueue()
+  assert.equal(result.code, 'budget_exceeded')
+  assert.equal(result.scheduledCount, 0)
+  assert.deepEqual(h.created, [])
+  assert.deepEqual(h.archived, ['session-new-1'])
+})
+
+test('a queue filled during model setup cannot be overbooked', async () => {
+  const h = duringPreparation({ maxQueued: 1 }, ({ scheduled }) => {
+    scheduled.push({ id: 'external', title: '【谷价】external', status: 'active', scheduledAt: iso('07:55') })
+  })
+  assert.equal((await h.enqueue()).code, 'queue_full')
+  assert.deepEqual(h.created, [])
+  assert.deepEqual(h.archived, ['session-new-1'])
+})
+
+test('if the last window shrinks during setup only the unplaced session is archived', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2027-01-12T07:00:00Z'))
+  const h = duringPreparation({
+    windows: [{ start: '08:00', end: '09:00', dates: ['2027-01-12'] }], maxPerWindow: 2,
+  }, ({ scheduled }) => {
+    if (!scheduled.length) scheduled.push({
+      id: 'external', title: '【谷价】existing', status: 'active', scheduledAt: '2027-01-12T08:00:00Z',
+    })
+  })
+  const controller = h.ctx.get('sessionController')
+  controller.list = async () => ({ items: controller.created.map((_, i) => ({
+    sessionId: 'session-new-' + (i + 1), blank: true, running: false,
+  })) })
+  const tasks = ['first', 'second'].map(prompt => ({ prompt, model: 'deepseek/deepseek-chat' }))
+  const reply = await h.tools.get('valley_enqueue').execute({ tasks }, { agent })
+  assert.equal(controller.created.length, 2)
+  assert.equal(reply.scheduledCount, 1)
+  assert.deepEqual(reply.unscheduled.map(row => [row.taskNumber, row.reason]), [[2, 'capacity_exceeded']])
+  assert.equal(h.created[0].target.sessionId, 'session-new-1')
+  assert.deepEqual(h.archived, ['session-new-2'])
+})
+
+test('aborting model setup stops before the next session and releases only unused pins', async () => {
+  const abort = new AbortController()
+  const h = duringPreparation({}, () => abort.abort())
+  const task = { prompt: 'check', model: 'deepseek/deepseek-chat' }
+  const reply = await h.tools.get('valley_enqueue').execute({ tasks: [task, task] }, { agent, signal: abort.signal })
+  assert.equal(reply.code, 'schedule_failed')
+  assert.deepEqual(reply.unscheduled.map(row => row.reason), ['not_attempted', 'not_attempted'])
+  assert.equal(h.ctx.get('sessionController').created.length, 1)
+  assert.deepEqual(h.created, [])
+  assert.deepEqual(h.archived, ['session-new-1'])
+})
+
+test('a cancelled batch cannot schedule another task even if the Host ignores cancellation', async () => {
+  const abort = new AbortController()
+  const { tools, ctx, created, scheduled } = trackCreated(harness({ windows: allDay }))
+  const create = ctx.schedule.create
+  ctx.schedule.create = async request => {
+    const entry = await create(request)
+    abort.abort()
+    return entry
+  }
+  const tasks = [{ prompt: 'one' }, { prompt: 'two' }]
+  const reply = await tools.get('valley_enqueue').execute({ tasks }, { agent, signal: abort.signal })
+  assert.equal(reply.code, 'schedule_failed')
+  assert.deepEqual(reply.rolledBack, ['schedule-1'])
+  assert.deepEqual(reply.unscheduled.map(row => row.reason), ['rolled_back', 'not_attempted'])
+  assert.equal(created.length, 1)
+  assert.deepEqual(scheduled, [])
 })
 
 test('a failed batch archives the Sessions it created up front', async () => {
@@ -380,6 +524,38 @@ test('deleting history or cancelling uncertain, used or shared targets leaves se
     assert.deepEqual((await host.cancel()).deleted, ['schedule-1'])
     assert.deepEqual(host.archived, [], String(change))
   }
+})
+
+test('cleanup preserves sessions with queued messages, approvals or an unconfirmed live state', async () => {
+  for (const change of [
+    h => { h.state.queue = [{ id: 'message' }] },
+    h => { h.state.pendingInput = [{ type: 'approval' }] },
+    h => { h.state.projections = { values: { sessionListMetadata: { blank: false } } } },
+    h => { h.sessionController.state = async () => ({ running: true }) },
+    h => { h.sessionController.state = async () => ({ running: false, blank: false }) },
+    h => { h.sessionController.state = async () => ({ running: false, queue: [{ id: 'next' }] }) },
+    h => { h.sessionController.state = async () => ({ running: false, pendingInput: [{}] }) },
+    h => { h.sessionController.state = async () => { throw new Error('unavailable') } },
+    h => { h.sessionController.state = async () => null },
+  ]) {
+    const h = await pinnedQueue()
+    change(h)
+    assert.deepEqual((await h.cancel()).deleted, ['schedule-1'])
+    assert.deepEqual(h.archived, [], String(change))
+  }
+  const idle = await pinnedQueue()
+  idle.sessionController.state = async () => ({ running: false, queue: [], pendingInput: [] })
+  assert.deepEqual((await idle.cancel()).discarded, ['session-new-1'])
+})
+
+test('a session claimed by another scheduler during cancellation checks is not archived', async () => {
+  const h = await pinnedQueue()
+  h.sessionController.list = async () => {
+    h.scheduled.push({ id: 'other', title: 'External', target: { kind: 'session', sessionId: h.state.sessionId } })
+    return { items: [h.state] }
+  }
+  assert.deepEqual((await h.cancel()).deleted, ['schedule-1'])
+  assert.deepEqual(h.archived, [])
 })
 
 test('removing shared history and pending entries together never archives a delivered session', async () => {
@@ -677,6 +853,25 @@ test('valley_resume keeps the original seat when it is still free', async t => {
   assert.deepEqual(resumed.changed, ['q1'])
   assert.deepEqual(resumed.moved, [])
   assert.deepEqual(updated[0].patch, { active: true })
+})
+
+test('an inconsistent Host page cannot hide appointments from admission or prove a missing receipt', async () => {
+  const one = { id: 'one', title: 'unrelated', status: 'ended' }
+  const two = { ...one, id: 'two' }
+  for (const pages of [
+    [{ items: [one], total: 1, offset: 1 }],
+    [{ items: [one, one], total: 2 }],
+    [{ items: [one], total: 3 }, { items: [two, two], total: 3, offset: 1 }],
+    [{ items: [one], total: 2 }, { items: [two, { ...two, id: 'three' }], total: 2 }],
+    [{ items: [one], total: 1, shown: 2 }],
+  ]) {
+    const { tools, ctx, created } = harness({ windows: allDay })
+    ctx.schedule.list = async ({ offset = 0 }) => pages[offset]
+    const reply = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'do not book' }] }, { agent })
+    assert.equal(reply.code, 'schedule_failed')
+    assert.deepEqual(reply.unscheduled.map(item => item.reason), ['not_attempted'])
+    assert.deepEqual(created, [])
+  }
 })
 
 test('a pending reservation on a later Host page still counts toward capacity', async () => {
@@ -1024,7 +1219,7 @@ test('a user can disable the 15-minute tail without disabling the boundary check
 test('only explicitly running sessions delivered in this valley get one queued five-minute notice', async () => {
   const host = clockHost({ settings: { windowEndReminder: true },
     tasks: [delivered('a'), delivered('b'), delivered('idle'), delivered('unknown'), delivered('blank'),
-      delivered('early', '00:20'), delivered('future', '08:26'), delivered('a', '07:55'),
+      delivered('early', '00:20'), delivered('future', '08:26'), delivered('later-a', '07:55', { targetSessionId: 'a' }),
       { ...delivered('not-ours'), title: 'Unrelated' },
       delivered('actual', '00:20', { deliveredAt: iso('01:00') })],
     sessions: [{ id: 'a', running: true }, { sessionId: 'b', status: 'agent-busy' },
@@ -1048,7 +1243,7 @@ test('only explicitly running sessions delivered in this valley get one queued f
   await host.tick('08:29')
   await host.tick('08:30')
   assert.deepEqual(host.requests.map(r => r.sessionId), ['a', 'b', 'actual'])
-  host.scheduled.push(delivered('a', '12:15'))
+  host.scheduled.push(delivered('afternoon-a', '12:15', { targetSessionId: 'a' }))
   await host.tick('13:55')
   assert.deepEqual(host.requests.slice(3).map(r => r.sessionId), ['a'])
 })
@@ -1226,6 +1421,67 @@ test('ordinary panel submission shares an in-flight receipt, but distinct reques
   const independent = followupHarness()
   assert.equal((await independent.post('enqueue', body)).ok, true)
   assert.equal(independent.created.length, 1)
+})
+
+test('an ordinary sparse creation receipt must resolve to the requested reservation before success', async () => {
+  for (const change of [null, 'missing', 'target', 'time', 'title', 'prompt', 'delivered']) {
+    const h = followupHarness()
+    const create = h.ctx.schedule.create
+    h.ctx.schedule.create = async request => {
+      const entry = await create(request)
+      if (change === 'target') entry.target = { kind: 'session', sessionId: 'unrelated' }
+      if (change === 'time') entry.scheduledAt = iso('07:00')
+      if (change === 'title') entry.title = '【谷价】another task'
+      if (change === 'prompt') entry.prompt = 'another instruction'
+      if (change === 'delivered') entry.lastDelivery = { targetSessionId: 'other' }
+      if (change !== 'missing') h.scheduled.push(entry)
+      return { id: entry.id }
+    }
+    const submit = () => h.post('enqueue', { requestId: 'check-receipt-0001', tasks: [{ prompt: 'check once' }] })
+    const reply = await submit()
+    assert.equal(reply.ok, change === null, change)
+    if (change) {
+      assert.equal(reply.result.code, 'create_unconfirmed')
+      assert.deepEqual(reply.result.unscheduled, [])
+    }
+    assert.deepEqual(await submit(), reply)
+    assert.equal(h.created.length, 1)
+    assert.equal(h.updated.length, 0)
+  }
+})
+
+test('a scheduled follow-up verifies the original intent even if the Host rewrites its input', async () => {
+  for (const change of ['id', 'time', 'status', 'destination']) {
+    const h = followupHarness()
+    const create = h.ctx.schedule.create
+    h.ctx.schedule.create = async request => {
+      if (change === 'destination') request.target.sessionId = 'another-session'
+      const entry = await create(request)
+      if (change === 'id') entry.id = h.source.id
+      if (change === 'time') entry.scheduledAt = iso('07:01')
+      if (change === 'status') entry.status = 'ended'
+      return entry
+    }
+    const reply = await h.submit({ mode: 'valley' })
+    assert.equal(reply.result.code, 'followup_uncertain', change)
+    assert.deepEqual(await h.submit({ mode: 'valley' }), reply)
+    assert.equal(h.created.length, 1)
+  }
+})
+
+test('a failed schedule read before creation does not permanently block a safe retry', async () => {
+  const h = followupHarness()
+  const list = h.ctx.schedule.list
+  h.ctx.schedule.list = async () => { throw new Error('temporary read failure') }
+  const submit = () => h.post('enqueue', { requestId: 'retry-failed-list-001', tasks: [{ prompt: 'book once' }] })
+  const refusal = await submit()
+  assert.equal(refusal.result.code, 'schedule_failed')
+  assert.deepEqual(h.created, [])
+  h.ctx.schedule.list = list
+  const success = await submit()
+  assert.equal(success.ok, true)
+  assert.deepEqual(await submit(), success)
+  assert.equal(h.created.length, 1)
 })
 
 test('a lost ordinary reservation response cannot create a second booking under the same request id', async () => {
@@ -4331,6 +4587,92 @@ test('every registered tool describes its arguments as a closed object schema', 
   assert.deepEqual(task.required, ['prompt'])
   assert.equal(task.additionalProperties, false)
   assert.equal(task.properties.reasoningEffort.type, 'string')
+})
+
+test('a mismatched Host lookup never authorizes a change to either reservation', async () => {
+  for (const action of ['pause', 'resume', 'cancel']) {
+    const first = pending('first', '07:15', { title: 'Other queue' })
+    const second = pending('second', '07:20', { status: action === 'resume' ? 'paused' : 'active',
+      scheduledAt: new Date(Date.now() + 3600_000).toISOString() })
+    const { tools, ctx, scheduled, updated } = harness({ windows: allDay }, {}, [first, second])
+    ctx.schedule.view = async () => second
+    const reply = await tools.get('valley_' + action).execute({ ids: ['first'] })
+    assert.deepEqual(updated, [], action)
+    assert.deepEqual(scheduled.map(row => row.id), ['first', 'second'])
+    assert.equal(reply.skipped[0].id, 'first')
+  }
+})
+
+test('a legacy reservation that gains a version before an edit is not silently changed or removed', async () => {
+  for (const action of ['pause', 'resume', 'cancel']) {
+    const original = { id: 'old', title: '【谷价】keep', kind: 'at', status: action === 'resume' ? 'paused' : 'active',
+      scheduledAt: new Date(Date.now() + 3600_000).toISOString() }
+    const { tools, ctx } = harness({ windows: allDay }, {}, [original])
+    const edit = ctx.schedule.edit
+    let version
+    ctx.schedule.edit = request => {
+      version = request.expectedUpdatedAt
+      original.updatedAt = iso('07:00')
+      return version === null ? { id: 'old', code: 'schedule_conflict' } : edit(request)
+    }
+    const result = await tools.get('valley_' + action).execute({ ids: ['old'] })
+    assert.equal(version, null)
+    assert.equal(result.skipped[0].reason, 'schedule_conflict')
+  }
+})
+
+test('an id-less delete reply needs a matching not-found readback', async () => {
+  for (const gone of [true, false]) {
+    const { tools, ctx, scheduled } = harness({ windows: allDay }, {}, [pending('x', '07:00')])
+    ctx.schedule.edit = async () => {
+      if (gone) scheduled.length = 0
+      return { deleted: true }
+    }
+    const result = await tools.get('valley_cancel').execute({ ids: ['x'] })
+    assert.deepEqual(result.deleted, gone ? ['x'] : [])
+  }
+})
+
+test('a delete receipt for another id cannot confirm cancellation or put a retained task on the retry list', async () => {
+  const { tools, ctx, scheduled } = trackCreated(harness({ windows: allDay }))
+  const create = ctx.schedule.create
+  ctx.schedule.create = request => scheduled.length ? { code: 'quota' } : create(request)
+  ctx.schedule.edit = async () => ({ id: 'other', deleted: true })
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }, { prompt: 'two' }] }, { agent })
+  assert.deepEqual(result.rolledBack, [])
+  assert.deepEqual(result.rollbackFailed, ['schedule-1'])
+  assert.deepEqual(result.unscheduled.map(item => item.taskNumber), [2])
+  const cancelled = await tools.get('valley_cancel').execute({ ids: ['schedule-1'] })
+  assert.deepEqual(cancelled.deleted, [])
+  assert.deepEqual(cancelled.skipped, [{ id: 'schedule-1', reason: 'not_deleted' }])
+})
+
+test('a stale creation acknowledgement cannot authorize deleting a pre-existing reservation', async () => {
+  const existing = { id: 'existing', kind: 'at', title: '【谷价】keep', prompt: 'keep', status: 'active',
+    scheduledAt: new Date(Date.now() + 3600_000).toISOString(), updatedAt: iso('07:00'), target: { kind: 'new' } }
+  const { tools, scheduled, ctx } = harness({ windows: allDay }, {}, [existing])
+  let attempts = 0
+  ctx.schedule.create = async () => {
+    if (++attempts === 1) return { ...existing }
+    throw new Error('quota exceeded')
+  }
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'new' }, { prompt: 'other' }] }, { agent })
+  assert.deepEqual(scheduled, [existing])
+  assert.equal(result.code, 'create_unconfirmed')
+  assert.equal(attempts, 1)
+  assert.deepEqual(result.rolledBack, [])
+  assert.deepEqual(result.unscheduled.map(t => t.taskNumber), [2])
+})
+
+test('a repeated id in a batch is not counted twice or mistaken for the second creation', async () => {
+  const { tools, scheduled, ctx } = trackCreated(harness({ windows: allDay }))
+  const create = ctx.schedule.create
+  ctx.schedule.create = request => scheduled.length ? { ...scheduled[0] } : create(request)
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'one' }, { prompt: 'two' }] }, { agent })
+  assert.equal(result.code, 'create_unconfirmed')
+  assert.deepEqual(result.rolledBack, ['schedule-1'])
+  assert.deepEqual(result.unconfirmed, [{ taskNumber: 2, candidateIds: [] }])
+  assert.deepEqual(scheduled, [])
 })
 
 test('a lost create response excludes uncertain tasks from the retry list and rolls back only confirmed rows', async () => {
