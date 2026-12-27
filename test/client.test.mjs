@@ -1470,6 +1470,27 @@ function dispatchPayload() {
   return data
 }
 
+test('a desktop still running the old scheduler shows where to find dispatch settings and how to reload', async () => {
+  let data = structuredClone(PAYLOAD)
+  delete data.queue.dispatch
+  const page = await mountList({ respond: () => data })
+  const toggle = () => component(page, 'vq-dispatch-toggle')
+  assert.equal(textOf(toggle()), '派发模式')
+  await page.act(() => clickable(page.tree, '派发模式'))
+  assert.match(textOf(component(page, 'vq-dispatch-warning')), /完全退出并重新打开 DeepSeek Harness/)
+  assert.equal(toggle().props['aria-expanded'], true)
+  assert.equal(component(page, 'vq-dispatch-editor'), undefined)
+  assert.equal(nodes(page.tree).some(n => n.props.id === 'vq-concurrency'), false)
+  data = dispatchPayload()
+  await page.act(() => clickable(page.tree, '刷新'))
+  assert.equal(component(page, 'vq-dispatch-warning'), undefined)
+  assert.equal(toggle().props['aria-expanded'], false)
+  assert.match(textOf(toggle()), /派发模式 并发 3/)
+  await page.act(() => clickable(page.tree, '派发模式'))
+  assert.match(textOf(component(page, 'vq-dispatch-editor')), /串行执行 限制并发 错峰执行/)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
 test('dispatch settings use the current queue, preserve the limit between modes and submit once', async () => {
   const data = dispatchPayload()
   const page = await mount({ respond: call => {
@@ -1481,6 +1502,7 @@ test('dispatch settings use the current queue, preserve the limit between modes 
   const editor = () => component(page, 'vq-dispatch-editor')
   const field = () => nodes(page.tree).find(n => n.props.id === 'vq-concurrency')
   const posts = () => page.calls.filter(call => call.method === 'POST').map(call => JSON.parse(call.body))
+  assert.equal(textOf(component(page, 'vq-dispatch-name')), '派发模式')
   assert.match(textOf(track(page)), /等待派发/)
   assert.doesNotMatch(textOf(track(page)), /逾期无回执|待核对/)
   await page.act(() => clickable(page.tree, '并发 3'))
@@ -1515,6 +1537,7 @@ test('dispatch settings cancel without writes, show Host conflicts and work in t
     ? { ok: false, result: { code: 'dispatch_changed' } } : data })
   const editor = () => component(page, 'vq-dispatch-editor')
   assert.match(page.text(), /Waiting for a slot/)
+  assert.equal(textOf(component(page, 'vq-dispatch-name')), 'Dispatch mode')
   await page.act(() => clickable(page.tree, 'Dispatch mode'))
   await page.act(() => clickable(editor(), 'Staggered'))
   await page.act(() => editor().props.onKeyDown({ key: 'Escape' }))

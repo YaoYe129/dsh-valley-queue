@@ -110,7 +110,9 @@ The panel stores the override in the plugin configuration or host profile direct
 
 ### Choose a dispatch mode
 
-Select **Limit 3** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. The button shows the current mode. Changes apply to this whole queue, including pending tasks. Switching modes preserves the last concurrency limit.
+Select **Dispatch mode** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. When space allows, the button also shows the current mode, such as **Limit 3**. Changes apply to this whole queue, including pending tasks. Switching modes preserves the last concurrency limit.
+
+If you see a restart notice, wait for active tasks to finish, then quit and reopen DeepSeek Harness. Refreshing the panel fetches new data but leaves the running scheduler in place.
 
 | Mode | When the scheduled time arrives |
 | --- | --- |

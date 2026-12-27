@@ -187,6 +187,7 @@ window.__ModuleLoader__.load({
         tabEnded: '历史',
         activityLabel: '按会话状态筛选',
         dispatch: '派发模式',
+        dispatchRestart: '当前运行的插件还没有加载派发设置。请等任务结束后完全退出并重新打开 DeepSeek Harness。若仍未显示，请检查谷价队列版本。',
         dispatchModes: { serial: '串行执行', limited: '限制并发', staggered: '错峰执行' },
         dispatchHints: {
           serial: '前一个任务结束后，再按排期启动下一个。执行失败也会释放名额。',
@@ -677,6 +678,7 @@ window.__ModuleLoader__.load({
         reviewHint: 'Check the delivery or session status. Expand a task for details before running it again.',
         reviewReasons: { manual: 'Still armed', overdue: 'Overdue', verify: 'On hold', missing: 'No receipt', unknown: 'Unknown' },
         dispatch: 'Dispatch mode',
+        dispatchRestart: 'The running plugin has not loaded dispatch settings. Wait for active tasks to finish, then quit and reopen DeepSeek Harness. If settings are still missing, check the Valley Queue version.',
         dispatchModes: { serial: 'Serial', limited: 'Limited', staggered: 'Staggered' },
         dispatchHints: {
           serial: 'Wait for the previous task to finish before the next scheduled start. A failed task also frees a slot.',
@@ -2244,13 +2246,15 @@ window.__ModuleLoader__.load({
 .vq-viewbar{container:vqviews/inline-size}
 .vq-findbar,.vq-dispatch-toggle,.vq-dispatch-fields,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-buttons,
 .vq-dispatch-heading,.vq-dispatch-bottom,.vq-dispatch-warning{display:flex;align-items:center;gap:10px}
-.vq-findbar{margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
+.vq-findbar{container:vqtools/inline-size;margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
 .vq-findbar .vq-find{flex:1 1 0;max-width:22em;margin:0 0 0 auto;font-size:inherit}
 .vq-dispatch-toggle,.vq-dispatch-choices button,.vq-stepper button{font:inherit;cursor:pointer;color:var(--ink-2);
   appearance:none;background:none;border:0;padding:0;white-space:nowrap}
 .vq-dispatch-toggle{gap:.5em;max-width:48%;height:max(34px,calc(2.2em + 2px));padding:0 .8em;border-radius:.65em;
   border:1px solid var(--rule);background:var(--panel-hi);font-weight:500}
 .vq-dispatch-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.vq-dispatch-name{flex:none}
+.vq-dispatch-value{border-inline-start:1px solid var(--rule);padding-inline-start:.6em;color:var(--link)}
 .vq-dispatch-toggle svg,.vq-dispatch-warning svg{flex:none}
 .vq-dispatch-toggle svg:first-child{color:var(--link)}
 .vq-dispatch-toggle svg:last-child{transform:rotate(90deg)}
@@ -2282,6 +2286,12 @@ window.__ModuleLoader__.load({
 .vq-dispatch-buttons{margin-left:auto;gap:5px}
 .vq-dispatch-warning{color:var(--amber);font-size:13px}
 .vq-line[data-kind="held"] .vq-node{border:1px dashed var(--link);background:var(--bg)}
+@container vqtools (max-width:440px){
+  .vq-dispatch-value{display:none}
+}
+@container vqtools (max-width:350px){
+  .vq-dispatch-toggle svg:first-child{display:none}
+}
 @container vqviews (max-width:800px){
   .vq-findbar{order:3;flex:1 1 100%;margin:0 0 8px}
   .vq-findbar .vq-find{order:0;flex:1 1 0;max-width:none;margin:0}
@@ -6467,8 +6477,12 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = useState(false)
       const trigger = useRef(null)
       const dispatch = settings.dispatch
-      const mode = dispatch?.dispatchMode
+      // A linked desktop plugin can serve a fresh client while the scheduler
+      // still runs the previous version. Keep the entry visible in that case.
+      const mode = Object.hasOwn(dispatchIcons, dispatch?.dispatchMode) &&
+        Number.isSafeInteger(dispatch.maxConcurrency) && dispatch.maxConcurrency > 0 ? dispatch.dispatchMode : null
       const label = mode === 'limited' ? t.dispatchShort(dispatch.maxConcurrency) : t.dispatchModes[mode]
+      const expanded = mode ? Boolean(draft?.original) : Boolean(draft)
       const close = () => { setDraft(null); trigger.current?.focus({ preventScroll: true }) }
       const search = h('div', { className: 'vq-find' },
         h(IconFindTask, { size: 16 }),
@@ -6488,14 +6502,20 @@ window.__ModuleLoader__.load({
           ['list', 'timeline'].map(key => h('button', {
             key, type: 'button', 'aria-pressed': view === key, onClick: () => onView(key),
           }, key === 'timeline' ? t.timeline : t.taskList))),
-        label ? h('div', { className: 'vq-findbar' }, search,
+        h('div', { className: 'vq-findbar' }, search,
           h('button', {
             ref: trigger, type: 'button', className: 'vq-dispatch-toggle', disabled: pending,
-            'aria-expanded': Boolean(draft), 'aria-controls': draft ? 'vq-dispatch-settings' : undefined,
-            'aria-label': t.dispatch + ' · ' + label, title: t.dispatch + ' · ' + t.dispatchModes[mode],
-            onClick: () => setDraft(draft ? null : { original: dispatch, mode, value: String(dispatch.maxConcurrency) }),
-          }, h(dispatchIcons[mode], { size: 16 }), h('span', null, label), h(IconChevron, { size: 13 }))) : search,
-        label ? h(DispatchEditor, { t, settings, draft, setDraft, saving: pending, setPending, onClose: close }) : null,
+            'aria-expanded': expanded, 'aria-controls': expanded ? 'vq-dispatch-settings' : undefined,
+            'aria-label': label ? t.dispatch + ' · ' + label : t.dispatch,
+            title: label ? t.dispatch + ' · ' + label : t.dispatch,
+            onKeyDown: event => { if (expanded) onEscape(event, close) },
+            onClick: () => setDraft(expanded ? null : mode
+              ? { original: dispatch, mode, value: String(dispatch.maxConcurrency) } : { original: null }),
+          }, h(dispatchIcons[mode] ?? IconDispatch, { size: 16 }), h('span', { className: 'vq-dispatch-name' }, t.dispatch),
+          label ? h('span', { className: 'vq-dispatch-value' }, label) : null, h(IconChevron, { size: 13 }))),
+        mode ? h(DispatchEditor, { t, settings, draft: expanded ? draft : null, setDraft, saving: pending, setPending, onClose: close })
+          : expanded ? h('div', { id: 'vq-dispatch-settings', className: 'vq-dispatch-warning', role: 'status' },
+            h(IconWarning, { size: 15 }), t.dispatchRestart) : null,
         dispatch?.warning ? h('div', { className: 'vq-dispatch-warning', role: 'status' },
           h(IconWarning, { size: 15 }), t.dispatchWarning) : null,
         timeline ? h('div', { className: 'vq-jumps' },

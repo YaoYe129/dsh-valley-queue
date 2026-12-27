@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   adjust the limit without interrupting work in progress.
 - Show which tasks are waiting for dispatch. Keep them separate from
   manually paused tasks across restarts and mode changes.
+- Label the settings button **Dispatch mode** even in narrow windows.
+  Show restart instructions if the desktop still runs an older scheduler.
 
 ### Changed
 
