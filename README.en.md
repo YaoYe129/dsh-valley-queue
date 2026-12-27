@@ -2,11 +2,11 @@
 
 [中文](README.md) · [Configuration](#configuration) · [Chat tools](#chat-tools) · [Report a bug](#report-a-bug) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Preview the schedule, choose a workspace and execution identity, then open the target session to check the result.
+Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times, spaces tasks apart and delivers each task into its own session. Choose a workspace and execution identity, then open the target session to check the result.
 
-> **1.0.0** opens with the timeline and shows task details alongside the schedule. Expand the pricing and spending section to see public holidays in the coming month.
+> **1.0.0** opens with the timeline. Select a task to see its details. Expand the pricing and spending section to see public holidays in the coming month.
 
-![Timeline with estimated starts and budget in the Chinese interface](docs/preview-timeline.png)
+![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
 > **Keep the host running.** Off-peak hours determine when a task is scheduled to start. Long tasks can continue into peak hours. The budget check and optional wrap-up reminder cannot stop a running session.
 
@@ -41,7 +41,7 @@ The optional `dsh-cost-meter` provides pricing hours and billing data. If the pr
 
 ## Your first task
 
-1. Open **Valley Queue** to see the next available start. Expand **Today’s schedule** to see the countdown, remaining capacity and spending.
+1. Open **Valley Queue** to see scheduled tasks. Expand **Today’s schedule** to see the next available start, countdown, remaining capacity and spending.
 2. Choose **Add task**. The first line becomes the title if you leave the name blank. Include the paths, constraints and acceptance criteria the new session will need. It cannot see this conversation.
 3. Verify the folder, model, thinking mode and permission. Choose **Queue task** or press `Ctrl / ⌘ + Enter` in the task instructions.
 4. Check the pending list for waiting and paused work. After delivery, expand the row and open the target session to verify the result. A delivery receipt confirms only that the host sent the task.
@@ -61,11 +61,11 @@ You can also ask in chat.
 
 [Task list screenshot](docs/preview-tasks.png) · [Delivery review screenshot](docs/preview-verify.png)
 
-**Tasks** appears before **Timeline**. The first visit opens **Timeline**. Later visits restore the last view you selected. Enter a count from 1 to 50 and choose **Refresh preview** to check each start time. The first candidate still needs an admission check. Dashed slots reserve no capacity. Estimates use the available slots only. A dash indicates missing data.
+**Tasks** appears before **Timeline**. The first visit opens **Timeline**. Later visits restore the last view you selected. The timeline fills the panel until you select a task. Choose **Back to timeline** or press Esc to close the details.
 
 Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
-**Tasks** offers queue and session filters. Only confirmed ended sessions collapse under **All**. Open **Manage queue** for repair, preview or clearing pending tasks. Pricing and spending appear below both views.
+**Tasks** offers queue and session filters. Only confirmed ended sessions collapse under **All**. Open **Manage queue** to repair the queue or clear pending tasks. Pricing and spending appear below both views.
 
 **Holidays** lists the dates in the price table from today through the same date next month in the pricing time zone. When the next month is shorter, the list ends on its last day. Scheduling uses the full price table.
 

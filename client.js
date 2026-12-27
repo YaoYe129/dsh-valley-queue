@@ -51,18 +51,11 @@ window.__ModuleLoader__.load({
      */
     const COPY = {
       zh: {
-        timeline: '时间线', taskList: '任务列表', backPreview: '返回排期预览',
+        timeline: '时间线', taskList: '任务列表', backTimeline: '返回时间线',
         planHeading: '今日排期', localZone: '北京时间', leftToday: '今日剩余预算',
         appearance: '配色、明暗和货币', manage: '队列管理', more: '更多操作',
-        trialCount: '试排数量', trialPosition: n => '试排位置 ' + n,
-        minus: '减少试排数量', plus: '增加试排数量', startTimes: '预计开始',
-        interval: '最小间隔', intervalMinutes: n => n + ' 分钟', intervalSeconds: n => n + ' 秒',
-        totalEstimate: '预计合计', leftEstimate: '试排后预计剩余', overEstimate: '预计超出今日余额',
-        candidate: '下一空位，刷新预览可核对限制', needsPreview: '刷新预览以获取可用时间',
-        previewOnly: '仅预览，不占用位置', updatePreview: '刷新预览',
         seeReason: '查看原因', noReceipt: '未收到投递回执', originalSlot: '原预约', original: '原定',
         verifyHost: '请先核对宿主记录，避免重复投递。',
-        differentDay: '余额按今天的预算估算。跨日任务以执行当天账单为准。',
         deliveryRecord: '投递记录', hasDelivery: '已有记录', unconfirmed: '尚未确认',
         sessionState: '会话状态', checkedDelivery: '我已核对，确认任务未投递',
         doneGroup: n => '已结束的会话 ' + n,
@@ -340,18 +333,8 @@ window.__ModuleLoader__.load({
         footLeft: (money, s) => `今日剩余 ${s}${money}`,
         footFull: '窗口与队列都已排满',
 
-        preview: '排期预览',
         removeQuestion: name => '移除“' + name + '”？',
         deleteQuestion: name => '删除“' + name + '”的记录？',
-        previewRun: '预览',
-        previewTitle: '任务数量',
-        previewSlots: n => n + ' 个任务',
-        previewRefused: why => '无法排期 · ' + why,
-        previewShortfall: (count, missed) => `前 ${count} 个可排，后 ${missed} 个暂无空位`,
-        previewBatch: limit => `单批最多 ${limit} 个`,
-        previewSplit: (limit, batches) => `单批最多 ${limit} 个，需分 ${batches} 批提交`,
-        previewHint: '每次预览 1–50 个任务',
-        previewInvalid: '请输入 1 到 50 之间的整数',
 
         clear: '清空未执行',
         confirmClear: '确认清空',
@@ -463,18 +446,11 @@ window.__ModuleLoader__.load({
         },
       },
       en: {
-        timeline: 'Timeline', taskList: 'Tasks', backPreview: 'Back to preview',
+        timeline: 'Timeline', taskList: 'Tasks', backTimeline: 'Back to timeline',
         planHeading: 'Today’s schedule', localZone: 'Beijing time', leftToday: 'Remaining today',
         appearance: 'Palette, theme and currency', manage: 'Manage queue', more: 'More actions',
-        trialCount: 'Task count', trialPosition: n => 'Trial slot ' + n,
-        minus: 'Decrease task count', plus: 'Increase task count', startTimes: 'Estimated starts',
-        interval: 'Minimum gap', intervalMinutes: n => n + ' min', intervalSeconds: n => n + ' s',
-        totalEstimate: 'Estimated total', leftEstimate: 'Estimated balance', overEstimate: 'Over today’s balance',
-        candidate: 'Next opening. Refresh to check limits.', needsPreview: 'Refresh to check availability.',
-        previewOnly: 'Preview only. No slots reserved.', updatePreview: 'Refresh preview',
         seeReason: 'Review', noReceipt: 'No delivery receipt', originalSlot: 'Original slot', original: 'Planned',
         verifyHost: 'Check schedules and sessions in the host to avoid a duplicate delivery.',
-        differentDay: 'Compared with today’s balance. Charges can fall on a different day.',
         deliveryRecord: 'Delivery', hasDelivery: 'Recorded', unconfirmed: 'Unconfirmed',
         sessionState: 'Session', checkedDelivery: 'I checked and confirmed the task was not delivered.',
         doneGroup: n => 'Ended sessions ' + n,
@@ -746,18 +722,8 @@ window.__ModuleLoader__.load({
         footLeft: (money, s) => `${s}${money} left today`,
         footFull: 'Window and queue are both full',
 
-        preview: 'Slot preview',
         removeQuestion: name => 'Remove “' + name + '” from the queue?',
         deleteQuestion: name => 'Delete the record for “' + name + '”?',
-        previewRun: 'Preview',
-        previewTitle: 'Task count',
-        previewSlots: n => n === 1 ? '1 task' : n + ' tasks',
-        previewRefused: why => 'Cannot schedule · ' + why,
-        previewShortfall: (count, missed) => `The first ${count} fit. No room for the last ${missed}.`,
-        previewBatch: limit => `Up to ${limit} per batch`,
-        previewSplit: (limit, batches) => `Up to ${limit} per batch. Submit in ${batches} batches.`,
-        previewHint: 'Preview 1–50 tasks at a time',
-        previewInvalid: 'Enter a whole number from 1 to 50.',
 
         clear: 'Clear pending',
         confirmClear: 'Confirm clear',
@@ -958,7 +924,7 @@ window.__ModuleLoader__.load({
 .vq-page[data-theme="light"] .vq-chart{box-shadow:0 5px 14px -10px var(--line-2)}
 .vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px}
 .vq-page .vq-num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.vq-app{position:relative;max-width:1180px;margin:0 auto;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
+.vq-app{position:relative;width:100%;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
 
 /* Header and palette picker */
 .vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:21px;flex-wrap:wrap}
@@ -1349,7 +1315,7 @@ window.__ModuleLoader__.load({
 .vq-foot-tools .vq-link[aria-expanded="true"]:not(.vq-link--danger){color:var(--link);background:var(--selected)}
 .vq-foot-tools .vq-link--danger:enabled{color:var(--red)}
 
-/* Budget, preview and confirmation each use the panel's own light/dark colors. */
+/* Budget and confirmation each use the panel's own light/dark colors. */
 .vq-editor{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--accent);
   display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px;padding:14px 17px;border:1px solid var(--line-2);
   border-radius:var(--r-card);background:linear-gradient(110deg,color-mix(in srgb,var(--near) 8%,transparent),
@@ -1381,18 +1347,6 @@ window.__ModuleLoader__.load({
 .vq-sync-error{margin-bottom:16px}
 .vq-btn--danger{background:var(--red);color:var(--btn-primary-ink);font-weight:600;border-color:transparent}
 .vq-btn--danger:enabled:hover{background:color-mix(in srgb,var(--red) 88%,var(--ink))}
-.vq-preview .vq-editor-title{flex-grow:0}
-.vq-preview .vq-batch-limit{color:var(--ink-2)}
-.vq-preview .vq-batch-limit[data-split="true"]{color:var(--amber);font-weight:560}
-.vq-preview .vq-inline-result .vq-warning{flex:0 1 auto}
-.vq-preview-controls{display:flex;align-items:center;gap:8px}
-.vq-preview-controls .vq-input{width:82px}
-.vq-preview .vq-inline-result{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;
-  padding:8px 12px;min-width:0;margin-left:auto;overflow-wrap:anywhere;animation:vqRowIn .21s var(--ease);
-  background:var(--panel-hover);border-radius:var(--r-md);font-size:12.5px;color:var(--ink-2)}
-.vq-inline-result strong,.vq-inline-result svg{color:var(--link)}
-.vq-preview .vq-inline-result[role="alert"]{flex-wrap:nowrap;color:var(--red);background:var(--red-soft)}
-.vq-inline-result[role="alert"] svg{flex:none;color:inherit}
 
 /* ---- dialog (§4.5) ---- */
 .vq-overlay{position:fixed;inset:0;z-index:50;background:var(--veil);backdrop-filter:blur(9px);
@@ -1636,9 +1590,7 @@ window.__ModuleLoader__.load({
   .vq-foot-tools{justify-content:flex-start}
   .vq-editor{padding:12px;gap:10px}
   .vq-editor .vq-editor-title{flex-basis:100%}
-  .vq-editor .vq-amount,.vq-editor .vq-preview-controls{flex:auto}
-  .vq-preview .vq-inline-result{flex-basis:100%;margin:0}
-  .vq-editor .vq-preview-controls .vq-input{flex:1;min-width:0}
+  .vq-editor .vq-amount{flex:auto}
   .vq-editor .vq-editor-actions{gap:4px}
   .vq-editor .vq-editor-actions .vq-btn{padding:0 9px}
   .vq-editor .vq-amount{flex-basis:105px}
@@ -1759,8 +1711,7 @@ window.__ModuleLoader__.load({
 /* Layout follows the host panel, which may be narrower than the window. */
 .vq-page{--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--bg))}
 .vq-page[data-theme="light"]{--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--panel))}
-/* Keep the host panel's 1180px frame and 13px scale in both views.
-   A larger monitor adds breathing room without enlarging just the queue. */
+/* Both views fill the host panel while keeping the same type scale and row heights. */
 .vq-app{--unit:13px;--title:15px;--gap:16px;--rule:color-mix(in srgb,var(--accent) 17%,var(--line))}
 .vq-app>*,.vq-layout>*{min-width:0}
 .vq-topbar{position:relative;z-index:5}
@@ -1820,7 +1771,7 @@ window.__ModuleLoader__.load({
 
 /* The two views use the same navigation baseline. */
 .vq-layout,.vq-queue{margin-top:var(--gap)}
-.vq-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(272px,1fr);column-gap:24px;
+.vq-layout[data-inspecting="true"]{display:grid;grid-template-columns:minmax(0,2fr) minmax(272px,1fr);column-gap:24px;
   grid-template-rows:auto 1fr;grid-template-areas:"views inspector" "track inspector"}
 .vq-layout .vq-viewbar{grid-area:views}
 .vq-viewbar,.vq-views,.vq-jumps{display:flex;gap:10px;align-items:center}
@@ -1835,7 +1786,7 @@ window.__ModuleLoader__.load({
   min-height:2em;height:auto;font-size:var(--unit);padding:.16em .32em;gap:.4em;color:var(--link);font-weight:550}
 .vq-layout .vq-link svg,.vq-viewbar .vq-link svg,.vq-queue .vq-row-actions>.vq-link svg{height:1.12em;width:1.12em;flex:none}
 .vq-layout .vq-link--danger{color:var(--red)}
-.vq-jumps,.vq-viewbar>.vq-link{padding-bottom:.58em;font-size:var(--unit)}
+.vq-jumps{padding-bottom:.58em;font-size:var(--unit)}
 .vq-jumps .vq-link{color:var(--ink-2);font-weight:500;padding-inline:.1em}
 .vq-jumps .vq-link+.vq-link::before{margin-inline:.35em .5em}
 .vq-app .vq-link.vq-review-link,.vq-queue .vq-row-actions>.vq-review-link{color:var(--amber)}
@@ -1874,44 +1825,14 @@ window.__ModuleLoader__.load({
 .vq-now{position:relative;display:flex;align-items:center;min-height:32px}
 .vq-now::after{content:"";flex:1;border-top:2px dashed var(--accent);opacity:.72}
 .vq-now span{width:var(--time);text-align:center;padding:.18em 0;background:var(--selected);color:var(--link);font-size:var(--unit);font-weight:650;border-radius:.44em}
-.vq-line.vq-ghost{min-height:48px}
-.vq-ghost .vq-node{background:var(--bg);border:2px solid var(--accent)}
-.vq-ghost>div{grid-column:3/-1;display:flex;justify-content:space-between;gap:8px;align-items:center;padding:.54em 1em;
-  font-size:var(--unit);color:var(--ink-2);background:color-mix(in srgb,var(--accent) 4%,transparent);
-  margin-right:.45em;border:1.5px dashed color-mix(in srgb,var(--accent) 45%,transparent);border-radius:.46em}
-.vq-ghost>div span{color:var(--link);font-weight:550}
-/* Preview and task inspection share a stable right column. */
+
+/* Task details open alongside the timeline or below it on narrow panels. */
 .vq-inspector{grid-area:inspector;border-left:1px solid var(--rule);padding:0 0 var(--gap) 24px;overflow-wrap:anywhere;color:var(--ink-2);font-size:var(--unit)}
 .vq-inspector>section{position:sticky;top:12px;padding-top:2px;scroll-margin-top:12px}
 .vq-inspector h2[tabindex="-1"]:focus{outline:none}
 .vq-inspector h2{margin:0;color:var(--ink);font-size:17px;font-weight:700;line-height:1.4}
-.vq-plan-line,.vq-inspect-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.vq-plan-line+.vq-plan-line{margin-top:.62em}
-.vq-plan-line strong{color:var(--ink);font-size:1.1em;font-weight:600;text-align:right}
-.vq-plan-line[data-tone="good"] strong{color:var(--mint)}
-.vq-plan-line[data-tone="warn"] strong,.vq-plan-hint[data-warn="true"]{color:var(--amber)}
-.vq-quantity{padding:1.35em 0 1em;border-bottom:1px solid var(--rule)}
-.vq-step{display:grid;grid-template-columns:1.9em minmax(0,2.65em) 1.9em;align-items:stretch;border:1px solid var(--line-2);
-  border-radius:.4em;color:var(--ink);font-size:1.16em;background:var(--control)}
-.vq-step button,.vq-step input{font:inherit;min-width:0;border:0;color:inherit;background:none;text-align:center;padding:0;min-height:max(34px,1.9em)}
-.vq-step button{color:var(--ink-2);background:color-mix(in srgb,var(--accent) 5%,transparent);border-radius:inherit;cursor:pointer}
-.vq-step button:disabled{opacity:.4;cursor:default}
-.vq-step button:enabled:hover{background:var(--selected);color:var(--link)}
-.vq-step input{appearance:textfield;font-weight:550;width:100%}
-.vq-step input::-webkit-inner-spin-button,.vq-step input::-webkit-outer-spin-button{appearance:none;margin:0}
-.vq-plan-block{padding:1.06em 0;border-bottom:1px solid var(--rule)}
-.vq-plan-starts{display:block;max-height:4.1em;overflow:auto;font-size:22px;font-weight:680;
-  line-height:1.35;color:color-mix(in srgb,var(--link) 72%,var(--ink));margin:.13em 0 .56em;letter-spacing:-.015em}
-.vq-plan-hint{margin:.5em 0 .8em;font-size:max(12px,.88em);color:var(--ink-3)}
-.vq-trial-meter{height:.68em;overflow:hidden;border-radius:1em;background:color-mix(in srgb,var(--mint-dot) 52%,var(--bg));margin:.9em 0 .2em}
-.vq-trial-meter i{background:var(--accent);height:100%;display:block;transition:width .22s var(--ease)}
-.vq-trial-meter[data-over="true"] i{background:var(--amber-dot)}
-.vq-plan-note{display:flex;gap:.6em;align-items:center;margin:.9em 0 1.34em}
-.vq-plan-note svg{width:1.17em;height:1.17em;flex:none}
-.vq-inspector .vq-refresh-plan{width:100%;font-size:var(--unit);font-weight:600;gap:.65em;height:36px;color:var(--link);
-  border:1.5px solid var(--link);border-radius:.48em}
-.vq-refresh-plan svg{width:1.2em;height:1.2em}
-.vq-inspect-head{margin-bottom:1.08em;color:var(--ink-3)}
+.vq-requeue-hint{margin:.5em 0 .8em;font-size:max(12px,.88em);color:var(--ink-3)}
+.vq-inspect-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:1.08em;color:var(--ink-3)}
 .vq-inspector .vq-inspect-head .vq-link{padding:0;min-height:1.5em}
 .vq-inspect-head svg{transform:rotate(180deg)}
 .vq-inspector .vq-inspect h2{font-size:17px;scroll-margin-top:4em}
@@ -1999,7 +1920,7 @@ window.__ModuleLoader__.load({
 }
 
 @container vqapp (max-width:960px){
-  .vq-layout{grid-template-columns:minmax(0,1fr) 284px}
+  .vq-layout[data-inspecting="true"]{grid-template-columns:minmax(0,1fr) 284px}
   .vq-layout .vq-inspector{padding-left:2.3cqw}
   .vq-line-title{padding-inline:.26em}
   .vq-track{--rail:34px;--time:82px}
@@ -2009,13 +1930,12 @@ window.__ModuleLoader__.load({
   .vq-queue .vq-activity{font-size:13px}
 }
 @container vqapp (max-width:760px){
-  .vq-layout{grid-template-columns:100%;grid-template-areas:"views" "track" "inspector";grid-template-rows:auto auto auto}
+  .vq-layout[data-inspecting="true"]{grid-template-columns:100%;grid-template-areas:"views" "track" "inspector";grid-template-rows:auto auto auto}
   .vq-layout .vq-inspector{border-left:0;border-top:1px solid var(--rule);padding:var(--gap) 0 0}
   .vq-inspector>section{position:relative;top:auto}
   .vq-page .vq-app .vq-grid{padding-block:20px 44px}
   .vq-day-title,.vq-balance strong{font-size:21px}
-  .vq-inspector .vq-plan-block,.vq-quantity{padding:.9em 0}
-  .vq-inspector .vq-refresh-plan,.vq-verify .vq-btn{max-width:360px}
+  .vq-verify .vq-btn{max-width:360px}
   .vq-queue .vq-row-actions{justify-content:flex-end}
   .vq-window .vq-hero{grid-template-columns:1fr 1fr;gap:12px 0}
   .vq-window .vq-hero .vq-budget{grid-column:1/-1;border:0;padding-top:10px;border-top:1px solid var(--line-2)}
@@ -2044,7 +1964,7 @@ window.__ModuleLoader__.load({
   .vq-topbar .vq-appearance>summary{gap:5px}
   .vq-topbar .vq-swatch{width:1.55em;height:.8em}
   .vq-viewbar{gap:5px 10px}
-  .vq-jumps svg:last-child,.vq-viewbar>.vq-link svg:last-child{display:none}
+  .vq-jumps svg:last-child{display:none}
   .vq-views{gap:14px}
   .vq-app>.vq-insights>summary .vq-foot-side{gap:4px;font-size:12px}
   .vq-queue .vq-tabs{gap:3px}
@@ -2067,12 +1987,10 @@ window.__ModuleLoader__.load({
   .vq-track{--time:76px;--rail:29px;--node:11px}
   .vq-track .vq-line{grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;min-height:62px}
   .vq-now span{font-size:12px}
-  .vq-track .vq-ghost{min-height:48px}
   .vq-line-title strong{font-size:15px}
   .vq-line-title span{font-size:12px}
   .vq-track .vq-line>.vq-link{font-size:12px;gap:2px;padding-inline:1px;min-height:34px}
   .vq-track .vq-line>.vq-link svg{display:none}
-  .vq-track .vq-ghost>div{padding:.5em .65em}
   .vq-track .vq-line time{padding-right:6%;font-size:14px}
   .vq-app>.vq-insights>summary .vq-foot-side{margin-left:0;flex-basis:100%;padding-left:22px}
   .vq-line[data-kind="review"] .vq-node{box-shadow:0 0 0 1px var(--bg)}
@@ -2088,8 +2006,8 @@ window.__ModuleLoader__.load({
   .vq-jumps svg{display:none}
   .vq-topbar .vq-appearance .vq-picker{right:-52px}
   .vq-track{--time:71px;--rail:25px}
-  .vq-track .vq-line:not(.vq-ghost){grid-template-columns:var(--time) var(--rail) minmax(0,1fr);padding:5px 0}
-  .vq-track .vq-line:not(.vq-ghost)>time,.vq-track .vq-line:not(.vq-ghost)>.vq-node{grid-row:1/3}
+  .vq-track .vq-line{grid-template-columns:var(--time) var(--rail) minmax(0,1fr);padding:5px 0}
+  .vq-track .vq-line>time,.vq-track .vq-line>.vq-node{grid-row:1/3}
   .vq-track .vq-line>.vq-link{grid-column:3;justify-self:start;min-height:29px;padding-inline:.35em}
 }
 
@@ -2101,11 +2019,7 @@ window.__ModuleLoader__.load({
     .vq-track ol{margin-block:10px}
     .vq-layout,.vq-app>.vq-insights{margin-top:12px}
     .vq-layout .vq-inspector{padding-bottom:12px}
-    .vq-trial .vq-quantity{padding-block:.9em}
-    .vq-trial .vq-plan-block{padding-block:.88em}
-    .vq-plan-note{margin:.8em 0 1.14em}
     .vq-layout .vq-line{min-height:58px}
-    .vq-layout .vq-ghost{min-height:46px}
   }
 }
 @media (prefers-reduced-motion:reduce){
@@ -3530,93 +3444,11 @@ window.__ModuleLoader__.load({
         t.advancePrices[plan.price], limit]
     }
 
-    // One snapshot drives the clock, price labels, timeline and the trial seats.
-    // A new clock sample alone must not cancel a preview on every poll.
-    function previewKey(snapshot) {
-      const { window: info, queue } = snapshot
-      const budget = queue.summary?.budget ?? info.budget
-      return JSON.stringify([
-        info.timeZone, info.windowZone, info.pricingKey ?? info.windows, info.policy ?? queue.policy,
-        info.nowLocal?.slice(0, 10), info.insideValley, info.currentValley?.endsAtLocal,
-        budget?.dailyBudgetUsd, budget?.spentTodayUsd, budget?.remainingUsd, queue.estimate?.costUsd,
-        queue.items.map(item => [item.id, item.status, item.updatedAt, item.scheduledAt, item.scheduledAtLocal]),
-      ])
-    }
-
     function compactTime(t, local, nowLocal) {
       const parts = parseLocal(local)
       const today = parseLocal(nowLocal)
       return parts && today && dayNumber(parts) === dayNumber(today)
         ? clockText(parts) : slotText(t, local, nowLocal) || '—'
-    }
-
-    function trialSeats(props) {
-      const { previewResult: result, previewCount: count, previewing, stale, nextSlot } = props
-      if (stale || previewing || !validPreviewCount(count) || result?.error) return []
-      if (result) return result.slots
-      // /state supplies only one candidate. Never fill in additional appointments
-      // locally: the next free minute depends on the host's other reservations.
-      return Number(count) === 1 && nextSlot && parseLocal(nextSlot.atLocal) ? [nextSlot] : []
-    }
-
-    function TrialPanel(props) {
-      const { t, previewCount, previewResult: result, busy, stale, seats, nowLocal, policy, currency, curSymbol } = props
-      const valid = validPreviewCount(previewCount)
-      const count = Number(previewCount)
-      const limit = result?.maxTasksPerBatch ?? props.maxTasks
-      const batches = valid && limit > 0 ? result?.requiredBatches ?? Math.ceil(count / limit) : 1
-      const budget = result?.budget ?? props.budget
-      const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(policy?.dailyBudgetUsd)
-      const spent = hostNumber(budget?.spentTodayUsd)
-      const remaining = daily > 0 && spent !== null
-        ? hostNumber(budget?.remainingUsd) ?? Math.max(0, daily - spent) : null
-      const total = props.estimatePerTask !== null && seats.length ? props.estimatePerTask * seats.length : null
-      const left = total !== null && remaining !== null ? remaining - total : null
-      const over = left !== null && left < -1e-8
-      const percent = left === null || remaining <= 0 ? null : Math.min(100, total * 100 / remaining)
-      const estimate = amount => amount === null ? '—' : t.estimateCost(money(Math.abs(amount), currency), curSymbol)
-      const seconds = hostNumber(policy?.staggerSeconds)
-      const interval = seconds === null ? '—' : seconds >= 60 && seconds % 60 === 0
-        ? t.intervalMinutes(seconds / 60) : t.intervalSeconds(Math.max(1, seconds))
-      const hint = !valid ? t.previewInvalid : stale ? t.stale : props.previewing ? t.working
-        : result?.error || (result?.shortfall ? t.previewShortfall(result.total, result.shortfall)
-          : !result ? seats.length ? t.candidate : t.needsPreview : '')
-      const adjust = delta => props.onPreviewCount(String(valid ? count + delta : 1))
-      const starts = seats.map(seat => compactTime(t, seat.atLocal, nowLocal))
-      const today = parseLocal(nowLocal)
-      const otherDay = today && seats.some(seat => dayNumber(parseLocal(seat.atLocal)) !== dayNumber(today))
-      const line = (name, value, tone) => h('div', { className: 'vq-plan-line', 'data-tone': tone },
-        h('span', null, name), h('strong', null, value))
-      return h('section', { className: 'vq-trial', 'aria-label': t.preview },
-        h('h2', { tabIndex: -1 }, t.preview),
-        h('div', { className: 'vq-plan-line vq-quantity' },
-          h('label', { htmlFor: 'vq-plan-count', title: t.previewHint }, t.trialCount),
-          h('div', { className: 'vq-step' },
-            h('button', { type: 'button', disabled: busy || (valid && count <= 1), 'aria-label': t.minus, onClick: () => adjust(-1) }, '−'),
-            h('input', {
-              type: 'number', min: 1, max: 50, step: 1, inputMode: 'numeric', readOnly: busy,
-              id: 'vq-plan-count', value: previewCount, 'aria-invalid': !valid,
-              onChange: event => props.onPreviewCount(event.target.value),
-              onKeyDown: event => { if (event.key === 'Enter' && valid && !busy && !stale) props.onPreview() },
-            }),
-            h('button', { type: 'button', disabled: busy || (valid && count >= 50), 'aria-label': t.plus, onClick: () => adjust(1) }, '+'))),
-        h('div', { className: 'vq-plan-block', 'aria-live': 'polite' },
-          h('span', null, t.startTimes),
-          h('strong', { className: 'vq-plan-starts', tabIndex: starts.length > 6 ? 0 : undefined }, starts.join(' · ') || '—'),
-          hint ? h('p', { className: 'vq-plan-hint', 'data-warn': Boolean(!valid || result?.error || result?.shortfall || stale) }, hint) : null,
-          batches > 1 ? h('p', { className: 'vq-plan-hint' }, t.previewSplit(limit, batches)) : null,
-          line(t.interval, interval)),
-        h('div', { className: 'vq-plan-block' },
-          line(t.totalEstimate, estimate(total)),
-          line(over ? t.overEstimate : t.leftEstimate, estimate(left), left === null ? undefined : over ? 'warn' : 'good'),
-          percent === null ? null : h('div', { className: 'vq-trial-meter', 'aria-hidden': true, 'data-over': over },
-            h('i', { style: { width: percent + '%' } })),
-          otherDay && left !== null ? h('p', { className: 'vq-plan-hint' }, t.differentDay) : null,
-          seats.length && !props.estimatePerTask
-            ? h('p', { className: 'vq-plan-hint' }, props.pendingCosts ? t.readingCosts : t.costsMissing)
-            : remaining === null && daily > 0 ? h('p', { className: 'vq-plan-hint' }, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null),
-        h('p', { className: 'vq-plan-note' }, h(IconInfo, { size: 18 }), t.previewOnly),
-        h(Button, { icon: IconRefresh, spin: props.previewing, className: 'vq-refresh-plan', disabled: !valid || busy || stale, onClick: props.onPreview }, t.updatePreview))
     }
 
     function titleFor(item, labelOf) {
@@ -3636,7 +3468,7 @@ window.__ModuleLoader__.load({
       return item.workspaceMissing ? t.workspaceMissing : item.workspaceTitle || item.cwd?.split(/[\\/]/).filter(Boolean).pop() || ''
     }
 
-    function ViewBar({ t, view, onView, review, counts, onList, onPreview }) {
+    function ViewBar({ t, view, onView, review, counts, onList }) {
       const timeline = view === 'timeline'
       return h('div', { className: 'vq-viewbar' },
         h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
@@ -3647,13 +3479,13 @@ window.__ModuleLoader__.load({
           review > 0 ? h(LinkButton, { icon: IconWarning, className: 'vq-review-link', onClick: () => onList('all', 'review') },
             t.activity.review, ' ', String(review)) : null,
           h(LinkButton, { icon: IconLayers, onClick: () => onList('ended', '') }, t.tabEnded, ' ', String(counts.ended), h(IconChevron, { size: 15 })))
-          : h(LinkButton, { icon: IconClock, onClick: onPreview }, t.backPreview, h(IconChevron, { size: 15 })))
+          : null)
     }
 
     // Use absolute instants when available (including repeated wall times at a
     // DST transition). Older hosts only supplied local strings for some rows.
     function Timeline(props) {
-      const { t, states, nowLocal, hostNow, seats, visible, expandedId, onInspect } = props
+      const { t, states, nowLocal, hostNow, visible, expandedId, onInspect } = props
       const now = parseLocal(nowLocal)
       const offset = now && Number.isFinite(hostNow) ? clockMs(now) - hostNow : 0
       const position = (utc, local) => {
@@ -3667,16 +3499,12 @@ window.__ModuleLoader__.load({
         return { key: 'task-' + item.id, item, local, at: position(delivered?.deliveredAt || item.scheduledAt, local) }
       })
       if (now) events.push({ key: 'now', now: true, at: clockMs(now) })
-      seats.forEach((seat, index) => events.push({ key: 'seat-' + index, index, local: seat.atLocal, at: position(seat.at, seat.atLocal) }))
       events.sort((a, b) => a.at - b.at)
       const nodeFor = event => {
         const { item, key, local } = event
         if (event.now) return h('li', { className: 'vq-now', key },
           h('span', null, t.nowMark(pad2(now.h) + ':' + pad2(now.mi))))
         const time = h('time', { title: slotText(t, local, nowLocal) }, compactTime(t, local, nowLocal))
-        if (!item) return h('li', { className: 'vq-line vq-ghost', key }, time,
-          h('span', { className: 'vq-node' }),
-          h('div', null, t.trialPosition(event.index + 1), h('span', null, t.previewRun)))
         const state = states.get(item.id)
         const title = titleFor(item, props.labelOf)
         const reviewing = state?.kind === 'review'
@@ -3701,7 +3529,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'vq-node' }, reviewing ? h(IconWarning, { size: 22 }) : null),
         h('button', {
           type: 'button', className: 'vq-line-title', onClick: select, title, 'aria-pressed': selected,
-          'aria-controls': 'vq-inspector',
+          ref: selected ? props.selectedTitle : null, 'aria-controls': selected ? 'vq-inspector' : undefined,
         }, h('strong', null, title),
         h('span', { className: 'vq-line-caption', title: state?.reason ? t.receiptNote[state.reason] : caption },
           state?.kind === 'running' ? h('i', { className: 'vq-running' }) : null,
@@ -3743,7 +3571,7 @@ window.__ModuleLoader__.load({
         onKeyDown: event => { if (!busy) onEscape(event, row.timingAction || row.showDiagnostic ? row.onDismiss : back) },
       },
         h('div', { className: 'vq-inspect-head' },
-          h(LinkButton, { icon: IconChevron, onClick: back }, t.backPreview), shortTaskId(item.id)),
+          h(LinkButton, { icon: IconChevron, onClick: back }, t.backTimeline), shortTaskId(item.id)),
         h('h2', { ref: heading, tabIndex: -1 }, title),
         h('div', { className: 'vq-context' }, workspace ? h(IconFolder, { size: 17 }) : null,
           [workspace, activity && !review ? t.activity[activity.kind]
@@ -3764,7 +3592,7 @@ window.__ModuleLoader__.load({
             type: 'checkbox', checked: Boolean(requeuing), disabled: locked,
             onChange: event => event.target.checked ? row.onTiming(event, 'requeue') : row.onDismiss(),
           }), t.checkedDelivery),
-          requeuing ? h('p', { className: 'vq-plan-hint', role: 'status' }, t.requeueQuestion.slice(1).join(' ')) : null,
+          requeuing ? h('p', { className: 'vq-requeue-hint', role: 'status' }, t.requeueQuestion.slice(1).join(' ')) : null,
           h(Button, { variant: 'primary', disabled: !requeuing || locked,
             onClick: requeuing && !locked ? row.onConfirmTiming : undefined }, t.requeue)) : null,
         review && canToggleTask(item) ? actions[0] : null,
@@ -4008,52 +3836,6 @@ window.__ModuleLoader__.load({
           h(Button, { variant: icon ? 'primary' : 'danger', onClick: onConfirm, disabled: busy }, label)))
     }
 
-    function validPreviewCount(value) {
-      const count = Number(value)
-      return Number.isInteger(count) && count >= 1 && count <= 50
-    }
-
-    function SlotPreview(props) {
-      const { t, busy, previewCount, previewResult: result } = props
-      const valid = validPreviewCount(previewCount)
-      const limit = result?.maxTasksPerBatch ?? props.maxTasks
-      const batches = valid && limit > 0 ? result?.requiredBatches ?? Math.ceil(Number(previewCount) / limit) : 1
-      const panel = useRef(null)
-      useEffect(() => {
-        // An extra line can extend beyond the viewport in a narrow sidebar.
-        if ((result || !valid) && panel.current?.matches(':focus-within')) {
-          panel.current.scrollIntoView({ block: 'nearest' })
-        }
-      }, [result, valid])
-      return h('section', {
-        ref: panel,
-        className: 'vq-editor vq-preview', 'aria-label': t.preview,
-        onKeyDown: event => onEscape(event, props.onDismiss),
-      },
-        h('div', { className: 'vq-editor-title' },
-          h('span', { className: 'vq-glyph' }, h(IconClock, { size: 18 })),
-          h('div', null, h('label', { htmlFor: 'vq-preview-count' }, t.previewTitle),
-            h('small', { id: 'vq-preview-hint' }, t.previewHint,
-              limit > 0 ? h('span', { className: 'vq-batch-limit', 'data-split': String(batches > 1) },
-                ' · ', batches > 1 ? t.previewSplit(limit, batches) : t.previewBatch(limit)) : null))),
-        h('div', { className: 'vq-preview-controls' },
-          h('input', {
-            id: 'vq-preview-count', className: 'vq-input', type: 'number', min: 1, max: 50, step: 1,
-            autoFocus: true, readOnly: busy, value: previewCount,
-            'aria-invalid': !valid, 'aria-describedby': valid ? 'vq-preview-hint' : 'vq-preview-error',
-            onChange: event => props.onPreviewCount(event.target.value),
-          }),
-          h(Button, {
-            variant: 'primary', onClick: props.onPreview, disabled: !valid, 'aria-disabled': busy || !valid,
-          }, props.previewing ? t.working : t.previewRun)),
-        !valid ? h('small', { id: 'vq-preview-error', role: 'alert' }, t.previewInvalid) : null,
-        valid && result ? h('div', { className: 'vq-inline-result', role: result.error ? 'alert' : 'status' },
-          h(result.error ? IconInfo : IconClock, { size: 15 }),
-          h('span', { className: result.shortfall ? 'vq-warning' : undefined }, result.error || (result.shortfall
-            ? t.previewShortfall(result.total, result.shortfall) : t.previewSlots(result.total))),
-          result.error ? null : h('strong', null, result.time)) : null)
-    }
-
     function EmptyState(props) {
       const { t, kind } = props
       const body = kind === 'live'
@@ -4142,15 +3924,13 @@ window.__ModuleLoader__.load({
       })
 
       const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review,
-        onView: props.onView, onList: props.onList, onPreview: () => props.onInspect('') })
+        onView: props.onView, onList: props.onList })
       if (props.view === 'timeline') {
         const selected = visible.find(item => item.id === props.expandedId)
-        const seats = trialSeats(props)
-        return h('section', { className: 'vq-layout' },
+        return h('section', { className: 'vq-layout', 'data-inspecting': Boolean(selected) },
           viewBar,
-          h(Timeline, { ...props, visible, states, seats }),
-          h('aside', { className: 'vq-inspector', id: 'vq-inspector', ref: props.inspectorRef },
-            selected ? rowFor(selected, true) : h(TrialPanel, { ...props, seats })))
+          h(Timeline, { ...props, visible, states }),
+          selected ? h('aside', { className: 'vq-inspector', id: 'vq-inspector' }, rowFor(selected, true)) : null)
       }
 
       return h('section', { className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
@@ -4206,16 +3986,12 @@ window.__ModuleLoader__.load({
             h('div', { className: 'vq-foot-tools' },
               h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
               h(LinkButton, {
-                icon: IconClock, onClick: props.onTogglePreview, 'aria-expanded': props.previewOpen,
-              }, t.preview),
-              h(LinkButton, {
                 icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
                 disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
               }, t.clear)))),
         !filter && tab === 'all' && done.length > 0 && endedOpen
           ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, done.map(item => rowFor(item)))
           : null,
-        props.previewOpen ? h(SlotPreview, props) : null,
         props.clearing && counts.live ? h(ConfirmAction, {
           t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(counts.live),
           onCancel: props.onDismiss, onConfirm: props.onConfirmClear,
@@ -4688,10 +4464,8 @@ window.__ModuleLoader__.load({
       const [draftModel, setDraftModel] = useState('')
       const [draftEffort, setDraftEffort] = useState('')
       const [draftPermission, setDraftPermission] = useState('')
-      const [previewCount, setPreviewCount] = useState('1')
-      const [previewResult, setPreviewResult] = useState(null)
       const actionTrigger = useRef(null)
-      // A row confirmation, a bulk confirmation and the list editor are mutually exclusive.
+      // Row and bulk confirmations are mutually exclusive.
       const timingPending = useRef(false)
       const openAction = (event, kind, id, details) => {
         actionTrigger.current = event?.currentTarget
@@ -4758,18 +4532,6 @@ window.__ModuleLoader__.load({
           payloadRef.current = next
           setPayload(next)
           setExpandedId(id => id && next.queue.items.some(item => item.id === id) ? id : '')
-          if (previous && !next.pendingCosts) {
-            setPreviewResult(last => {
-              if (!last || last.key !== previewKey(next)) return null
-              const seat = last.slots?.[0]
-              const first = parseLocal(seat?.atLocal)
-              const now = parseLocal(next.window.nowLocal)
-              const expired = seat?.at && next.window.nowUtc
-                ? Date.parse(seat.at) <= Date.parse(next.window.nowUtc)
-                : first && now && clockMs(first) <= clockMs(now)
-              return expired ? null : last
-            })
-          }
           if (!next.pendingCosts) {
             const now = Date.parse(next.window.nowUtc)
             setActivityFilter(value => value && next.queue.items.some(item =>
@@ -4829,7 +4591,6 @@ window.__ModuleLoader__.load({
             // code, so the generic wording is the honest thing to show.
             setFetchError(failureText(t, failure))
             setQueueAction(action => action?.expectedUpdatedAt ? null : action)
-            setPreviewResult(null)
             setNotice(current => current?.text === t.refreshed ? null : current)
             // Back off to the calm cadence: a Host that is failing should not be
             // hammered, and the panel already says it could not read.
@@ -5144,7 +4905,6 @@ window.__ModuleLoader__.load({
           setNewWorkspacePath('')
           setNewWorkspaceName('')
           setPinOpen(false)
-          setPreviewResult(null)
           setFormOpen(false)
           setActivityFilter('')
           setTab('all')
@@ -5407,39 +5167,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const runPreview = async () => {
-        if (busy || !validPreviewCount(previewCount)) return
-        const count = Number(previewCount)
-        const key = previewKey(payload)
-        const commit = value => {
-          if (key === previewKey(payloadRef.current)) setPreviewResult({ ...value, key })
-        }
-        setBusy('preview')
-        setPreviewResult(null)
-        try {
-          const response = await requestJson('/preview', { method: 'POST', body: JSON.stringify({ count }) })
-          // The Host can return tentative slots even when admission was refused.
-          const { code, admissionRefused, slots, maxTasksPerBatch, requiredBatches } = response?.result ?? {}
-          const refusal = admissionRefused?.code || code
-          if (refusal || response?.ok === false || !Array.isArray(slots) || !slots.length ||
-              slots.some(seat => !parseLocal(seat?.atLocal))) {
-            const reason = refusal || (Array.isArray(slots) && !slots.length ? 'capacity_exceeded' : 'request_failed')
-            commit({ maxTasksPerBatch, requiredBatches, error: t.previewRefused(describeFailure(t, reason)) })
-            return
-          }
-          const first = slotText(t, slots[0]?.atLocal, info?.nowLocal)
-          const last = slotText(t, slots[slots.length - 1]?.atLocal, info?.nowLocal)
-          commit({
-            slots, budget: response.result.budget, maxTasksPerBatch, requiredBatches, total: slots.length, shortfall: Math.max(0, count - slots.length),
-            time: slots.length > 1 ? first + ' → ' + last : first,
-          })
-        } catch (failure) {
-          commit({ error: t.previewRefused(failureText(t, failure)) })
-        } finally {
-          setBusy('')
-        }
-      }
-
       const openSession = id => {
         if (!id) return
         try {
@@ -5538,14 +5265,7 @@ window.__ModuleLoader__.load({
 
       /* -- render ----------------------------------------------------- */
 
-      const inspectorRef = useRef(null)
-      const returning = useRef(false)
-      useEffect(() => {
-        if (returning.current && view === 'timeline' && !expandedId) {
-          focusPanel(inspectorRef.current?.querySelector('h2'))
-          returning.current = false
-        }
-      }, [view, expandedId])
+      const selectedTitle = useRef(null)
       const switchView = (next, id = '', tabKey = 'all', filter = '') => {
         setQueueAction(null)
         setRetaskId('')
@@ -5589,7 +5309,7 @@ window.__ModuleLoader__.load({
         h(Button, { icon: IconRefresh, spin: spinning, onClick: manualRefresh }, t.retry)) : null
       const message = error
         ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, error)
-        : loading || (busy && !formOpen && busy !== 'preview')
+        : loading || (busy && !formOpen)
           ? h('p', { className: 'vq-msg', role: 'status' }, loading ? t.loading : t.working)
           : null
 
@@ -5612,12 +5332,11 @@ window.__ModuleLoader__.load({
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
-            items, folderGroups, view, budget, policy, inspectorRef,
-            nextSlot: nextSlotWhen ? { ...nextSlot, atLocal: nextSlotWhen } : null,
+            items, folderGroups, view, selectedTitle,
             onView: next => switchView(next),
             onList: (key, filter) => switchView('list', '', key, filter),
             onInspect: id => {
-              returning.current = !id
+              if (!id) selectedTitle.current?.focus()
               switchView('timeline', id)
             },
             live: liveItems, ended: endedItems, pendingChoices: payload.pendingChoices,
@@ -5628,7 +5347,6 @@ window.__ModuleLoader__.load({
             endedOpen,
             nowLocal,
             stale: Boolean(fetchError),
-            previewing: busy === 'preview',
             busy: Boolean(busy),
             labelOf,
             newIds,
@@ -5648,10 +5366,6 @@ window.__ModuleLoader__.load({
             estimatePerTask: perTask,
             curSymbol,
             currency,
-            previewOpen: queueAction?.kind === 'preview',
-            previewCount,
-            maxTasks: policy?.maxTasks,
-            previewResult: fetchError ? null : previewResult,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
             onTab: key => { setQueueAction(null); setActivityFilter(''); setTab(key) },
@@ -5686,9 +5400,6 @@ window.__ModuleLoader__.load({
             onRepair: repair,
             onAskClear: event => openAction(event, 'clear'),
             onConfirmClear: clearPending,
-            onTogglePreview: event => queueAction?.kind === 'preview' ? dismissAction() : openAction(event, 'preview'),
-            onPreviewCount: value => { setPreviewCount(value); setPreviewResult(null) },
-            onPreview: runPreview,
             onAdd: openForm,
           }),
           payload && h(UsageDetails, {

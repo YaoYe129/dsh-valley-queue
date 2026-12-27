@@ -15,11 +15,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Restore the compact panel width, type sizes and row heights. Place Tasks before Timeline.
+- Use the available panel width while keeping compact type sizes and row heights.
+  Place Tasks before Timeline.
 - Show only public holidays from today through the same date next month
   in the pricing time zone. Show an empty message if there are none.
-- Open the timeline on first use. Inspect a task alongside its schedule and
-  check individual trial starts, estimated cost and remaining budget.
+- Open the timeline on first use and show details only for a selected task.
+- Remove the panel’s slot preview, trial count and placeholder times. Keep
+  the estimated start and cost in Add task and the existing chat tools.
 - Keep running and unresolved sessions visible in All. Expand completed
   sessions and queue management separately.
 - Keep the three palettes and independent light and dark modes. Both Sunset

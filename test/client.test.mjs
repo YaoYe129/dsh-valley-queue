@@ -96,8 +96,7 @@ function textOf(node) {
 const nodes = tree => flat(tree).filter(entry => typeof entry !== 'string' && typeof entry.type === 'string')
 
 function clickable(tree, label) {
-  // Prefer exact names so "Back to preview" and the management preview
-  // control can coexist. Retain partial matches for labels with counts.
+  // Use exact labels before partial matches for buttons with counts.
   const buttons = nodes(tree).filter(node => typeof node.props?.onClick === 'function')
   const exact = buttons.find(node => textOf(node) === label || node.props['aria-label'] === label)
   for (const node of exact ? [exact] : buttons) {
@@ -767,17 +766,16 @@ test('the budget warning stays in the dialog and a retry sends the same draft', 
   assert.equal(requests[0].body, requests[1].body)
 })
 
-test('preview explains a missing daily reading in both languages', async () => {
+test('the add dialog explains a missing daily reading in both languages', async () => {
+  const queue = { ...PAYLOAD.queue, summary: { budget: null }, estimate: null }
   for (const [locale, label, pattern] of [
-    ['zh-CN', '排期预览', /无法读取今日花费.*稍后重试/],
-    ['en-US', 'Slot preview', /spend is unavailable.*retry/i],
+    ['zh-CN', '加入任务', /无法读取今日花费.*稍后重试/],
+    ['en-US', 'Add task', /spend is unavailable.*retry/i],
   ]) {
-    const page = await mountList({ locale, respond: call => call.url.endsWith('/preview')
-      ? { ok: true, result: { admissionRefused: { code: 'budget_unavailable' }, slots: [] } } : PAYLOAD })
+    const page = await mountList({ locale, respond: () => ({ ...PAYLOAD, queue }) })
     await page.act(() => clickable(page.tree, label))
-    const editor = () => nodes(page.tree).find(n => n.props.className === 'vq-editor vq-preview')
-    await page.act(() => nodes(editor()).find(node => node.type === 'button').props.onClick())
-    assert.match(textOf(editor()), pattern)
+    assert.match(textOf(nodes(page.tree).find(node => node.props.role === 'dialog')), pattern)
+    assert.equal(page.calls.some(call => call.method === 'POST'), false)
   }
 })
 
@@ -1101,77 +1099,24 @@ test('escape and the mask close the dialog', async () => {
   assert.doesNotMatch(page.text(), /任务名称/, 'clicking the mask closes it')
 })
 
-test('slot preview rejects invalid input, clears old results, and only requests the visible count', async () => {
-  const page = await mountList({ respond: call => {
-    if (!call.url.endsWith('/preview')) return PAYLOAD
-    return { result: { slots: [{ atLocal: '2026-11-19 11:11' }, { atLocal: '2026-11-19 11:16' }] } }
-  } })
-  await page.act(() => clickable(page.tree, '排期预览'))
-  const preview = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-preview')
-  const input = () => nodes(preview()).find(node => node.type === 'input')
-  const run = () => nodes(preview()).find(node => node.type === 'button')
-  const edit = value => page.act(() => input().props.onChange({ target: { value } }))
-  await edit('2')
-  await page.act(() => run().props.onClick())
-  assert.match(textOf(preview()), /2 个任务 今天 11:11 → 今天 11:16/)
-  await edit('3')
-  assert.doesNotMatch(textOf(preview()), /11:11/)
-  for (const value of ['0', '51', '-2', '2.5', '']) {
-    await edit(value)
-    assert.equal(input().props['aria-invalid'], true)
-    assert.equal(run().props.disabled, true)
-    assert.match(textOf(preview()), /请输入 1 到 50 之间的整数/)
-    await page.act(() => run().props.onClick())
-  }
-  await edit('50')
-  assert.equal(run().props.disabled, false)
-  assert.deepEqual(page.calls.filter(c => c.url.endsWith('/preview')).map(c => JSON.parse(c.body)), [{ count: 2 }])
-})
-
-test('preview shows the per-call limit, split count and the unscheduled part in both languages', async () => {
-  for (const [locale, label, split, partial] of [
-    ['zh-CN', '排期预览', /单批最多 20 个，需分 2 批提交/, /前 13 个可排，后 3 个暂无空位/],
-    ['en-US', 'Slot preview', /20 per batch.*2 batches/, /first 13 fit.*last 3/],
+test('queue management retains repair and clear without a slot preview in either locale', async () => {
+  for (const [locale, repair, clear] of [
+    ['zh-CN', '重新排期', '清空未执行'],
+    ['en-US', 'Re-seat', 'Clear pending'],
   ]) {
-    const page = await mountList({ locale, respond: call => {
-      if (!call.url.endsWith('/preview')) return PAYLOAD
-      const { count } = JSON.parse(call.body)
-      const slots = Array.from({ length: count === 16 ? 13 : count }, () => ({ atLocal: '2026-11-19 11:11' }))
-      return { ok: true, result: { slots, maxTasksPerBatch: 20, requiredBatches: Math.ceil(count / 20) } }
-    } })
-    await page.act(() => clickable(page.tree, label))
-    const editor = () => nodes(page.tree).find(n => n.props.className === 'vq-editor vq-preview')
-    const preview = async value => {
-      await page.act(() => nodes(editor()).find(n => n.type === 'input').props.onChange({ target: { value } }))
-      await page.act(() => nodes(editor()).find(n => n.type === 'button').props.onClick())
-    }
-    await preview('21')
-    assert.match(textOf(editor()), split)
-    await preview('16')
-    assert.doesNotMatch(textOf(editor()), split)
-    assert.match(textOf(editor()), partial)
-    assert.equal(page.calls.some(call => call.url.endsWith('/enqueue')), false)
+    const page = await mountList({ locale })
+    const menu = nodes(page.tree).find(n => n.props.className === 'vq-manage')
+    assert.deepEqual(nodes(menu).filter(n => n.type === 'button').map(textOf), [repair, clear])
+    assert.doesNotMatch(page.text(), /排期预览|Slot preview|Back to preview/i)
+    assert.equal(page.calls.some(c => c.url.endsWith('/preview')), false)
   }
-})
-
-test('preview shows the Host admission refusal even if tentative times were returned', async () => {
-  const page = await mountList({ respond: call => call.url.endsWith('/preview')
-    ? { ok: true, result: { admissionRefused: { code: 'queue_full' }, slots: [{ atLocal: '2026-11-19 11:11' }] } }
-    : PAYLOAD })
-  await page.act(() => clickable(page.tree, '排期预览'))
-  const editor = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-preview')
-  await page.act(() => clickable(editor(), '预览'))
-  assert.match(textOf(editor()), /队列已排满/)
-  assert.doesNotMatch(textOf(editor()), /11:11/)
 })
 
 test('only one queue action opens at once and Escape restores focus without cancelling a task', async () => {
   const page = await mountList()
   const action = () => nodes(page.tree).find(node => node.props.className === 'vq-editor vq-confirm')
-  await page.act(() => clickable(page.tree, '排期预览'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '移除'))
   assert.match(textOf(action()), /取消 确认移除/)
-  assert.doesNotMatch(page.text(), /每次预览/)
   const clear = nodes(page.tree).find(node => node.type === 'button' && textOf(node) === '清空未执行')
   let focused = false
   await page.act(() => clear.props.onClick({ currentTarget: { focus: () => { focused = true } } }))
@@ -2520,12 +2465,9 @@ test('0.4 shared secondary folders warn once per task and disappear for an unrel
 
 /* The main timeline and the linked inspector run against the real page. */
 const component = (page, className) => nodes(page.tree).find(n => n.props.className === className)
-const trial = page => component(page, 'vq-trial')
 const track = page => component(page, 'vq-track')
 const inspect = page => component(page, 'vq-inspect')
-const countField = page => nodes(trial(page)).find(n => n.props.id === 'vq-plan-count')
-const changeCount = (page, value) => page.act(() => countField(page).props.onChange({ target: { value } }))
-const refreshTrial = page => page.act(() => clickable(trial(page), '刷新预览'))
+const sidebar = page => nodes(page.tree).find(n => n.props.id === 'vq-inspector')
 const sendSnapshot = page => page.act(() => byAria(page.tree, '刷新').props.onClick({}))
 function timelinePayload() {
   const data = structuredClone(PAYLOAD)
@@ -2546,9 +2488,9 @@ test('timeline is the fresh default, orders local days and keeps running session
   assert.equal(page.tree.props['data-palette'], 'island')
   const views = () => nodes(page.tree).find(node => node.props.className === 'vq-views')
   assert.equal(textOf(views()), '任务列表 时间线')
-  assert.match(textOf(track(page)), /07:40 执行实例.*08:05 核对实例.*现在 08:10.*12:00 试排位置 1.*12:10 写周报.*明天 00:16:03 明天实例/)
-  assert.doesNotMatch(textOf(track(page)), /跑测试/)
-  assert.equal(countField(page).props.value, '1')
+  assert.match(textOf(track(page)), /07:40 执行实例.*08:05 核对实例.*现在 08:10.*12:10 写周报.*明天 00:16:03 明天实例/)
+  assert.doesNotMatch(textOf(track(page)), /跑测试|12:00|试排位置/)
+  assert.equal(sidebar(page), undefined)
   assert.equal(page.calls.filter(c => c.method === 'POST').length, 0)
   await page.act(() => clickable(track(page), '打开会话'))
   assert.deepEqual(page.opened, ['session-xyz'])
@@ -2558,7 +2500,7 @@ test('timeline is the fresh default, orders local days and keeps running session
   assert.match(textOf(rowOf(page.tree, '执行实例')), /执行中/)
   assert.match(page.text(), /历史 2.*已结束的会话 1/)
   assert.doesNotMatch(page.text(), /跑测试/)
-  await page.act(() => clickable(page.tree, '返回排期预览'))
+  await page.act(() => clickable(page.tree, '时间线'))
   assert.equal(page.storage.get('vq-view'), 'timeline')
   await page.act(() => clickable(page.tree, '历史'))
   assert.match(page.text(), /跑测试/)
@@ -2572,73 +2514,70 @@ test('timeline is the fresh default, orders local days and keeps running session
   assert.ok(track(page))
 })
 
-test('only host seats appear in the preview, which survives inspection and currency changes', async () => {
-  const data = timelinePayload()
-  const slots = [{ atLocal: '2026-11-19 12:00' }, { atLocal: '2026-11-19 12:22:45' }]
-  const page = await mount({ respond: call => call.url.endsWith('/preview') ? { ok: true, result: { slots } } : data })
-  await page.act(() => clickable(trial(page), '增加试排数量'))
-  assert.equal(countField(page).props.value, '2')
-  assert.doesNotMatch(textOf(track(page)), /试排位置/)
-  await refreshTrial(page)
-  assert.match(textOf(trial(page)), /12:00 · 12:22:45.*5 分钟.*≈ ¥17\.28.*预计超出今日余额.*≈ ¥2\.59/)
-  assert.doesNotMatch(textOf(track(page)), /12:05|12:15/)
-  assert.match(textOf(track(page)), /试排位置 1.*写周报.*试排位置 2/)
-  await page.act(() => clickable(track(page), '查看原因'))
-  assert.match(textOf(track(page)), /试排位置 2/)
-  assert.match(textOf(inspect(page)), /未收到投递回执/)
-  await page.act(() => clickable(inspect(page), '返回排期预览'))
-  await page.act(() => clickable(page.tree, '切换为 USD'))
-  assert.match(textOf(trial(page)), /12:00 · 12:22:45.*≈ \$2\.40.*≈ \$0\.36/)
-  assert.deepEqual(page.calls.filter(call => call.method === 'POST').map(call => [call.url, JSON.parse(call.body)]),
-    [['/api/valley-queue/preview', { count: 2 }]])
-  await page.act(() => clickable(trial(page), '减少试排数量'))
-  assert.doesNotMatch(textOf(track(page)), /12:22:45/)
-  for (const value of ['0', '51', '3.5', '']) {
-    await changeCount(page, value)
-    assert.equal(countField(page).props['aria-invalid'], true)
-    assert.equal(component(page, 'vq-btn vq-refresh-plan').props.disabled, true)
-    assert.doesNotMatch(textOf(track(page)), /试排位置/)
+test('an empty timeline keeps the next estimate in the add dialog without creating a task row', async () => {
+  const queue = { ...PAYLOAD.queue, activeCount: 0, items: [] }
+  const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
+  assert.match(textOf(track(page)), /队列空着/)
+  assert.equal(nodes(track(page)).some(n => n.type === 'time'), false)
+  assert.equal(sidebar(page), undefined)
+  await page.act(() => clickable(track(page), '加入第一个任务'))
+  assert.match(textOf(component(page, 'vq-plan')), /今天 12:00.*¥8\.64/)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('the inspector opens from a review and returns to the timeline in both locales', async () => {
+  for (const [locale, review, reason, back] of [
+    ['zh-CN', '查看原因', /未收到投递回执/, '返回时间线'],
+    ['en-US', 'Review', /No delivery receipt/, 'Back to timeline'],
+  ]) {
+    const page = await mount({ locale, respond: () => timelinePayload() })
+    const timeline = textOf(track(page))
+    assert.equal(sidebar(page), undefined)
+    assert.doesNotMatch(page.text(), /排期预览|试排|Slot preview|Trial slot|Refresh preview/i)
+    await page.act(() => clickable(track(page), review))
+    assert.match(textOf(sidebar(page)), reason)
+    await page.act(() => clickable(inspect(page), back))
+    assert.equal(sidebar(page), undefined)
+    assert.equal(textOf(track(page)), timeline)
+    assert.equal(page.calls.some(c => c.method === 'POST'), false)
   }
 })
 
-test('partial, refused, unmeasured and cross-day previews do not overstate availability or price', async () => {
-  const data = timelinePayload()
-  const result = { slots: [{ atLocal: '2026-11-20 09:19' }] }
-  const page = await mount({ respond: call => call.url.endsWith('/preview') ? { ok: true, result } : data })
-  await changeCount(page, '3')
-  await refreshTrial(page)
-  assert.match(textOf(trial(page)), /明天 09:19.*前 1 个可排，后 2 个暂无空位.*≈ ¥8\.64.*跨日/)
-  assert.doesNotMatch(textOf(track(page)), /试排位置 2/)
-  result.admissionRefused = { code: 'queue_full' }
-  await refreshTrial(page)
-  assert.match(textOf(trial(page)), /队列已排满/)
-  assert.doesNotMatch(textOf(track(page)) + textOf(trial(page)), /09:19|试排位置|≈/)
-  delete result.admissionRefused
-  data.queue.estimate = null
-  data.queue.summary.budget = null
-  await sendSnapshot(page)
-  await refreshTrial(page)
-  assert.match(textOf(trial(page)), /预计合计 — 试排后预计剩余 —/)
-  assert.doesNotMatch(textOf(trial(page)), /¥0|NaN|undefined/)
+test('selecting a task twice or pressing Escape closes its details', async () => {
+  const page = await mount()
+  const select = () => page.act(() => clickable(track(page), '写周报'))
+  await select()
+  assert.match(textOf(inspect(page)), /整理本周进展/)
+  await select()
+  assert.equal(sidebar(page), undefined)
+  await select()
+  await page.act(() => inspect(page).props.onKeyDown({ key: 'Escape' }))
+  assert.equal(sidebar(page), undefined)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
 })
 
-test('clock-only reads preserve a trial, expired seats and changes to the queue invalidate it', async () => {
+test('switching currency preserves the selected task and updates its individual estimate', async () => {
+  const page = await mount()
+  await page.act(() => clickable(track(page), '写周报'))
+  assert.match(textOf(inspect(page)), /预估花费 ≈ ¥8\.64/)
+  await page.act(() => clickable(page.tree, '切换为 USD'))
+  assert.match(textOf(inspect(page)), /写周报.*预估花费 ≈ \$1\.20/)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('a refresh keeps a selected task until it leaves the timeline', async () => {
   const data = timelinePayload()
-  const slots = [{ atLocal: '2026-11-19 08:11' }, { atLocal: '2026-11-19 08:16' }]
-  const page = await mount({ respond: c => c.url.endsWith('/preview') ? { result: { slots } } : structuredClone(data) })
-  await changeCount(page, '2')
-  await refreshTrial(page)
+  const page = await mount({ respond: () => structuredClone(data) })
+  await page.act(() => clickable(track(page), '执行实例'))
   data.window.nowLocal = '2026-11-19 08:10:25'
   await sendSnapshot(page)
-  assert.match(textOf(track(page)), /试排位置 2/)
-  data.queue.items[0].status = 'paused'
+  assert.match(textOf(inspect(page)), /执行实例/)
+  data.queue.items.find(item => item.id === 'schedule-7').receipt.state = 'done'
   await sendSnapshot(page)
-  assert.doesNotMatch(textOf(track(page)), /试排位置/)
-  await refreshTrial(page)
-  assert.match(textOf(track(page)), /试排位置 2/)
-  data.window.nowLocal = '2026-11-19 08:11'
-  await sendSnapshot(page)
-  assert.doesNotMatch(textOf(track(page)), /试排位置/)
+  assert.equal(sidebar(page), undefined)
+  assert.doesNotMatch(textOf(track(page)), /执行实例|12:00|试排/)
+  assert.match(textOf(track(page)), /写周报/)
+  assert.equal(page.calls.some(c => c.url.endsWith('/preview')), false)
 })
 
 test('inspector requires a fresh explicit check, clears it on selection or version change and writes once', async () => {
