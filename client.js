@@ -319,6 +319,15 @@ window.__ModuleLoader__.load({
         namePlaceholder: '留空时使用任务内容的第一行',
         promptLabel: '任务内容',
         promptPlaceholder: '写清要做什么、验收标准…',
+        attachments: '任务附件', addFiles: '添加文件', enterPath: '填写路径', addPath: '添加',
+        filePath: '文件绝对路径', cancelPath: '取消填写', removeFile: name => '移除附件 ' + name,
+        pathHint: '只保存路径，执行时读取原文件。请确保任务有权访问。',
+        manualHint: '请填写执行任务的电脑上的文件绝对路径。',
+        fileMissing: '未能获取文件路径，本次未添加。请重新选择或填写路径。',
+        pathInvalid: '请填写有效的文件绝对路径，不能使用文件夹或浏览器的虚拟路径。',
+        pathPending: '请先添加文件或清空路径，再提交任务。',
+        tooLarge: '任务内容和路径过长，请精简后重试。',
+        fileHeading: '任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）',
         plannedStart: '预计开始',
         taskEstimate: '预计花费',
         nextSlotLineNone: '暂时无法预计开始时间',
@@ -708,6 +717,15 @@ window.__ModuleLoader__.load({
         namePlaceholder: 'Defaults to the first line of the task content',
         promptLabel: 'Task content',
         promptPlaceholder: 'What to do, and what done looks like…',
+        attachments: 'Task files', addFiles: 'Add files', enterPath: 'Enter path', addPath: 'Add',
+        filePath: 'Absolute file path', cancelPath: 'Cancel path entry', removeFile: name => 'Remove attachment ' + name,
+        pathHint: 'Only paths are saved. The task needs access to the original files when it runs.',
+        manualHint: 'Use an absolute file path on the computer that will run the task.',
+        fileMissing: 'Could not get a file path. No files were added. Select again or enter a path.',
+        pathInvalid: 'Enter an absolute path to a file. Folders and browser placeholders are not supported.',
+        pathPending: 'Add the file or clear the path before submitting.',
+        tooLarge: 'Shorten the task instructions or file paths and try again.',
+        fileHeading: 'Task files (Read these files first when the task runs. If a file is unavailable, report the path and reason. Do not guess its contents.)',
         plannedStart: 'Est. start',
         taskEstimate: 'Est. cost',
         nextSlotLineNone: 'The estimated start time is currently unavailable.',
@@ -1391,6 +1409,28 @@ window.__ModuleLoader__.load({
   padding:0;border-radius:0;outline:none;line-height:1.55;color:var(--ink)}
 .vq-composer .vq-input{font-size:15px;font-weight:550;height:25px}
 .vq-composer .vq-textarea{font-size:13.5px;min-height:78px}
+.vq-attachments{padding:9px 0 11px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+.vq-file-tools,.vq-file-controls,.vq-file-entry,.vq-file-label{display:flex;align-items:center;gap:6px}
+.vq-file-tools{justify-content:space-between;flex-wrap:wrap}
+.vq-file-tools .vq-link{height:28px;color:var(--link);font-size:12.5px;font-weight:550;padding:0 5px}
+.vq-file-tools .vq-link svg,.vq-file-label svg{width:15px;height:15px}
+.vq-file-label{font-weight:550}
+.vq-file-entry{margin-top:6px}
+.vq-file-entry .vq-input{min-width:0;flex:1;padding:5px 8px;height:32px;font-size:12.5px;font-weight:400}
+.vq-file-entry .vq-btn{height:32px;font-size:12.5px;flex:none;padding:0 10px}
+.vq-file-note{margin:5px 0 0;color:var(--ink-3);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.vq-files{display:grid;gap:5px;list-style:none;padding:0;margin:6px 0 0;min-width:0}
+.vq-files li{display:flex;gap:7px;align-items:center;min-width:0;padding:6px 8px;background:var(--control);
+  border:1px solid var(--line);border-radius:var(--r-sm);font-size:12px;color:var(--ink-2)}
+.vq-files li>svg{flex:none;color:var(--link)}
+.vq-file-name{min-width:0;flex:1;overflow-wrap:anywhere}
+.vq-file-name strong,.vq-file-name small{display:block}
+.vq-file-name strong{font-weight:550;color:var(--ink);font-size:13px}
+.vq-file-name small{font-size:11.5px;color:var(--ink-2);user-select:text;white-space:pre-wrap}
+.vq-files .vq-link{flex:none;justify-content:center;color:var(--ink-2);height:28px;width:28px;padding:0}
+.vq-files .vq-link:hover{color:var(--red)}
+.vq-detail .vq-files{margin-block:10px}
+.vq-attachments .vq-err{display:block;margin-top:5px}
 .vq-dialog :is(input,textarea)::placeholder{color:var(--ink-3);font-weight:400;opacity:1}
 
 .vq-field{display:block;min-width:0}
@@ -1738,6 +1778,8 @@ window.__ModuleLoader__.load({
 .vq-picker .vq-palette,.vq-picker .vq-btn,.vq-picker .vq-link{justify-content:flex-start;gap:10px;padding:0 12px;min-height:36px;font-size:14px}
 .vq-picker .vq-palette span{width:28px;height:14px}
 .vq-picker .vq-btn svg{width:16px;height:16px}
+.vq-appearance .vq-menu-symbol{display:inline-grid;place-items:center;flex:0 0 28px;height:20px;
+  font-size:16px;line-height:1;font-weight:550}
 .vq-page .vq-topbar+.vq-msg,.vq-topbar+.vq-sync-error{margin:0 0 14px}
 
 /* Continuous landscape, with the full window readings available on demand. */
@@ -2482,6 +2524,7 @@ window.__ModuleLoader__.load({
       'M7.5 9h9m-9 3.5h5.5',
     ])
     const IconFolder = icon(['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18'])
+    const IconPaperclip = icon(['M20.5 11.5 11 21a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7L8.7 17.7a2 2 0 0 1-2.8-2.8l8.7-8.7'])
     const IconLayers = icon(['m12 3 10 5-10 5L2 8l10-5ZM2.5 12l9.5 5 9.5-5M2.5 16l9.5 5 9.5-5'])
     const IconThought = icon(['M9 18c0-3-4-4-4-9a7 7 0 1 1 14 0c0 5-4 6-4 9M9 18h6m-5 3h4M9.5 10l2.5 2.5 2.5-2.5M12 12.5V18'])
     const IconModel = icon(['m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5'])
@@ -3626,11 +3669,12 @@ window.__ModuleLoader__.load({
               key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
               'aria-pressed': palette === value, onClick: () => choosePalette(value),
             }, h('span', { 'aria-hidden': 'true' }), t.colors[value]))),
-          h(Button, { variant: 'ghost', icon: theme === 'dark' ? IconSun : IconMoon,
-            'aria-label': theme === 'dark' ? t.toLight : t.toDark,
-            onClick: toggleTheme }, theme === 'dark' ? t.toLight : t.toDark),
+          h(Button, { variant: 'ghost', onClick: toggleTheme, 'aria-label': theme === 'dark' ? t.toLight : t.toDark },
+            h('span', { className: 'vq-menu-symbol', 'aria-hidden': 'true' }, h(theme === 'dark' ? IconSun : IconMoon)),
+            h('span', null, theme === 'dark' ? t.toLight : t.toDark)),
           h(Button, { variant: 'ghost', onClick: toggleCurrency, 'aria-label': currency === 'cny' ? t.toUSD : t.toCNY },
-            currency === 'cny' ? '¥  ' + t.toUSD : '$  ' + t.toCNY)))
+            h('span', { className: 'vq-menu-symbol', 'aria-hidden': 'true' }, currency === 'cny' ? '¥' : '$'),
+            h('span', null, currency === 'cny' ? t.toUSD : t.toCNY))))
     }
 
 
@@ -3716,7 +3760,7 @@ window.__ModuleLoader__.load({
         }) : null
       const detail = expanded
           ? h('div', { className: 'vq-detail' },
-            h('p', { className: 'vq-detail-prompt' }, item?.prompt ?? '—'),
+            h(TaskContent, { t, prompt: item?.prompt ?? '—' }),
             meta.length > 0
               ? h('div', { className: 'vq-meta-grid' }, meta.map(entry => h('div', { key: entry.key, className: entry.compact ? 'vq-meta-item vq-compact-cost' : 'vq-meta-item' },
                 h('span', { className: 'vq-k' }, entry.icon ? h(entry.icon, { size: 14 }) : null, entry.k),
@@ -4007,6 +4051,138 @@ window.__ModuleLoader__.load({
       return event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229
     }
 
+    // Scheduled sessions do not exist when a file is selected. DSH's desktop
+    // bridge returns a host path, which survives a restart as a quoted @ mention.
+    function hostPathBridge() {
+      try {
+        const bridge = globalThis.__DSH_HOST_PATHS__
+        return typeof bridge?.pathFor === 'function' ? bridge : null
+      } catch { return null }
+    }
+
+    function validFilePath(path) {
+      if (typeof path !== 'string' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029"]/.test(path)) return false
+      if (/(?:[\\/]|[\\/]\.{1,2})$/.test(path) || /^[a-z]:[\\/]fakepath[\\/]/i.test(path)) return false
+      return /^(?:[a-z]:[\\/]|\/(?!\/)|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]).+/i.test(path)
+    }
+
+    function fileKey(path) {
+      return /^(?:[a-z]:|[\\/]{2})/i.test(path) ? path.replace(/\\/g, '/').toLowerCase() : path
+    }
+
+    function withFiles(prompt, files, heading) {
+      if (!files.length) return prompt
+      return prompt + '\n\n' + heading + '\n' + files.map(path => '@"' + path + '"').join('\n')
+    }
+
+    // Parse only the exact trailing block we write. Ordinary @ mentions and
+    // hand-written task instructions stay editable as plain text.
+    function splitFiles(prompt) {
+      for (const { fileHeading } of [COPY.zh, COPY.en]) {
+        const marker = '\n\n' + fileHeading + '\n'
+        const start = prompt.lastIndexOf(marker)
+        if (start < 1) continue
+        const files = prompt.slice(start + marker.length).split('\n').map(line => line.slice(2, -1))
+        const text = prompt.slice(0, start)
+        if (files.every(validFilePath) && withFiles(text, files, fileHeading) === prompt) {
+          return { prompt: text, files, fileHeading }
+        }
+      }
+      return { prompt, files: [] }
+    }
+
+    function FileList({ t, files, onRemove, disabled }) {
+      if (!files.length) return null
+      return h('ul', { className: 'vq-files', 'aria-label': t.attachments },
+        files.map(path => {
+          const name = path.split(/[\\/]/).pop()
+          return h('li', { key: path },
+            h(IconPaperclip, { size: 15 }),
+            h('span', { className: 'vq-file-name' }, h('strong', { dir: 'auto' }, name), h('small', { dir: 'ltr' }, path)),
+            onRemove ? h(LinkButton, {
+              icon: IconClose, disabled, 'aria-label': t.removeFile(name), title: t.removeFile(name),
+              onClick: () => onRemove(path),
+            }) : null)
+        }))
+    }
+
+    function TaskContent({ t, prompt }) {
+      const parsed = splitFiles(prompt)
+      const body = h('p', { className: 'vq-detail-prompt' }, parsed.prompt)
+      return parsed.files.length ? h('div', null, body, h(FileList, { t, files: parsed.files })) : body
+    }
+
+    function TaskFiles({ t, files, entry, onEntry, onFiles, disabled }) {
+      const input = useRef(null)
+      const bridge = hostPathBridge()
+      const manual = !bridge || entry !== null
+      const add = paths => {
+        const seen = new Set(files.map(fileKey))
+        const next = [...files]
+        for (const path of paths) {
+          const key = fileKey(path)
+          if (!seen.has(key)) next.push(path)
+          seen.add(key)
+        }
+        onFiles(next)
+      }
+      const choose = event => {
+        const picked = Array.from(event.target.files || [])
+        event.target.value = ''
+        if (disabled || !picked.length) return
+        let paths
+        try { paths = picked.map(file => bridge.pathFor(file)) } catch { paths = [] }
+        if (!paths.length || !paths.every(validFilePath)) {
+          onEntry({ value: entry?.value || '', error: t.fileMissing })
+          return
+        }
+        add(paths)
+        if (!entry?.value) onEntry(null)
+      }
+      const addPath = () => {
+        if (disabled) return
+        const value = entry?.value || ''
+        const path = value.trim().replace(/^"([^"]+)"$/, '$1')
+        if (!validFilePath(path)) return onEntry({ value, error: t.pathInvalid })
+        add([path])
+        onEntry(null)
+      }
+      return h('section', { className: 'vq-attachments', 'aria-label': t.attachments },
+        h('div', { className: 'vq-file-tools' },
+          h('span', { className: 'vq-file-label' }, h(IconPaperclip, { size: 15 }), t.attachments),
+          h('div', { className: 'vq-file-controls' },
+            bridge ? h('input', {
+              type: 'file', multiple: true, id: 'vq-task-files', hidden: true, ref: input,
+              'aria-label': t.addFiles, disabled, onChange: choose,
+            }) : null,
+            bridge ? h(LinkButton, { icon: IconPlus, disabled, onClick: () => input.current?.click() }, t.addFiles) : null,
+            bridge || entry?.error ? h(LinkButton, {
+              disabled, 'aria-expanded': manual, onClick: () => onEntry(manual ? null : { value: '' }),
+            }, manual ? t.cancelPath : t.enterPath) : null)),
+        manual ? h('div', { className: 'vq-file-entry' },
+          h('input', {
+            id: 'vq-file-path', className: 'vq-input', type: 'text', value: entry?.value || '',
+            placeholder: t.filePath, 'aria-label': t.filePath, autoComplete: 'off', autoFocus: Boolean(bridge),
+            spellCheck: false, disabled, 'aria-invalid': entry?.error ? 'true' : undefined,
+            onChange: event => onEntry({ value: event.target.value }),
+            onKeyDown: event => {
+              if (event.key === 'Enter' && !isComposing(event)) {
+                event.preventDefault()
+                addPath()
+              }
+            },
+          }),
+          h(Button, { disabled, onClick: addPath }, t.addPath)) : null,
+        entry?.error ? h('span', { className: 'vq-err', role: 'alert' }, entry.error) : null,
+        h(FileList, { t, files, disabled, onRemove: path => onFiles(files.filter(value => value !== path)) }),
+        h('p', { className: 'vq-file-note' }, !bridge && !files.length ? t.manualHint : t.pathHint))
+    }
+
+    // Match readJsonBody's limit, including escaping and multibyte file names.
+    function taskTooLarge(json) {
+      return new TextEncoder().encode(json).byteLength > 256 * 1024
+    }
+
     function TaskDialog(props) {
       const { t, editing } = props
       const titleLimit = editing?.titleLimit ?? 80
@@ -4180,7 +4356,11 @@ window.__ModuleLoader__.load({
                       props.onSubmit()
                     }
                   },
-                }))),
+                })),
+              h(TaskFiles, {
+                t, files: props.files, entry: props.fileEntry, onEntry: props.onFileEntry, onFiles: props.onFiles,
+                disabled: props.busy || props.locked,
+              })),
             editing ? null : h('div', { className: 'vq-workspace' },
               h('div', { className: 'vq-ws-title' },
                 h('span', null, t.cwdLabel),
@@ -4434,6 +4614,8 @@ window.__ModuleLoader__.load({
       }, [formOpen])
       const [title, setTitle] = useState('')
       const [prompt, setPrompt] = useState('')
+      const [files, setFiles] = useState([])
+      const [fileEntry, setFileEntry] = useState(null)
       const [model, setModel] = useState('')
       const [effort, setEffort] = useState(null)
       const [localModel, setLocalModel] = useState(readLocalModel)
@@ -4725,9 +4907,10 @@ window.__ModuleLoader__.load({
       const openForm = (event, item) => {
         if (submitting.current) return
         setCheckCreation(false)
+        setFileEntry(null)
         formPricing.current = info?.pricingKey
         setTextDraft(item ? {
-          id: item.id, title: item.editTitle ?? labelOf(item.title), prompt: item.prompt ?? '',
+          id: item.id, title: item.editTitle ?? labelOf(item.title), ...splitFiles(item.prompt ?? ''),
           originalTitle: item.editTitle ?? labelOf(item.title), updatedAt: item.updatedAt ?? null,
           originalPrompt: item.prompt ?? '', titleLimit: item.titleLimit,
           status: item.status, scheduledAtLocal: item.scheduledAtLocal,
@@ -4743,8 +4926,9 @@ window.__ModuleLoader__.load({
 
       const saveText = async () => {
         if (busy || editChanged || !textDraft) return
-        const { id, prompt, title, originalTitle, originalPrompt, updatedAt } = textDraft
-        if (!prompt.trim()) {
+        const { id, title, originalTitle, originalPrompt, updatedAt } = textDraft
+        const prompt = withFiles(textDraft.prompt, textDraft.files, textDraft.fileHeading || t.fileHeading)
+        if (!textDraft.prompt.trim()) {
           setPromptInvalid(true)
           return
         }
@@ -4753,17 +4937,16 @@ window.__ModuleLoader__.load({
           showToast(t.retaskSame)
           return
         }
+        const body = JSON.stringify({
+          id, expectedUpdatedAt: updatedAt,
+          ...(prompt === originalPrompt ? {} : { prompt: prompt.trim() }),
+          ...(title === originalTitle ? {} : { title: title.trim() }),
+        })
+        if (taskTooLarge(body)) return setFormError(t.tooLarge)
         setBusy('edit')
         setFormError('')
         try {
-          const response = await requestJson('/retask', {
-            method: 'POST',
-            body: JSON.stringify({
-              id, expectedUpdatedAt: updatedAt,
-              ...(prompt === originalPrompt ? {} : { prompt: prompt.trim() }),
-              ...(title === originalTitle ? {} : { title: title.trim() }),
-            }),
-          })
+          const response = await requestJson('/retask', { method: 'POST', body })
           const result = response?.result
           if (!response?.ok || result?.code || result?.id !== id || typeof result.changed !== 'boolean') {
             recordIssue(id, result?.code || 'edit_unconfirmed')
@@ -4855,7 +5038,7 @@ window.__ModuleLoader__.load({
         setBusy('enqueue')
         setPromptInvalid(false)
         try {
-          const task = { prompt: instructions }
+          const task = { prompt: withFiles(instructions, files, t.fileHeading) }
           const name = title.trim()
           if (name) task.title = name
           if (model || localDefault) task.model = model || localDefault.model
@@ -4867,7 +5050,9 @@ window.__ModuleLoader__.load({
           // to travel with the request or the task runs in the Host default.
           if (cwd.trim() !== '') body.cwd = cwd.trim()
           if (cwd && workspaceId) body.workspaceId = workspaceId
-          const result = await requestJson('/enqueue', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify(body) })
+          const json = JSON.stringify(body)
+          if (taskTooLarge(json)) return setFormError(t.tooLarge)
+          const result = await requestJson('/enqueue', { method: 'POST', timeoutMs: 60_000, body: json })
           if (result?.result?.code === 'create_unconfirmed' || result?.result?.uncertain ||
               result?.result?.rollbackFailed?.length) {
             await verifyCreation()
@@ -4895,6 +5080,7 @@ window.__ModuleLoader__.load({
           }
           setTitle('')
           setPrompt('')
+          setFiles([])
           setModel('')
           setEffort(null)
           setPermission('')
@@ -5419,6 +5605,12 @@ window.__ModuleLoader__.load({
           t,
           title: textDraft?.title ?? title,
           prompt: textDraft?.prompt ?? prompt,
+          files: textDraft?.files ?? files, fileEntry, onFileEntry: setFileEntry,
+          onFiles: next => {
+            if (textDraft) setTextDraft(prev => ({ ...prev, files: next }))
+            else setFiles(next)
+            if (formError) setFormError('')
+          },
           model,
           permission,
           cwd, workspaceId,
@@ -5476,7 +5668,13 @@ window.__ModuleLoader__.load({
           onPickDirectory: pickDirectory,
           onCreateWorkspace: createWorkspace,
           onTogglePin: () => setPinOpen(!pinOpen),
-          onSubmit: textDraft ? saveText : submit,
+          onSubmit: () => {
+            if (fileEntry?.value?.trim() || fileEntry?.error) {
+              setFileEntry({ ...fileEntry, error: fileEntry.error || t.pathPending })
+              return
+            }
+            return textDraft ? saveText() : submit()
+          },
           onClose: closeDialog,
         }),
         h(Toast, { notice: formOpen ? null : notice }),

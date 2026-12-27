@@ -935,6 +935,209 @@ test('a prompt alone is enough, including when the optional name contains only s
   }
 })
 
+// The desktop bridge owns path resolution. The browser's input.value only
+// contains a fake path, and the queue must never receive the file's bytes.
+function mockHostPaths(t, pathFor) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, '__DSH_HOST_PATHS__')
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, '__DSH_HOST_PATHS__', original)
+    else delete globalThis.__DSH_HOST_PATHS__
+  })
+  if (pathFor) globalThis.__DSH_HOST_PATHS__ = { pathFor }
+  else delete globalThis.__DSH_HOST_PATHS__
+}
+
+const taskControl = (page, id) => nodes(page.tree).find(n => n.props.id === id)
+const setTaskField = (page, id, value) => page.act(() => taskControl(page, id).props.onChange({ target: { value } }))
+const attachmentNames = page => nodes(page.tree).map(n => n.props['aria-label'])
+  .filter(label => label?.startsWith('移除附件 ')).map(label => label.slice('移除附件 '.length))
+
+async function selectFiles(page, ...names) {
+  const picker = taskControl(page, 'vq-task-files')
+  assert.equal(picker.props.type, 'file')
+  assert.equal(picker.props.multiple, true)
+  const files = names.map(name => new File(['private contents'], name))
+  const target = { files, value: names.length ? 'C:\\fakepath\\' + names[0] : '' }
+  await page.act(() => picker.props.onChange({ target, currentTarget: target }))
+  assert.equal(target.value, '', 'picking the same file again must fire another change')
+}
+
+test('task attachments keep only distinct paths, require instructions and stay with one task', async t => {
+  mockHostPaths(t, file => 'D:\\项目 资料\\' + file.name)
+  const page = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: true, result: { scheduledCount: 1 } } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await selectFiles(page, '报告.pdf', '草稿.txt', '图 1.png')
+  await selectFiles(page, '报告.pdf')
+  await selectFiles(page) // Cancelling the picker leaves prior selections intact.
+  assert.deepEqual(attachmentNames(page), ['报告.pdf', '草稿.txt', '图 1.png'])
+  await page.act(() => clickable(page.tree, '移除附件 草稿.txt'))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.match(page.text(), /请填写任务内容/)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  const prompt = '汇总 @负责人 的意见\n保留图表'
+  await setTaskField(page, 'vq-task-prompt', prompt)
+  await setTaskField(page, 'vq-task-name', '汇总')
+  const choose = (label, value) => page.act(() => nodes(page.tree)
+    .find(n => n.type === 'select' && n.props['aria-label'] === label).props.onChange({ target: { value } }))
+  await choose('工作区', PAYLOAD.workspaces[0].path)
+  await page.act(() => clickable(page.tree, '执行身份'))
+  await choose('模型', 'workbuddy/glm-5.4')
+  await choose('权限', 'read-only')
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  const writes = page.calls.filter(c => c.method === 'POST')
+  assert.equal(writes.length, 1)
+  assert.match(writes[0].url, /\/enqueue$/)
+  const body = JSON.parse(writes[0].body)
+  const instructions = body.tasks[0].prompt
+  assert.ok(instructions.startsWith(prompt + '\n'))
+  assert.deepEqual(instructions.split('\n').filter(line => line.startsWith('@"')), [
+    '@"D:\\项目 资料\\报告.pdf"', '@"D:\\项目 资料\\图 1.png"',
+  ])
+  assert.doesNotMatch(instructions, /fakepath|草稿\.txt|private contents/)
+  assert.deepEqual(body, {
+    cwd: PAYLOAD.workspaces[0].path, workspaceId: 'ws-1',
+    tasks: [{ title: '汇总', prompt: instructions, model: 'workbuddy/glm-5.4', permission: 'read-only' }],
+  })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.deepEqual(attachmentNames(page), [])
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '')
+})
+
+test('an unconfirmed path and an oversized UTF-8 task never start a submission', async t => {
+  mockHostPaths(t)
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', '列出差异')
+  await setTaskField(page, 'vq-file-path', '"/work/项目/周 报.md"')
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  assert.match(page.text(), /请先添加文件/)
+  await page.act(() => clickable(page.tree, '添加'))
+  assert.deepEqual(attachmentNames(page), ['周 报.md'])
+  await setTaskField(page, 'vq-task-prompt', '样'.repeat(90_000))
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.match(page.text(), /任务内容和路径过长/)
+  assert.deepEqual(attachmentNames(page), ['周 报.md'])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('a mixed selection with a missing path never queues a partial set of attachments', async t => {
+  mockHostPaths(t, file => file.name === 'bad' ? '' : '/work/' + file.name)
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', 'Read both files')
+  await selectFiles(page, 'one.md', 'bad')
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.equal(attachmentNames(page).length, 0)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await selectFiles(page, 'one.md', 'two.md')
+  assert.deepEqual(attachmentNames(page), ['one.md', 'two.md'])
+  assert.doesNotMatch(page.text(), /未能获取文件路径/)
+})
+
+test('manual attachments reject fake and relative paths when there is no desktop bridge', async t => {
+  mockHostPaths(t)
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', '读取附件')
+  for (const path of ['C:\\fakepath\\草稿.pdf', 'relative/file.md']) {
+    await setTaskField(page, 'vq-file-path', path)
+    await page.act(() => clickable(page.tree, '添加'))
+    assert.deepEqual(attachmentNames(page), [])
+  }
+  await setTaskField(page, 'vq-file-path', 'E:\\输入 目录\\清单.xlsx')
+  await page.act(() => clickable(page.tree, '添加'))
+  assert.deepEqual(attachmentNames(page), ['清单.xlsx'])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const sent = page.calls.find(c => c.url.endsWith('/enqueue'))
+  const instructions = JSON.parse(sent.body).tasks[0].prompt
+  assert.ok(instructions.startsWith('读取附件\n'))
+  assert.ok(instructions.split('\n').includes('@"E:\\输入 目录\\清单.xlsx"'))
+  assert.doesNotMatch(instructions, /fakepath|relative\/file/)
+})
+
+test('missing or throwing desktop paths cannot fall back to the browser fake path', async t => {
+  mockHostPaths(t, file => {
+    if (file.name === '失败.txt') throw new Error('path unavailable')
+    return ''
+  })
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '加入任务'))
+  for (const name of ['空值.txt', '失败.txt']) {
+    await selectFiles(page, name)
+    assert.deepEqual(attachmentNames(page), [])
+  }
+  if (!taskControl(page, 'vq-file-path')) await page.act(() => clickable(page.tree, '填写路径'))
+  await setTaskField(page, 'vq-file-path', 'D:\\文档\\可读取.txt')
+  await page.act(() => clickable(page.tree, '添加'))
+  assert.deepEqual(attachmentNames(page), ['可读取.txt'])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('a queue refusal preserves both the task and its attachment for retry', async t => {
+  mockHostPaths(t, file => 'D:\\资料\\' + file.name)
+  const page = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: false, result: { code: 'queue_full' } } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await setTaskField(page, 'vq-task-prompt', '写摘要')
+  await page.act(() => clickable(page.tree, '填写路径'))
+  await setTaskField(page, 'vq-file-path', 'D:\\资料\\说明.md')
+  await page.act(() => clickable(page.tree, '添加'))
+  await selectFiles(page, '说明.md')
+  assert.deepEqual(attachmentNames(page), ['说明.md'])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await page.act(() => clickable(page.tree, '排入队列'))
+  assert.match(page.text(), /队列已排满/)
+  assert.deepEqual(attachmentNames(page), ['说明.md'])
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '写摘要')
+  await page.act(() => clickable(page.tree, '排入队列'))
+  const attempts = page.calls.filter(c => c.url.endsWith('/enqueue'))
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].body, attempts[1].body)
+  assert.ok(JSON.parse(attempts[0].body).tasks[0].prompt.split('\n').includes('@"D:\\资料\\说明.md"'))
+})
+
+test('editing attachments preserves ordinary @ references and the independent new-task draft', async t => {
+  mockHostPaths(t, file => 'D:\\资料\\' + file.name)
+  const snapshot = structuredClone(PAYLOAD)
+  const original = '对照 @负责人 的意见\n@"docs/README.md"\n@"D:\\旧版\\参考.md"'
+  const create = await mount({ respond: call => call.url.endsWith('/enqueue')
+    ? { ok: true, result: { scheduledCount: 1 } } : PAYLOAD })
+  await create.act(() => clickable(create.tree, '加入任务'))
+  await setTaskField(create, 'vq-task-prompt', original)
+  await selectFiles(create, '附件.pdf')
+  await create.act(() => clickable(create.tree, '排入队列'))
+  const stored = JSON.parse(create.calls.find(c => c.url.endsWith('/enqueue')).body).tasks[0]
+  Object.assign(snapshot.queue.items[0], { updatedAt: 'v1', prompt: stored.prompt })
+  const page = await mountList({ respond: call => call.url.endsWith('/retask')
+    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await selectFiles(page, '另一任务.txt')
+  await page.act(() => clickable(page.tree, '取消'))
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  assert.match(textOf(row()), /附件\.pdf/)
+  const edit = () => page.act(() => clickable(row(), '编辑任务'))
+  await edit()
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, original)
+  assert.deepEqual(attachmentNames(page), ['附件.pdf'])
+  await page.act(() => clickable(page.tree, '移除附件 附件.pdf'))
+  await selectFiles(page, '取消的选择.png')
+  await page.act(() => clickable(page.tree, '取消'))
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await edit()
+  assert.deepEqual(attachmentNames(page), ['附件.pdf'])
+  await page.act(() => clickable(page.tree, '移除附件 附件.pdf'))
+  await page.act(() => clickable(page.tree, '保存修改'))
+  const writes = page.calls.filter(c => c.method === 'POST')
+  assert.equal(writes.length, 1)
+  assert.match(writes[0].url, /\/retask$/)
+  assert.deepEqual(JSON.parse(writes[0].body), { id: 'schedule-1', expectedUpdatedAt: 'v1', prompt: original })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  assert.deepEqual(attachmentNames(page), ['另一任务.txt'])
+})
+
 test('the dialog leaves start and cost unknown when no slot or estimate is available', async () => {
   const queue = { ...PAYLOAD.queue, nextSlot: null, estimate: null }
   const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })

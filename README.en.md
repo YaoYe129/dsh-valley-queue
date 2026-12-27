@@ -51,9 +51,9 @@ You can also ask in chat.
 > Preview two off-peak tasks. First, read the changes from the last week and draft release notes. Second, run the existing tests and report failures with reproduction commands. Do not commit code. Wait for me to confirm the schedule before adding either task.
 
 <details>
-<summary>Task editor, workspace and execution identity</summary>
+<summary>Task files, workspace and execution identity</summary>
 
-![Task editor with an example folder and host defaults](docs/panel-form.png)
+![Add task with two sample files](docs/panel-form.png)
 
 </details>
 
@@ -83,6 +83,12 @@ Use the header swatch to choose Island, Aurora or Sunset, switch modes or change
 </details>
 
 The first response includes the queue, workspaces and off-peak hours. Spending, receipts and model choices follow without interrupting your draft. Check the last sync time in the footer or refresh from the toolbar.
+
+### Attach files to one task
+
+In **Add task** or **Edit task**, write the instructions and choose **Add files** to select one or more files. You can also choose **Enter path**, paste an absolute path and select **Add**. Hosts without a file picker show the path field directly. Use paths on the machine that runs the task.
+
+The task stores file paths only. The new session receives instructions to read the current files when it starts. Access depends on the session’s permissions and file format support. Moving or deleting a file may prevent access. Task details show the full paths. Edit a pending task to remove or replace a path. Removing an attachment leaves the original file intact.
 
 ### Model, thinking mode and workspace
 

@@ -8,7 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [1.0.0]
 
+### Added
+
+- Attach host file paths to individual tasks when creating or editing them.
+  New sessions receive file references and instructions to read them at run time.
+
 ### Fixed
+
+- Align the theme and currency controls in the palette menu.
 
 - Let the host reload a changed profile while saving the queue's default
   model. Keep the same model and reasoning defaults throughout each batch.
