@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Let the host reload a changed profile while saving the queue's default
+  model. Keep the same model and reasoning defaults throughout each batch.
+
 ## [1.0.0-preview.1] - 2026-12-27
 
 ### Changed

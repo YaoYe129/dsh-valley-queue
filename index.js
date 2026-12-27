@@ -52,10 +52,10 @@ const budgetOverrides = new WeakMap()
 const pendingWrites = new WeakMap()
 // A normal model-facing repair cannot supply a human confirmation via JSON.
 const PANEL_TIMING = Symbol('panel timing confirmation')
-function serializeWrite(ctx, operation) {
-  const previous = pendingWrites.get(ctx) ?? Promise.resolve()
+function serializeWrite(owner, operation) {
+  const previous = pendingWrites.get(owner) ?? Promise.resolve()
   const result = previous.then(operation)
-  pendingWrites.set(ctx, result.then(() => {}, () => {}))
+  pendingWrites.set(owner, result.then(() => {}, () => {}))
   return result
 }
 
@@ -1645,7 +1645,9 @@ async function handleHttp(config, tools, req, res, ctx) {
     if (path === '/api/valley-queue/model-default') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
-      const result = await serializeWrite(ctx ?? config, () => saveModelDefaults(ctx, config, body))
+      // The editor can reload this plugin and wait for disposal to park
+      // appointments. Keep model saves in order without holding the schedule.
+      const result = await serializeWrite(config, () => saveModelDefaults(ctx, config, body))
       writeJson(res, 200, { ok: result.code === undefined, result })
       return
     }
@@ -2794,6 +2796,12 @@ function registerTools(ctx, config) {
       }
 
       const prepared = []
+      // A concurrent defaults edit takes effect on the next batch, even if
+      // model catalogue lookups suspend this one between two tasks.
+      const modelDefaults = {
+        defaultModel: config.defaultModel,
+        defaultReasoningEffort: config.defaultReasoningEffort,
+      }
       let catalog
       const choices = () => (catalog ??= panelRead(readModelCatalog(ctx, true), null))
       for (const [index, task] of tasks.entries()) {
@@ -2801,7 +2809,7 @@ function registerTools(ctx, config) {
         if (prompt === '') return { code: 'invalid_input', message: `tasks[${index}].prompt must be a non-empty string` }
         if (task.workspaceId !== undefined && (typeof task.workspaceId !== 'string' || !task.workspaceId.trim() ||
             typeof task.cwd !== 'string' || !task.cwd.trim())) return { code: 'workspace_changed', taskNumber: index + 1 }
-        const selection = await taskModel(task, config, choices)
+        const selection = await taskModel(task, modelDefaults, choices)
         if (selection.code) return { ...selection, taskNumber: index + 1 }
         const { model } = selection
         const permission = (typeof task?.permission === 'string' && task.permission.trim() !== '')

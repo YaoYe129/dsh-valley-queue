@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rmdir } from 'node:fs/promises'
 import { register } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
@@ -3303,12 +3306,20 @@ test('re-pinning just the effort keeps the reservation, restores the prior effor
   assert.equal(task.status, 'paused')
 })
 
-function queueSettingsFixture(settings = {}, withEditor = true) {
+function queueSettingsFixture(settings = {}, withEditor = true, profileDir) {
   let handler, onUpdate
   const sessionController = reasoningController()
   const api = { sessionController, webServer: { register: route => { handler = route.handler } } }
   const entry = { options: { config: { windows: allDay, windowsSource: 'config', repairOnStart: false, ...settings } } }
   const { ctx } = harness({}, api)
+  const disposers = []
+  if (profileDir) {
+    api.profileContext = { dir: profileDir }
+    ctx.effect = start => {
+      const dispose = start()
+      if (typeof dispose === 'function') disposers.push(dispose)
+    }
+  }
   ctx.fiber = { entry }
   ctx.on = (event, listener) => { if (event === 'internal/update') onUpdate = listener }
   if (withEditor) api.configEditor = {
@@ -3328,8 +3339,67 @@ function queueSettingsFixture(settings = {}, withEditor = true) {
     })
     return JSON.parse(res.record.body)
   }
-  return { send, entry, api, onUpdate, sessionController }
+  async function dispose() {
+    while (disposers.length) await disposers.pop()()
+  }
+  return { send, entry, api, onUpdate, sessionController, dispose }
 }
+
+test('a profile reload can park appointments while the model editor waits for disposal', { timeout: 3000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valley-settings-'))
+  t.after(() => rmdir(dir))
+  const { send, api, dispose } = queueSettingsFixture({}, true, dir)
+  let reloaded = false
+  api.configEditor.edit = async () => {
+    // The Host reconciles disk changes before editing. An unrelated config
+    // change can replace the entry and wait for the old plugin to unload.
+    await dispose()
+    reloaded = true
+    throw new Error('Configuration entry changed during reload')
+  }
+  const save = { model: reasoner, reasoningEffort: 'max', expectedModel: '', expectedReasoningEffort: '' }
+  const response = await send('model-default', save)
+  assert.equal(reloaded, true)
+  assert.equal(response.ok, false)
+  assert.equal(response.result.code, 'defaults_save_failed')
+})
+
+test('two concurrent default edits cannot overwrite the first accepted choice', async () => {
+  const { send, entry, api } = queueSettingsFixture()
+  const edit = api.configEditor.edit
+  let writes = 0
+  api.configEditor.edit = async (...args) => {
+    writes++
+    await new Promise(resolve => setImmediate(resolve))
+    return edit(...args)
+  }
+  const save = { model: reasoner, reasoningEffort: 'max', expectedModel: '', expectedReasoningEffort: '' }
+  const replies = await Promise.all([
+    send('model-default', save),
+    send('model-default', { ...save, reasoningEffort: 'off' }),
+  ])
+  assert.equal(writes, 1)
+  assert.equal(replies.filter(r => r.ok).length, 1)
+  assert.equal(replies.find(r => !r.ok).result.code, 'defaults_changed')
+  assert.equal(entry.options.config.defaultReasoningEffort, replies.find(r => r.ok).result.reasoningEffort)
+})
+
+test('one enqueue batch keeps the same defaults through a model catalogue refresh', async () => {
+  const { send, entry, onUpdate, sessionController } = queueSettingsFixture({
+    defaultModel: reasoner, defaultReasoningEffort: 'max',
+  })
+  const catalog = sessionController.modelCatalog
+  sessionController.modelCatalog = async () => {
+    entry.options.config.defaultReasoningEffort = 'off'
+    onUpdate(entry.options.config, () => assert.fail('model edits do not restart the plugin'))
+    return catalog()
+  }
+  const result = await send('enqueue', { tasks: [{ prompt: 'first' }, { prompt: 'second' }] })
+  assert.equal(result.result.scheduledCount, 2)
+  assert.deepEqual(sessionController.models.map(m => m.reasoningEffort), ['max', 'max'])
+  await send('enqueue', { tasks: [{ prompt: 'next batch' }] })
+  assert.equal(sessionController.models.at(-1).reasoningEffort, 'off')
+})
 
 test('saving and resetting queue defaults survives reload, keeps other settings and guards concurrent edits', async () => {
   const { send, entry, sessionController, onUpdate } = queueSettingsFixture({ cwd: 'C:/repo', dailyBudgetUsd: 0 })
