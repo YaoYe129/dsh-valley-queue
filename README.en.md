@@ -43,7 +43,7 @@ The optional `dsh-cost-meter` provides pricing hours and billing data. If the pr
 
 ## Your first task
 
-1. Open **Valley Queue** to see scheduled tasks. Expand **Today’s schedule** to see the next available start, countdown, remaining capacity and spending.
+1. Open **Valley Queue** to see scheduled tasks. Expand **Today’s schedule** to see the estimated start for a new task, the countdown and today's spending. If the current off-peak window is full, the panel explains the delay when a later slot is available.
 2. Choose **Add task**. The first line becomes the title if you leave the name blank. Include the paths, constraints and acceptance criteria the new session will need. It cannot see this conversation.
 3. Verify the folder, model, thinking mode and permission. Choose **Queue task** or press `Ctrl / ⌘ + Enter` in the task instructions.
 4. Check the pending list for waiting and paused work. After delivery, expand the row and open the target session to verify the result. A delivery receipt confirms only that the host sent the task.
@@ -195,6 +195,7 @@ Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for 
 
 ## Scheduling and spending
 
+- **Staggered tasks can overlap.** New tasks take available slots in submission order within each batch. They can fill gaps between existing reservations. By default, the scheduler leaves at least one minute before the first start and five minutes between reservations. With an empty queue and enough off-peak time, three tasks submitted together at 20:00 are scheduled for 20:01, 20:06 and 20:11. Each starts independently. Keep dependent steps in one task.
 - **The margin applies at the actual transition to peak prices.** If peak pricing starts at 08:30, the default last start is 08:15. Adjacent or overlapping windows share a continuous off-peak period, with separate per-window limits. If enabled, the reminder goes out around 08:25 to confirmed running sessions that received tasks during that period. A missed reminder, unknown session state or unavailable automatic price schedule skips the message.
 - **Pricing changes.** Pausing releases a slot. Resuming tries the original start before moving later. Startup, pricing changes and bulk repair can move future reservations. Automatic moves stop in the last ten seconds. If no usable off-peak seat remains, the plugin tries to pause affected one-shots. Review the new hours before resuming. If automatic moves are disabled and a replacement is available, you have time to repair the seat manually. The plugin checks again near the original start.
 - **Clean restarts.** When the Host provides a profile directory and task versions, the plugin tries to pause waiting one-shots before unloading. A local `.dsh-valley-queue-*.json` file in the profile records only the ID, original time and paused version of each reservation. On restart the plugin restores only the unchanged reservations it parked and still manages. Manual pauses, edits, deliveries and cancellations are respected. Review paused tasks if the file is missing or unreadable.

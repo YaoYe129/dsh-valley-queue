@@ -689,10 +689,49 @@ test('plugin defaults and second-precision rules are accurate before the slow ca
 })
 
 test('a full waiting queue suppresses stale estimates from older hosts', async () => {
-  const window = { ...PAYLOAD.window, policy: { maxQueued: 1 } }
+  const window = { ...PAYLOAD.window, policy: { maxQueued: 1 }, currentValley: { ...PAYLOAD.window.currentValley, capacityRemaining: 0 } }
   const page = await mount({ respond: () => ({ ...PAYLOAD, window }) })
   await page.act(() => clickable(page.tree, '加入任务'))
   assert.equal(textOf(nodes(page.tree).find(n => n.props?.id === 'vq-dialog-sub')), '队列已排满')
+  assert.doesNotMatch(page.text(), /剩余容量|当前谷价时段已满/)
+  assert.match(textOf(component(page, 'vq-hero')), /现在加入，预计开始 —/)
+})
+
+test('only a full current window with a known later start explains deferral in both languages', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.currentValley.capacityRemaining = 0
+  data.queue.nextSlot.windowStartLocal = data.window.nextValley.startLocal
+  data.queue.nextSlot.windowEndLocal = data.window.nextValley.endsAtLocal
+  for (const [locale, add, note, time] of [
+    ['zh-CN', '加入任务', /当前谷价时段已满，预计顺延至下一可用时段/, /今天 12:00/],
+    ['en-US', 'Add task', /This off-peak window is full/, /today 12:00/],
+  ]) {
+    const page = await mount({ locale, respond: () => data })
+    await page.act(() => clickable(page.tree, add))
+    for (const section of ['vq-hero', 'vq-dialog']) {
+      const text = textOf(component(page, section))
+      assert.match(text, time)
+      assert.match(text, note)
+      assert.doesNotMatch(text, /剩余容量|Seats left/i)
+    }
+  }
+})
+
+test('a missing slot or missing capacity never implies deferral, and an unset budget leaves only the actions', async () => {
+  for (const missingSlot of [true, false]) {
+    const data = structuredClone(PAYLOAD)
+    data.window.currentValley.capacityRemaining = missingSlot ? 0 : null
+    if (missingSlot) data.queue.nextSlot = null
+    data.queue.summary.budget = null
+    data.window.policy.dailyBudgetUsd = 0
+    const page = await mount({ respond: () => data })
+    await page.act(() => clickable(page.tree, '加入任务'))
+    assert.doesNotMatch(page.text(), /剩余容量|当前谷价时段已满/)
+    assert.match(textOf(component(page, 'vq-dialog')), missingSlot ? /暂时无法预计开始时间/ : /今天 12:00/)
+    const foot = component(page, 'vq-dialog-foot')
+    assert.equal(nodes(foot).some(n => n.props.className === 'vq-left'), false)
+    assert.match(textOf(foot), /取消 排入队列/)
+  }
 })
 
 test('a write while the first snapshot is incomplete invalidates all later parts of that read', async () => {
@@ -787,7 +826,8 @@ test('renders the hero, the band, the budget and the queue', async () => {
   assert.doesNotMatch(text, /窗口开启后按排队顺序执行/, 'no redundant footer instructions')
   assert.match(text, /谷价 · 执行中/, 'the hero knows the window is open')
   assert.match(text, /00:20:00/, 'the countdown starts from the payload clock')
-  assert.match(text, /本窗口剩余容量 3 个任务/, 'the hero shows remaining seats for the open window')
+  assert.match(text, /现在加入，预计开始 今天 12:00/)
+  assert.doesNotMatch(text, /剩余容量|当前谷价时段已满/)
   assert.match(text, /当前排队/, 'the details report how many tasks are queued')
   assert.match(text, /今日价段分布 周四 · 11月19日/, 'the price band shows its local date')
 
@@ -953,8 +993,7 @@ test('the weekend view groups schedules and lists only holidays through the same
   assert.match(textOf(details), /合计 ¥0\.00 近 7 日暂无花费记录/)
   assert.match(textOf(component(page, 'vq-usage-toggle')), /近 7 日队列花费.*¥0\.00/)
   assert.match(textOf(details), /最近均花费 ¥0\.25 \/ 个/)
-  assert.match(page.text(), /本窗口剩余容量 90 个任务/)
-  assert.doesNotMatch(page.text(), /窗口容量上限|286 个任务/)
+  assert.doesNotMatch(page.text(), /剩余容量|窗口容量上限|90 个任务|286 个任务/)
   assert.equal(content.filter(node => node.props.className === 'vq-sb').length, 0)
   const days = content.filter(node => node.props.className === 'vq-day')
   assert.equal(days.length, 7)
@@ -1326,7 +1365,7 @@ test('paused tasks release room against the queue limit', async () => {
   const window = { ...PAYLOAD.window, policy: { maxQueued: 2 } }
   const queue = { ...PAYLOAD.queue, items, activeCount: 1 }
   const page = await mountList({ respond: () => ({ ...PAYLOAD, window, queue }) })
-  assert.match(page.text(), /本窗口剩余容量 1 个任务/)
+  assert.match(textOf(component(page, 'vq-hero')), /现在加入，预计开始 今天 12:00/)
   assert.match(page.text(), /当前排队 1 个任务 已暂停 1 个任务/)
   assert.match(page.text(), /未执行 2/)
 })
@@ -1432,7 +1471,8 @@ test('the add-task dialog validates, submits and toasts', async () => {
   const plan = nodes(dialog).find(node => node.props.className === 'vq-plan')
   assert.deepEqual(nodes(plan).filter(node => node.type === 'dd').map(textOf), ['今天 12:00', '≈ ¥8.64'])
   assert.doesNotMatch(textOf(dialog), /队列位置|第 \d+ 位/)
-  assert.match(textOf(dialog), /本窗口剩余容量 3 个任务 · 今日剩余 ¥14\.69/)
+  assert.doesNotMatch(textOf(dialog), /剩余容量|当前谷价时段已满/)
+  assert.equal(textOf(component(page, 'vq-left')), '今日剩余 ¥14.69')
 
   await page.act(() => clickable(page.tree, '排入队列'))
   assert.match(page.text(), /请填写任务内容/)
@@ -2557,11 +2597,12 @@ test('every empty view says the right thing', async () => {
   assert.equal(nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '清空未执行').props.disabled, true)
   assert.match(text, /峰价 · 等待中/, 'the hero follows the window state')
   assert.match(text, /距窗口开启/, 'and counts down to the next one')
-  assert.match(text, /下个窗口剩余容量 5 个任务/)
-  assert.doesNotMatch(text, /本窗口剩余容量/)
+  assert.match(text, /现在加入，预计开始 今天 12:00/)
+  assert.doesNotMatch(text, /剩余容量|当前谷价时段已满/)
 
   await page.act(() => clickable(page.tree, '加入第一个任务'))
   assert.match(page.text(), /任务名称/, 'the empty-state button opens the dialog')
+  assert.doesNotMatch(textOf(component(page, 'vq-dialog')), /剩余容量|当前谷价时段已满/)
 })
 
 test('the pending view has its own empty state', async () => {
@@ -2655,6 +2696,7 @@ test('an explicit yuan choice beats an English host', async () => {
 
 test('task editor updates the original record with a version and never submits a second task', async () => {
   const snapshot = structuredClone(PAYLOAD)
+  snapshot.window.currentValley.capacityRemaining = 0
   snapshot.queue.items[0].updatedAt = 'v1'
   const page = await mountList({ respond: call => call.url.endsWith('/retask')
     ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
@@ -2664,6 +2706,8 @@ test('task editor updates the original record with a version and never submits a
   await page.act(() => clickable(page.tree, '取消'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '编辑任务'))
+  assert.doesNotMatch(textOf(component(page, 'vq-dialog')), /当前谷价时段已满|剩余容量/)
+  assert.equal(textOf(component(page, 'vq-left')), '#1')
   assert.equal(field('name').props.value, '写周报')
   assert.equal(field('prompt').props.value, '整理本周进展')
   assert.doesNotMatch(textOf(nodes(page.tree).find(n => n.props.role === 'dialog')), /排入队列|新建工作区/)
@@ -3465,11 +3509,14 @@ test('history schedules a follow-up on the delivered session with its own files 
 
 test('the timeline inspector queues an immediate follow-up once without an identity or workspace override', async () => {
   const data = followupPayload('running')
+  data.window.currentValley.capacityRemaining = 0
   const page = await mount({ respond: call => call.method === 'POST'
     ? { ok: true, result: { mode: 'now', accepted: true } } : data })
   await page.act(() => clickable(track(page), '跑测试'))
   await page.act(() => clickable(inspect(page), '追加任务'))
+  assert.match(textOf(component(page, 'vq-dialog')), /当前谷价时段已满/)
   await page.act(() => clickable(page.tree, '立即追加'))
+  assert.doesNotMatch(textOf(component(page, 'vq-dialog')), /当前谷价时段已满|剩余容量/)
   assert.equal(taskControl(page, 'vq-task-name'), undefined)
   assert.match(page.text(), /可能产生峰价费用/)
   await setTaskField(page, 'vq-task-prompt', '继续')

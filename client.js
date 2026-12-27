@@ -144,16 +144,12 @@ window.__ModuleLoader__.load({
         noWindows: '峰价表把每个小时都算作峰价，现在没有谷价时段可排',
         lastRepair: (when, moved) => `上次重排：${when}，改了 ${moved} 个`,
 
-        statRoom: '本窗口剩余容量',
-        nextRoom: '下个窗口剩余容量',
-        availableRoom: '剩余容量',
         statQueued: '当前排队',
         statCost: '最近均花费',
         unitTask: ' 个任务',
         unitPerTask: '/ 个',
         estimateCost: (money, s = '$') => `≈ ${s}${money}`,
-        noRoom: '窗口容量与队列上限都已排满',
-        windowFull: '本窗口已排满，下一个窗口还有位置',
+        windowFull: '当前谷价时段已满，预计顺延至下一可用时段',
 
         budgetTitle: '今日预算',
         noBudget: '未设置每日预算',
@@ -617,16 +613,12 @@ window.__ModuleLoader__.load({
         noWindows: 'The peak table marks every hour as peak — there is no off-peak slot to queue into',
         lastRepair: (when, moved) => `Last repair: ${when}, moved ${moved}`,
 
-        statRoom: 'Seats left this window',
-        nextRoom: 'Seats left next window',
-        availableRoom: 'Seats left',
         statQueued: 'Queued now',
         statCost: 'Avg. recent cost',
         unitTask: '',
         unitPerTask: '/ task',
         estimateCost: (money, s = '$') => `≈ ${s}${money}`,
-        noRoom: 'Both the window and the queue are full',
-        windowFull: 'This window is full — the next one still has seats',
+        windowFull: 'This off-peak window is full. Expect a later off-peak start.',
 
         budgetTitle: "Today's budget",
         noBudget: 'No daily budget set',
@@ -1862,7 +1854,7 @@ window.__ModuleLoader__.load({
 .vq-dialog-foot{display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:15px var(--pad);
   border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel-hi) 45%,var(--panel))}
 .vq-dialog-foot .vq-left{font-size:11.5px;color:var(--ink-3);line-height:1.55;overflow-wrap:anywhere}
-.vq-dialog-foot .vq-right{display:flex;align-items:center;gap:6px;flex:none}
+.vq-dialog-foot .vq-right{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
 .vq-dialog-foot .vq-btn--primary{min-height:38px;gap:9px}
 .vq-dialog-foot .vq-btn--primary svg{transition:transform .22s var(--ease)}
 .vq-dialog-foot .vq-btn--primary:hover svg{animation:none;transform:translateX(2px)}
@@ -1996,7 +1988,7 @@ window.__ModuleLoader__.load({
   .vq-h1{font-size:16px;gap:4px}
   .vq-mark{width:20px;height:20px}
   .vq-actions .vq-btn--primary{padding-inline:7px}
-  .vq-actions .vq-btn--primary svg,.vq-stat-unit{display:none}
+  .vq-actions .vq-btn--primary svg{display:none}
   .vq-stat{padding-inline:9px}
   .vq-trow{gap:5px}
   .vq-trow > .vq-row-actions .vq-link:has(svg){padding:0 6px}
@@ -2024,7 +2016,6 @@ window.__ModuleLoader__.load({
   .vq-pin-toggle .vq-choice-chevron{grid-column:3;grid-row:1/3}
   .vq-pin-toggle .vq-selection{grid-column:2;text-align:left}
   .vq-dialog-foot{padding-block:12px;flex-wrap:wrap;gap:7px}
-  .vq-dialog-foot .vq-right{margin-left:auto}
 }
 @media(min-width:541px) and (max-height:760px){
   .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-dialog-body{padding-block:12px;gap:10px}
@@ -5729,7 +5720,7 @@ window.__ModuleLoader__.load({
     }
 
     function WindowHero(props) {
-      const { t, info, room, roomLabel, nextSlotWhen, nowMs, syncedMs } = props
+      const { t, info, nextSlotText, deferredStart, nowMs, syncedMs } = props
       const now = parseLocal(info?.nowLocal)
       const current = info?.currentValley ?? null
       const next = info?.nextValley ?? null
@@ -5773,7 +5764,6 @@ window.__ModuleLoader__.load({
       const range = isFullDay(start, end) ? t.fullDay : start && end
         ? clockText(start) + ' – ' + clockText(end)
         : start ? clockText(start) : inside ? t.opened : '—'
-      const nextTime = slotText(t, nextSlotWhen, info?.nowLocal)
       const countdown = remainMs === null ? '--:--:--' : countdownText(remainMs)
       const zone = info?.timeZone === 'Asia/Shanghai' ? t.localZone : info?.timeZone
       const day = start && now && dayNumber(start) !== dayNumber(now)
@@ -5806,9 +5796,8 @@ window.__ModuleLoader__.load({
             h('span', { className: 'vq-countdown' }, inside ? t.remaining : t.toStart, ' ', h('span', { className: 'vq-num' }, countdown))),
           h('div', { className: 'vq-stat' },
             h('span', { className: 'vq-stat-title' }, t.slotLabel),
-            h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextTime || '—'),
-            h('span', null, roomLabel, ' ', room === null ? '—' : String(room),
-              h('span', { className: 'vq-stat-unit' }, t.unitTask))),
+            h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextSlotText || '—'),
+            deferredStart && h('span', null, t.windowFull)),
           props.budgetCard))
     }
 
@@ -7328,6 +7317,7 @@ window.__ModuleLoader__.load({
               }, mode === 'now' ? t.followupNow : t.followupValley))) : null,
             immediate || (followup && !props.nextSlotText) ? h('p', { className: 'vq-follow-note' },
               immediate ? t.followupPrice : props.queueFull ? t.errors.queue_full : t.nextSlotLineNone) : null,
+            props.deferredStart && !editing && !immediate && h('p', { className: 'vq-follow-note' }, t.windowFull),
             h('div', { className: 'vq-composer' },
               immediate ? null : h(Field, {
                 label: h('span', { className: 'vq-editor-label' }, t.nameLabel,
@@ -7459,7 +7449,7 @@ window.__ModuleLoader__.load({
               h(LinkButton, { onClick: () => props.onResolve(false), disabled: props.busy }, t.verifyAbsent),
               h(LinkButton, { onClick: () => props.onResolve(true), disabled: props.busy }, t.verifySent)) : null)) : null,
           h('div', { className: 'vq-dialog-foot' },
-            h('span', { className: 'vq-left' }, props.roomText),
+            props.footerText && h('span', { className: 'vq-left' }, props.footerText),
             props.discarding ? h('span', { className: 'vq-right', key: 'discard' },
               h(Button, { variant: 'ghost', onClick: props.onDiscard }, t.discardDraft),
               h(Button, { variant: 'primary', autoFocus: true, onClick: props.onKeep }, t.keepEditing)) :
@@ -9076,11 +9066,8 @@ window.__ModuleLoader__.load({
       const policy = info?.policy ?? node?.policy ?? null
       const budgetUnavailable = !payload?.pendingCosts && policy?.dailyBudgetUsd > 0 && hostNumber(budget?.spentTodayUsd) === null
       const maxQueued = Number(policy?.maxQueued) || 0
-      const queueRoom = maxQueued > 0 ? Math.max(0, maxQueued - activeCount) : Number.POSITIVE_INFINITY
+      const queueFull = maxQueued > 0 && activeCount >= maxQueued
       const currentWindow = info?.insideValley ?? Boolean(info?.currentValley)
-      const roomLabel = currentWindow ? t.statRoom : info?.nextValley ? t.nextRoom : t.availableRoom
-      const windowRoom = currentWindow ? info?.currentValley?.capacityRemaining : info?.nextValley?.capacity
-      const room = info === null ? null : Math.max(0, Math.min(hostNumber(windowRoom) ?? 0, queueRoom))
       const curSymbol = moneySymbol(currency)
 
       // The Host measures this from the last few real runs and sends null when
@@ -9088,10 +9075,10 @@ window.__ModuleLoader__.load({
       const measuredCost = Number(node?.estimate?.costUsd)
       const perTask = Number.isFinite(measuredCost) && measuredCost > 0 ? measuredCost : null
       const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(budgetMoney(budget.remainingUsd, currency)) : ''
-      const roomText = [room === null ? '' : roomLabel + ' ' + room + t.unitTask, remainingMoney].filter(Boolean).join(' · ')
-      const nextSlot = queueRoom > 0 ? node?.nextSlot ?? null : null
+      const nextSlot = queueFull ? null : node?.nextSlot ?? null
       const nextSlotWhen = nextSlot?.atLocal ?? nextSlot?.scheduledAtLocal ?? ''
       const nextSlotText = slotText(t, nextSlotWhen, info?.nowLocal)
+      const deferredStart = currentWindow && info?.currentValley?.capacityRemaining === 0 && Boolean(nextSlotText)
 
       const nowLocal = info?.nowLocal ?? ''
       const nowParts = parseLocal(nowLocal)
@@ -9236,7 +9223,7 @@ window.__ModuleLoader__.load({
           message,
           payload ? h(QueueSummary, {
             backdrop,
-            t, info, room, roomLabel, nowMs: displayNow, syncedMs, nextSlotWhen, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
+            t, info, nextSlotText, deferredStart, nowMs: displayNow, syncedMs, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
             items, activeCount, pausedCount: liveItems.length - activeCount, perTask,
             pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable, estimate: node?.estimate,
             onRefresh: refresh, onToast: showToast, curSymbol, currency, requestJson, readOnly: checking,
@@ -9369,7 +9356,7 @@ window.__ModuleLoader__.load({
           pinOpen,
           pendingChoices: payload?.pendingChoices,
           promptInvalid,
-          roomText: followup ? remainingMoney : textDraft ? shortTaskId(textDraft.id) : roomText,
+          footerText: textDraft && !followup ? shortTaskId(textDraft.id) : remainingMoney,
           feedback: checkCreation ? { tone: 'error', text: followup ? t.errors.followup_uncertain : t.errors.create_unconfirmed }
             : followupChanged ? { tone: 'error', text: fetchError ? t.syncFailed : t.errors.followup_changed }
             : editChanged ? { tone: 'error', text: t.editChanged } : formError || ((!textDraft || followup) && budgetUnavailable)
@@ -9377,7 +9364,7 @@ window.__ModuleLoader__.load({
             : notice,
           onEdit: () => { if (formError) setFormError('') },
           nextSlotText: textDraft && !followup ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
-          queueFull: queueRoom === 0,
+          queueFull, deferredStart,
           estimatePerTask: perTask === null ? '' : t.estimateCost(money(perTask, currency), curSymbol),
           modelOptions,
           permissionOptions,

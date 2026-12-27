@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Planned for 1.0.1. Remove remaining capacity counts from Today's schedule
+  and the task dialog. Explain a later start only when the current off-peak
+  window is full and the scheduler has found another slot. Scheduling rules
+  and queue limits are unchanged.
+
 ## [1.0.0]
 
 ### Added
