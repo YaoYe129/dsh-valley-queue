@@ -500,8 +500,12 @@ export async function applyTaskPin(ctx, sessionId, options) {
 function workspacePathKey(path) {
   if (typeof path !== 'string') return ''
   const windows = /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(path)
-  return windows ? path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    : path.replace(/\/+$/, '') || path
+  const normalized = windows ? path.replaceAll('\\', '/').toLowerCase() : path
+  // Trim only the trailing run, in a single pass. Preserve filesystem roots.
+  const rootLength = normalized.startsWith('//') ? 2 : windows ? 3 : 1
+  let end = normalized.length
+  while (end > rootLength && normalized[end - 1] === '/') end--
+  return normalized.slice(0, end)
 }
 
 // In 0.4 a workspace identifies its default environment. The Host owns the

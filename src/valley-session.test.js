@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   applyTaskPin, averageTaskCost, deliveredSessionIds, flattenCatalog, modelLabel, parseModelRef,
-  prepareTaskSession, readModelCatalog, readPermissionCatalog, readSessionTraces, receiptFor,
+  prepareTaskSession, readModelCatalog, readPermissionCatalog, readSessionTraces, receiptFor, resolveTaskWorkspace,
 } from './valley-session.js'
 
 /**
@@ -513,4 +513,19 @@ test('a pin the Host refuses still leaves a usable Session', async () => {
   assert.equal(prepared.sessionId, 's9', 'the task text is still worth running on the Host defaults')
   assert.equal(prepared.appliedModel, false)
   assert.deepEqual(prepared.notes, ['this Host cannot pin a model to a Session'])
+})
+
+test('workspace identity preserves roots, Windows shares and case-sensitive POSIX directories', async () => {
+  for (const [path, spelling, different] of [
+    ['/', '/', '/workspace'],
+    ['D:\\', 'd:////', 'D:'],
+    ['D:\\Work\\Docs', 'd:/WORK/docs///', 'D:\\Work\\Other'],
+    ['\\\\server\\share\\Team\\', '//SERVER/share/team//', '//server/other/team'],
+    ['/Home/Example/', '/Home/Example///', '/home/example'],
+  ]) {
+    const record = { id: 'selected', path }
+    const ctx = ctxWith({ workspaceRegistry: { get: () => record } })
+    assert.equal((await resolveTaskWorkspace(ctx, spelling, record.id)).path, path)
+    await assert.rejects(resolveTaskWorkspace(ctx, different, record.id), /workspace changed/)
+  }
 })
