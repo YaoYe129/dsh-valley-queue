@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.15.0'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=0.15.1'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -112,6 +112,7 @@ window.__ModuleLoader__.load({
         holidaySlot: '节假日全天谷价',
         changedSeats: count => `价表变动影响了 ${count} 个预约`,
         unchangedSeat: '原时间保留，请核对',
+        pausedSeat: '已暂停，请核对后恢复',
         sourceConfig: '使用插件配置',
         sourceUnavailable: '峰价表不可用，暂用插件配置',
         noWindows: '峰价表把每个小时都算作峰价，现在没有谷价时段可排',
@@ -399,6 +400,7 @@ window.__ModuleLoader__.load({
           'directory-picker-unavailable': '这个宿主打不开目录选择器',
           'directory-pick-failed': '没能选择目录',
           schedule_failed: '宿主未能保存定时任务',
+          create_unconfirmed: '任务可能已排入。请关闭弹窗，核对队列和宿主定时任务，确认没有预约后再提交。',
           edit_conflict: '任务已发生变化，请刷新后重试',
           quote_changed: '确认已过期，或价格、预算有变化。请重新核对后再执行。',
           start_collision: '与其他任务的启动间隔过短，已保留原预约。',
@@ -509,6 +511,7 @@ window.__ModuleLoader__.load({
         holidaySlot: 'All-day off-peak holiday',
         changedSeats: count => `Pricing changes affected ${count} scheduled task(s)`,
         unchangedSeat: 'Kept at original time, review needed',
+        pausedSeat: 'Paused, review before resuming',
         sourceConfig: 'from plugin config',
         sourceUnavailable: 'peak table unavailable, using plugin config',
         noWindows: 'The peak table marks every hour as peak — there is no off-peak slot to queue into',
@@ -788,6 +791,7 @@ window.__ModuleLoader__.load({
           'directory-picker-unavailable': 'This host cannot open a folder chooser',
           'directory-pick-failed': 'Could not pick a folder',
           schedule_failed: 'The host could not save the scheduled task',
+          create_unconfirmed: 'This task may already be scheduled. Close the dialog and check the queue and Host schedule before trying again.',
           edit_conflict: 'The task changed. Refresh it before retrying.',
           edit_unconfirmed: 'The update could not be confirmed. Check the task before trying again.',
           quote_changed: 'The confirmation expired or pricing or budget changed. Review the task again.',
@@ -1896,7 +1900,7 @@ window.__ModuleLoader__.load({
           return h('li', { key: row.id },
             h('strong', null, task.editTitle || labelOf(task.title) || shortTaskId(row.id)),
             h('span', { className: row.toLocal ? 'vq-mono' : 'vq-warning' },
-              time(row.fromLocal), row.toLocal ? ' → ' + time(row.toLocal) : ' · ' + t.unchangedSeat))
+              time(row.fromLocal), row.toLocal ? ' → ' + time(row.toLocal) : ' · ' + (row.paused ? t.pausedSeat : t.unchangedSeat)))
         })))
     }
 
@@ -3059,7 +3063,7 @@ window.__ModuleLoader__.load({
     }
 
     const REPORT_CODES = new Set([
-      'edit_conflict', 'edit_unconfirmed', 'schedule_failed', 'pin_failed', 'identity_unconfirmed',
+      'edit_conflict', 'edit_unconfirmed', 'schedule_failed', 'create_unconfirmed', 'pin_failed', 'identity_unconfirmed',
       'start_collision', 'quote_changed', 'budget_day_change', 'confirmation_required',
       'verify_delivery', 'history_uncertain', 'pricing_changed', 'budget_unavailable', 'budget_exceeded',
       'queue_full', 'capacity_exceeded', 'no_valley_window', 'not_found', 'invalid_input', 'request_failed',
@@ -3908,6 +3912,8 @@ window.__ModuleLoader__.load({
       const [fetchError, setFetchError] = useState('')
       const [notice, setNotice] = useState(null)
       const [formError, setFormError] = useState('')
+      const [checkCreation, setCheckCreation] = useState(false)
+      const submitting = useRef(false)
       const showToast = (text, tone = 'ok') => setNotice({ text, tone })
       const [busy, setBusy] = useState('')
       const [spinning, setSpinning] = useState(false)
@@ -4223,6 +4229,8 @@ window.__ModuleLoader__.load({
       }
 
       const openForm = (event, item) => {
+        if (submitting.current) return
+        setCheckCreation(false)
         formPricing.current = info?.pricingKey
         setTextDraft(item ? {
           id: item.id, title: item.editTitle ?? labelOf(item.title), prompt: item.prompt ?? '',
@@ -4330,8 +4338,14 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const verifyCreation = async () => {
+        setCheckCreation(true)
+        setNotice({ tone: 'error', text: t.errors.create_unconfirmed })
+        await refresh({ manual: true })
+      }
+
       const submit = async () => {
-        if (busy) return
+        if (busy || checkCreation || submitting.current) return
         setFormError('')
         const instructions = prompt.trim()
         if (!instructions) {
@@ -4343,6 +4357,7 @@ window.__ModuleLoader__.load({
           setFormError(t.errors.pricing_changed)
           return
         }
+        submitting.current = true
         setBusy('enqueue')
         setPromptInvalid(false)
         try {
@@ -4358,7 +4373,12 @@ window.__ModuleLoader__.load({
           // to travel with the request or the task runs in the Host default.
           if (cwd.trim() !== '') body.cwd = cwd.trim()
           if (cwd && workspaceId) body.workspaceId = workspaceId
-          const result = await requestJson('/enqueue', { method: 'POST', body: JSON.stringify(body) })
+          const result = await requestJson('/enqueue', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify(body) })
+          if (result?.result?.code === 'create_unconfirmed' || result?.result?.uncertain ||
+              result?.result?.rollbackFailed?.length) {
+            await verifyCreation()
+            return
+          }
           if (result?.result?.code) {
             setFormError(describeFailure(t, result.result.code))
             if (result.result.code === 'pricing_changed') {
@@ -4368,6 +4388,10 @@ window.__ModuleLoader__.load({
             return
           }
           const first = result?.result?.scheduled?.[0] ?? null
+          if (!result?.ok || (!first && !(result?.result?.scheduledCount > 0))) {
+            await verifyCreation()
+            return
+          }
           const when = first?.scheduledAtLocal ? slotText(t, first.scheduledAtLocal, info?.nowLocal) : ''
           const partial = Number(result?.result?.unscheduledCount ?? result?.result?.shortfall) || 0
           if (partial > 0) {
@@ -4393,8 +4417,13 @@ window.__ModuleLoader__.load({
           setTab('all')
           await refresh({ manual: true })
         } catch (failure) {
-          setFormError(describeFailure(t, failure?.code, t.actionFailed))
+          if (failure?.status >= 400 && failure.status < 500 && failure.status !== 408) {
+            setFormError(describeFailure(t, failure?.code, t.actionFailed))
+          } else {
+            await verifyCreation()
+          }
         } finally {
+          submitting.current = false
           setBusy('')
         }
       }
@@ -4756,7 +4785,7 @@ window.__ModuleLoader__.load({
         editingItem.lastDelivery || editingItem.delivery || editingItem.executionActive ||
         (editingItem.updatedAt ?? null) !== textDraft.updatedAt))
       const closeDialog = () => {
-        if (busy === 'edit') return
+        if (busy === 'edit' || submitting.current) return
         setTextDraft(null)
         setFormError('')
         setFormOpen(false)
@@ -4930,7 +4959,7 @@ window.__ModuleLoader__.load({
           open: formOpen,
           editing: textDraft,
           info, holiday: nextSlot?.holiday,
-          locked: editChanged,
+          locked: editChanged || checkCreation,
           t,
           title: textDraft?.title ?? title,
           prompt: textDraft?.prompt ?? prompt,
@@ -4951,7 +4980,8 @@ window.__ModuleLoader__.load({
           pendingChoices: payload?.pendingChoices,
           promptInvalid,
           roomText: textDraft ? shortTaskId(textDraft.id) : roomText,
-          feedback: editChanged ? { tone: 'error', text: t.editChanged } : formError || (!textDraft && budgetUnavailable)
+          feedback: checkCreation ? { tone: 'error', text: t.errors.create_unconfirmed }
+            : editChanged ? { tone: 'error', text: t.editChanged } : formError || (!textDraft && budgetUnavailable)
             ? { tone: 'error', text: formError || t.errors.budget_unavailable }
             : notice,
           onEdit: () => { if (formError) setFormError('') },

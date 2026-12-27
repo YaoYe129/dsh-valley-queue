@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-27
+
+### Fixed
+
+- Pause invalid one-time appointments when a price change leaves no usable
+  off-peak slot. Coalesce overlapping price checks and recheck near delivery.
+- On a clean shutdown, park versioned appointments in the Host. Restore only
+  unchanged reservations with matching local markers. Keep missed windows
+  paused and preserve manual pauses, cancellations and edits.
+- Report uncertain writes separately from tasks known to be unscheduled.
+  Keep the panel draft and prevent another submit until the user reviews it.
+- Protect batch rollback with the original reservation and Host version.
+- Publish standard JSON Schema for all 11 tools, including workspace and
+  thinking-mode fields and required fields on nested tasks.
+
 ## [0.15.0] - 2026-12-27
 
 ### Added
@@ -154,7 +169,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1
 [0.15.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0
 [0.14.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.14.1
 [0.13.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.13.0

@@ -2,12 +2,13 @@
  * Valley queue — arm user-approved tasks as durable Host scheduled tasks that
  * fire at the next off-peak model-price window, each in a fresh Session.
  *
- * The plugin owns no daemon, queue file, or timer: every queued task becomes a
+ * The plugin owns no daemon or separate queue. Every scheduled task becomes a
  * one-shot `at` task in `ctx.schedule`, so it survives a Host restart and shows
  * up in the built-in Automation tasks page. The task title carries the
  * configured prefix so `valley_queue` can list the queue without extra state.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { readRestarts, restartFile, samePause, waitingOnce, writeRestarts } from './src/valley-restart.js'
 import {
   clockText, continuousValleyEnd, formatLocal, nextValleyStart, normalizeWindows, startOfLocalDay, valleyState,
 } from './src/valley-window.js'
@@ -21,19 +22,16 @@ import {
   readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace, workspaceDetails,
 } from './src/valley-session.js'
 
-/**
- * Local stand-in for `@deepseek-ai/dsh-tools`'s `defineTool`.
- *
- * A bundle installed with `link:` into the profile is imported from its real
- * workspace path, so a bare `@deepseek-ai/*` import cannot resolve there (the
- * package has no node_modules chain to the Host install). `defineTool` is an
- * identity helper for its definition shape, so the definition is written
- * directly and the tool registry normalizes it exactly as before.
- * @param {object} definition - Tool definition in the registry's own shape.
- * @returns {object} The same definition.
- */
-function defineTool(definition) {
-  return definition
+// Linked bundles cannot import the Host's node_modules. The registry accepts
+// JSON Schema as-is, including for the generated run_code parameter types.
+function defineTool({ parameters, required = [], ...definition }) {
+  return {
+    ...definition,
+    parameters: {
+      type: 'object', properties: parameters, additionalProperties: false,
+      ...(required.length ? { required } : {}),
+    },
+  }
 }
 
 export const name = 'valley-queue'
@@ -590,25 +588,34 @@ function startConfigRefresh(ctx, target, base, options = {}) {
   let signature = null
   // One derivation at a time: a slow price-sheet read must not let the next tick
   // start a parallel sweep over the same queue.
-  let inFlight = false
+  let inFlight = null
+  let again = false
   let disposed = false
   const isActive = () => !disposed
-  const sync = async () => {
-    if (disposed || inFlight) return
-    inFlight = true
-    try {
-      await refreshConfig(ctx, target, base)
-      if (disposed) return
-      const next = windowSignature(target)
-      const initial = signature === null
-      const changed = !initial && next !== signature
-      signature = next
-      await options.onRefresh?.({ initial, changed, isActive })
-    } catch (error) {
-      debugReminder('window check failed', String(error))
-    } finally {
-      inFlight = false
+  const run = async () => {
+    do {
+      again = false
+      try {
+        await refreshConfig(ctx, target, base)
+        if (disposed) return
+        const next = windowSignature(target)
+        const initial = signature === null
+        const changed = !initial && next !== signature
+        await options.onRefresh?.({ initial, changed, isActive })
+        signature = next
+      } catch (error) {
+        debugReminder('window check failed', String(error))
+      }
+    } while (again && !disposed)
+  }
+  const sync = () => {
+    if (disposed) return
+    if (inFlight) {
+      again = true
+      return inFlight
     }
+    inFlight = run().finally(() => { inFlight = null })
+    return inFlight
   }
   const ready = sync()
   if (options.manual !== true) {
@@ -1098,6 +1105,171 @@ async function remindWindowEnd(ctx, config, queued, endMs, sent, now, isActive) 
   }
 }
 
+// Keep a manual early start separate from a reservation invalidated by a
+// price change. The permission expires with that exact, short-lived seat.
+const earlyStarts = new WeakMap()
+function allowedEarlyStart(config, task, now) {
+  const starts = earlyStarts.get(config)
+  if (!starts) return false
+  const at = Date.parse(task.scheduledAt)
+  for (const [id, when] of starts) if (when + ADVANCE_DELAY_MS < now) starts.delete(id)
+  return starts.get(task.id) === at && now >= at - ADVANCE_DELAY_MS
+}
+
+function coversStart(config, at, now) {
+  if (now - at > 86_400_000) return false
+  const start = now - at > ADVANCE_DELAY_MS ? now : at
+  const through = Math.max(now + 1, start + Math.max(1, config.minWindowRemainingSeconds * 1000))
+  const end = continuousValleyEnd(at, through, config.windows, config.timeZone)
+  return end !== null && end >= through
+}
+
+// Never pause a running task or replace a newer user edit. A failed move is
+// not a reason to let the old appointment fire at a now-invalid price.
+async function pauseUnsafe(ctx, config, tasks, report, now, isActive, manualRepair) {
+  const moved = new Set(report?.moved.map(entry => entry.id))
+  const paused = new Set()
+  let retry = false
+  for (const task of tasks) {
+    if (!isActive()) break
+    if (!waitingOnce(task) || moved.has(task.id)) continue
+    const time = now()
+    const at = Date.parse(task.scheduledAt)
+    if (allowedEarlyStart(config, task, time) || coversStart(config, at, time)) continue
+    // Users who disabled automatic moves can still repair a future seat by
+    // hand. Only defer a pause if there is somewhere to move and time to act.
+    if (manualRepair && at - time > 2 * WINDOWS_REFRESH_MS && config.windows.length &&
+        planResume({ ...config, nowMs: time, claimed: [], tasks: [task] }).placed.length) {
+      retry = true
+      continue
+    }
+    try {
+      const current = await matchingReservation(ctx, task)
+      if (!current || !waitingOnce(current) || !isActive()) continue
+      if (await setActive(ctx, current, { active: false }) === null) paused.add(task.id)
+      else retry = true
+    } catch {
+      retry = true
+    }
+  }
+  return { paused, retry }
+}
+
+// The Host may wake its own timer before the next minute poll. Keep one
+// earlier, unref'ed timer and only id/version/time in memory. On a late wake
+// submit every invalid pause to the Host FIFO before awaiting any I/O.
+function watchDeadlines(ctx, config) {
+  if (typeof ctx.on !== 'function') return
+  let stopped = false
+  let refreshTimer, alarm
+  let generation = 0
+  let records = []
+  const arm = () => {
+    clearTimeout(alarm)
+    if (stopped || records.length === 0) return
+    const time = Date.now()
+    const next = records[0].at
+    const lead = next - time
+    const before = lead > 5000 ? 5000 : lead > 100 ? 100 : lead > 2 ? 2 : 0
+    alarm = setTimeout(() => {
+      if (stopped) return
+      const now = Date.now()
+      const due = records.filter(row => row.at <= now + 5000)
+      const check = policy => {
+        for (const row of due) {
+          if (stopped || allowedEarlyStart(config, row, now) || coversStart(policy, row.at, now)) continue
+          setActive(ctx, row, { active: false }).catch(() => debugReminder('deadline pause failed', row.id))
+        }
+      }
+      // A slow price read must never hold up the late-wake check.
+      check(config)
+      if (before === 5000 && next > now && config.windowsSource === 'costMeter') {
+        const current = generation
+        deriveConfig(ctx, config.staticBase).then(policy => {
+          if (current === generation && policy.peakSource === 'costMeter' && next > Date.now() &&
+              windowSignature(policy) !== windowSignature(config)) check(policy)
+        }).catch(() => {})
+      }
+      records = records.filter(row => row.at > now)
+      arm()
+    }, Math.max(0, Math.min(lead - before, 2_147_483_647)))
+    alarm.unref?.()
+  }
+  const update = () => {
+    if (stopped || refreshTimer !== undefined) return
+    refreshTimer = setTimeout(async () => {
+      refreshTimer = undefined
+      const current = ++generation
+      try {
+        const tasks = await readQueue(ctx, config)
+        if (stopped || current !== generation) return
+        records = tasks.filter(waitingOnce).map(({ id, updatedAt, scheduledAt }) =>
+          ({ id, updatedAt, scheduledAt, at: Date.parse(scheduledAt) })).sort((a, b) => a.at - b.at)
+        arm()
+      } catch {
+        debugReminder('deadline list unavailable')
+      }
+    }, 25)
+    refreshTimer.unref?.()
+  }
+  ctx.on('schedule/changed', update)
+  ctx.effect(() => {
+    update()
+    return () => {
+      stopped = true
+      clearTimeout(refreshTimer)
+      clearTimeout(alarm)
+    }
+  })
+}
+
+// The Host can run overdue active entries before apply() on the next boot.
+// Only a completed, versioned pause grants permission to re-arm that entry.
+async function parkForRestart(ctx, config, file) {
+  const queue = await readQueue(ctx, config)
+  const tasks = queue.filter(waitingOnce).map(pinSnapshot)
+  // On a rapid reload an earlier restore may still be pending.
+  const prior = await readRestarts(file).catch(() => [])
+  const current = new Map(queue.map(task => [task.id, task]))
+  const markers = prior.filter(marker => samePause(current.get(marker.id), marker))
+  for (const task of tasks) {
+    try {
+      const result = await ctx.schedule.edit(editRequest(task, { active: false }))
+      if (result?.code || result?.id !== task.id || result.status !== 'paused' ||
+          result.scheduledAt !== task.scheduledAt || !result.updatedAt || result.updatedAt === task.updatedAt ||
+          result.lastDelivery || result.executionActive || Date.parse(task.scheduledAt) <= Date.now()) continue
+      markers.push({ id: task.id, scheduledAt: task.scheduledAt, updatedAt: result.updatedAt })
+    } catch {
+      debugReminder('could not park reservation', task.id)
+    }
+  }
+  if (markers.length) await writeRestarts(file, markers)
+}
+
+async function restoreAfterRestart(ctx, config, file, isActive) {
+  const markers = await readRestarts(file)
+  if (!markers.length || !isActive()) return
+  const expected = new Map(markers.map(marker => [marker.id, marker]))
+  const tasks = (await readQueue(ctx, config)).filter(task => samePause(task, expected.get(task.id)))
+  // Reserve valid future times first. A missed seat may be replanned only
+  // within the very same continuous off-peak window and with empty history.
+  const time = Date.now()
+  const order = task => {
+    const at = Date.parse(task.scheduledAt)
+    return at <= time ? 2 : coversStart(config, at, time) ? 0 : 1
+  }
+  tasks.sort((a, b) => order(a) - order(b) || Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))
+  if (tasks.length && isActive()) {
+    await resumeTasks(ctx, config, tasks.map(task => task.id), { expected, isActive })
+  }
+  if (!isActive()) return
+  // With startup repair disabled, keep untouched future reservations eligible
+  // for a later, explicitly re-enabled repair. Never retain missed entries.
+  const pending = config.repairOnStart ? [] : tasks.filter(task => Date.parse(task.scheduledAt) > Date.now())
+    .map(task => expected.get(task.id))
+  await writeRestarts(file, pending)
+}
+
 /**
  * Run on the price refresh clock, after applying the latest hours. Queue repair
  * is independent of the optional message. Late loads never replay a notice.
@@ -1106,19 +1278,14 @@ function createWindowMonitor(ctx, config, now = Date.now) {
   const startedAt = now()
   const notices = new Map()
   let expectedEnd = null
+  let previous = startedAt
+  let retry = false
   return async ({ initial = false, changed = false, isActive = () => true } = {}) => {
     const time = now()
+    const delayed = time - previous > WINDOWS_REFRESH_MS * 1.25 || time < previous
+    previous = time
     for (const end of notices.keys()) if (end <= time) notices.delete(end)
     const { windows, timeZone } = config
-    if (!windows.length) {
-      expectedEnd = null
-      if (changed) await serializeWrite(ctx, async () => {
-        if (!isActive()) return
-        const tasks = await readQueue(ctx, config)
-        if (isActive()) notePriceChange(config, tasks, null, time)
-      })
-      return
-    }
     const margin = Math.round(config.minWindowRemainingSeconds * 1000)
     // Look one poll ahead so a task just inside the margin can be moved in time.
     // No single daily or cross-midnight rule spans more than two local days.
@@ -1128,13 +1295,15 @@ function createWindowMonitor(ctx, config, now = Date.now) {
     const crossed = expectedEnd !== null && expectedEnd <= time && !valleyState(expectedEnd, windows, timeZone)
     const protectTail = closing && end - time <= margin + WINDOWS_REFRESH_MS
     const dueEnd = crossed ? expectedEnd : (protectTail ? end : null)
-    const sweep = (initial && config.repairOnStart) || (changed && config.repairOnWindowChange)
+    const sweep = windows.length && ((initial && config.repairOnStart) || (changed && config.repairOnWindowChange))
+    const protect = changed || delayed || retry || crossed || (initial && (config.repairOnStart || !windows.length))
     const notify = config.windowEndReminder && closing && config.peakSource !== 'unavailable'
       && startedAt <= end - REMINDER_LEAD_MS && reminderDue(end, time)
-    if (sweep || dueEnd !== null || notify || changed) {
+    if (sweep || dueEnd !== null || notify || protect) {
       const queued = await serializeWrite(ctx, async () => {
         if (!isActive()) return null
-        const tasks = await readQueue(ctx, config)
+        retry = protect
+        const tasks = (await readQueue(ctx, config)).map(pinSnapshot)
         if (!isActive()) return null
         let report = null
         if (sweep || dueEnd !== null) {
@@ -1143,7 +1312,17 @@ function createWindowMonitor(ctx, config, now = Date.now) {
           })
           noteRepair(config, report)
         }
-        if (changed && isActive()) notePriceChange(config, tasks, report, time)
+        if (isActive() && (protect || report?.rejected.length)) {
+          const safety = await pauseUnsafe(ctx, config, tasks, report, now, isActive,
+            !config.repairOnWindowChange && !sweep)
+          retry = safety.retry
+          if (changed && isActive()) notePriceChange(config, tasks, report, time, safety.paused)
+          else if (safety.paused.size && isActive()) {
+            for (const row of config.lastPriceChange?.changes ?? []) {
+              if (safety.paused.has(row.id) && !row.toLocal) row.paused = true
+            }
+          }
+        }
         return tasks
       })
       if (!queued) return
@@ -1792,7 +1971,7 @@ async function pauseTasks(ctx, config, ids) {
  * @returns {Promise<{changed: string[], skipped: Array<{id: unknown, reason: string}>,
  *   moved: Array<{id: string, from: string | null, to: string, toLocal: string}>}>} Per-id outcome and moved seats.
  */
-async function resumeTasks(ctx, config, ids) {
+async function resumeTasks(ctx, config, ids, restart = null) {
   const { ready, skipped } = await selectForTransition(ctx, config, ids, true)
   const changed = []
   const moved = []
@@ -1802,18 +1981,29 @@ async function resumeTasks(ctx, config, ids) {
   const active = new Set(queued.filter(task => task.status === 'active').map(task => task.id))
   let available = config.maxQueued - active.size
   for (const task of ready) {
+    if (restart && (!restart.isActive() || !samePause(task, restart.expected.get(task.id)))) continue
     if (active.has(task.id) || available <= 0) {
       skipped.push({ id: task.id, reason: active.has(task.id) ? 'already_active' : 'queue_full' })
       continue
     }
     // A rejected Host edit must leave both the queue place and the exact seat
     // available to the next requested task. Resuming is not a new creation.
-    const plan = planResume({ ...config, nowMs: Date.now(), claimed, tasks: [task] })
+    const at = Date.parse(task.scheduledAt)
+    if (restart && at <= Date.now() && (!coversStart(config, at, Date.now()) ||
+        !await cleanDeliveryHistory(ctx, task.id))) continue
+    const nowMs = Date.now()
+    const plan = planResume({ ...config, nowMs, claimed, tasks: [task],
+      ...(restart ? { keepFromMs: nowMs + 1, minLeadSeconds: Math.max(5, config.minLeadSeconds) } : {}),
+    })
     if (plan.rejected.length) {
       skipped.push(...plan.rejected)
       continue
     }
     const [placed] = plan.placed
+    if (restart) {
+      if (!restart.isActive() || (!config.repairOnStart && placed)) continue
+      if (at <= nowMs && (!placed || !coversStart(config, at, placed.at))) continue
+    }
     const patch = { active: true }
     if (placed !== undefined) patch.timing = { kind: 'at', at: new Date(placed.at).toISOString() }
     try {
@@ -2267,7 +2457,12 @@ async function rescheduleOne(ctx, config, request) {
     if (now < quote.issued || now - quote.issued >= ADVANCE_QUOTE_MS ||
         quote.from !== current.scheduledAt || quote.price !== state.price || quote.pricing !== state.pricing ||
         quote.limit !== state.limit || quote.remaining !== state.remaining) return { code: 'quote_changed' }
-    return replaceTiming(ctx, config, current, state.at)
+    const result = await replaceTiming(ctx, config, current, state.at)
+    if (!result.code) {
+      if (!earlyStarts.has(config)) earlyStarts.set(config, new Map())
+      earlyStarts.get(config).set(id, state.at)
+    }
+    return result
   }
   if (!config.windows.length) return { code: 'no_valley_window' }
   const [slot] = planAroundClaims({
@@ -2279,7 +2474,7 @@ async function rescheduleOne(ctx, config, request) {
 
 // Keep the most recent price change separate from routine/manual repairs.
 // Only times and ids are needed. Row titles come from the current queue.
-function notePriceChange(config, tasks, report, now) {
+function notePriceChange(config, tasks, report, now, paused = new Set()) {
   const changes = (report?.moved ?? []).map(({ id, fromLocal, toLocal }) => ({ id, fromLocal, toLocal }))
   const considered = new Set(changes.map(entry => entry.id))
   const rejected = new Set((report?.rejected ?? []).map(entry => entry.id))
@@ -2287,8 +2482,9 @@ function notePriceChange(config, tasks, report, now) {
     if (task.status !== 'active' || task.lastDelivery || task.executionActive || considered.has(task.id)) continue
     const at = Date.parse(task.scheduledAt)
     if (at <= now) continue
-    if (rejected.has(task.id) || !config.windows.length || !valleyState(at, config.windows, config.timeZone)) {
-      changes.push({ id: task.id, fromLocal: formatLocal(at, config.displayZone), toLocal: null })
+    if (paused.has(task.id) || rejected.has(task.id) || !config.windows.length || !valleyState(at, config.windows, config.timeZone)) {
+      changes.push({ id: task.id, fromLocal: formatLocal(at, config.displayZone), toLocal: null,
+        ...(paused.has(task.id) ? { paused: true } : {}) })
     }
   }
   config.lastPriceChange = changes.length ? { atLocal: formatLocal(now, config.displayZone), changes } : null
@@ -2421,6 +2617,32 @@ async function repairSeats(ctx, config, options = {}) {
   return { kept, moved, rejected }
 }
 
+// Only correlate a failed write with the change in the complete Host list.
+// A candidate is evidence to check, never permission to adopt or delete it.
+async function uncertainCreation(ctx, config, priorIds, taskNumber) {
+  try {
+    const current = await readQueue(ctx, config)
+    const additions = current.filter(row => !priorIds.has(row.id))
+    if (!additions.length) return null
+    return { taskNumber, candidateIds: additions.map(row => row.id) }
+  } catch {
+    // Without a trustworthy readback neither absence nor ownership is proven.
+    return { taskNumber, candidateIds: [] }
+  }
+}
+
+async function rollbackCreation(ctx, original) {
+  // Never take a fresh version as authority to undo the original write.
+  // An absent version only matches a still-unversioned legacy row.
+  if (!original || original.status !== 'active' || original.lastDelivery || original.executionActive) return false
+  const current = await matchingReservation(ctx, original)
+  if (!current || current.updatedAt !== original.updatedAt) return false
+  const result = await ctx.schedule.edit({
+    id: original.id, action: 'delete', expectedUpdatedAt: original.updatedAt ?? null,
+  })
+  return result?.deleted === true && result.code === undefined
+}
+
 /**
  * Register the valley-queue tools.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Host context with `tools` and `schedule`.
@@ -2498,21 +2720,20 @@ function registerTools(ctx, config) {
       'Queue tasks so they run automatically inside the next model off-peak price window.',
       'Each task becomes one durable Host scheduled task that creates a fresh Session at its own staggered instant.',
       `Submit at most ${config.maxTasks} tasks per call. Queue, daily or budget checks reject the entire batch. An enabled budget requires a readable daily total.`,
-      'When only some tasks fit, report scheduled and unscheduled counts and their 1-based taskNumber values. Never resubmit the successful entries. Check rollbackFailed IDs before retrying a failed creation.',
+      'When only some tasks fit, report scheduled and unscheduled counts and their 1-based taskNumber values. Never resubmit successful or unconfirmed entries. Check unconfirmed task numbers, candidateIds and rollbackFailed IDs in the Host schedule before any retry.',
       'A task can pin its model (provider/model), supported reasoningEffort and permission preset. Ask the user before changing its execution settings.',
       'Only call this when the user explicitly asks to schedule or queue work for the cheap window.',
     ].join(' '),
+    required: ['tasks'],
     parameters: {
       tasks: {
         type: 'array',
-        required: true,
         description: 'Tasks to queue, one fresh Session each. Order is preserved; later tasks start `staggerSeconds` after earlier ones.',
         items: {
-          type: 'object',
+          type: 'object', additionalProperties: false, required: ['prompt'],
           properties: {
             prompt: {
               type: 'string',
-              required: true,
               description: 'Complete instruction delivered to the new Session. Write it as a self-contained task, since the new Session does not see this conversation.',
             },
             title: {
@@ -2549,6 +2770,10 @@ function registerTools(ctx, config) {
       cwd: {
         type: 'string',
         description: 'Optional directory for every task in this batch, used when a task names none. The panel passes it because an HTTP caller has no Session whose directory could be inherited.',
+      },
+      workspaceId: {
+        type: 'string',
+        description: 'Existing workspace for the batch. Include its main directory in cwd.',
       },
       agentPreset: {
         type: 'string',
@@ -2712,6 +2937,8 @@ function registerTools(ctx, config) {
       }
 
       const created = []
+      const priorIds = new Set(queued.map(task => task.id))
+      const originals = new Map()
       for (const [index, task] of accepted.entries()) {
         const create = {}
         const cwd = task.cwd
@@ -2733,6 +2960,8 @@ function registerTools(ctx, config) {
           if (entry?.code !== undefined || typeof entry?.id !== 'string' || !entry.id.trim()) {
             throw new Error(entry?.code ?? 'Host did not confirm schedule creation')
           }
+          priorIds.add(entry.id)
+          originals.set(entry.id, pinSnapshot(entry))
           const scheduledAt = Number.isFinite(Date.parse(entry.scheduledAt))
             ? entry.scheduledAt : new Date(slot.at).toISOString()
           if (pinned) preparedSessions(ctx).set(entry.id, { sessionId: pinned, cwd, workspaceId: create.workspaceId })
@@ -2751,32 +2980,41 @@ function registerTools(ctx, config) {
             permission: task.permission,
           })
         } catch (error) {
+          const unconfirmed = await uncertainCreation(ctx, config, priorIds, index + 1)
           const rolledBack = []
           for (const entry of created) {
             try {
-              const removed = await ctx.schedule.edit({ id: entry.id, action: 'delete' })
-              if (removed?.deleted === true && removed.code === undefined) {
+              if (await rollbackCreation(ctx, originals.get(entry.id))) {
                 rolledBack.push(entry.id)
                 preparedSessions(ctx).delete(entry.id)
               }
             } catch {
-              // Rollback is best effort; the original failure stays the answer.
+              // A conflicted or unverified rollback stays visible for review.
             }
           }
           const retained = created.filter(entry => !rolledBack.includes(entry.id))
-          if (tally) tally.count = Math.max(tally.count, before + retained.length)
-          const unused = [...sessions].filter(([i]) => !created[i] || rolledBack.includes(created[i].id))
+          if (tally) tally.count = Math.max(tally.count, before + retained.length + Number(!!unconfirmed))
+          const unused = [...sessions].filter(([i]) => !(i === index && unconfirmed) &&
+            (!created[i] || rolledBack.includes(created[i].id)))
           const discarded = await discardSessions(ctx, unused.map(([, sessionId]) => sessionId))
+          const outcome = batchOutcome(prepared, retained, i => {
+            if (i < index) return 'rolled_back'
+            if (i === index) return 'create_failed'
+            return i < accepted.length ? 'not_attempted' : 'capacity_exceeded'
+          })
+          if (unconfirmed) {
+            // Retry lists must contain only inputs known to be unbooked.
+            outcome.unscheduled = outcome.unscheduled.filter(item => item.taskNumber !== index + 1)
+            outcome.shortfall = outcome.unscheduledCount = outcome.unscheduled.length
+          }
           return {
-            code: 'schedule_failed',
-            message: error instanceof Error ? error.message : String(error),
+            code: unconfirmed ? 'create_unconfirmed' : 'schedule_failed',
+            message: unconfirmed ? 'Creation may have succeeded. Check the Host schedule before retrying.'
+              : error instanceof Error ? error.message : String(error),
+            ...(unconfirmed ? { uncertain: true, unconfirmed: [unconfirmed] } : {}),
             rolledBack,
             rollbackFailed: retained.map(entry => entry.id),
-            ...batchOutcome(prepared, retained, i => {
-              if (i < index) return 'rolled_back'
-              if (i === index) return 'create_failed'
-              return i < accepted.length ? 'not_attempted' : 'capacity_exceeded'
-            }),
+            ...outcome,
             discarded,
           }
         }
@@ -2811,13 +3049,11 @@ function registerTools(ctx, config) {
     parameters: {
       ids: {
         type: 'array',
-        required: false,
         description: 'Scheduled task ids returned by valley_enqueue or valley_queue. Required unless `all` is true.',
         items: { type: 'string' },
       },
       all: {
         type: 'boolean',
-        required: false,
         description: 'When true, delete every pending and paused valley task in one call. Ended tasks are kept: their delivery record is the only trace that the work started. Name an ended id explicitly to delete that one record.',
       },
     },
@@ -2919,10 +3155,10 @@ function registerTools(ctx, config) {
   const pauseTool = writeTool({
     name: 'valley_pause',
     description: 'Pause queued valley tasks: they keep their entry on the Host task page but are no longer delivered until resumed, and the seat they held becomes free for new work. Only affects tasks this plugin queued.',
+    required: ['ids'],
     parameters: {
       ids: {
         type: 'array',
-        required: true,
         description: 'Schedule ids returned by valley_enqueue or valley_queue.',
         items: { type: 'string' },
       },
@@ -2940,10 +3176,10 @@ function registerTools(ctx, config) {
   const resumeTool = writeTool({
     name: 'valley_resume',
     description: 'Resume paused tasks in request order up to maxQueued. An unavailable seat moves to a later free valley slot. Skipped tasks remain paused. Resuming does not spend daily creation quota.',
+    required: ['ids'],
     parameters: {
       ids: {
         type: 'array',
-        required: true,
         description: 'Schedule ids returned by valley_enqueue or valley_queue.',
         items: { type: 'string' },
       },
@@ -2966,10 +3202,10 @@ function registerTools(ctx, config) {
       'Pass an empty string to clear one; omit it to keep the current pin. A task that had no pin gets a Session created for it at this point.',
       'Refuses ended tasks (what already ran cannot be changed) and tasks this plugin did not queue.',
     ].join(' '),
+    required: ['id'],
     parameters: {
       id: {
         type: 'string',
-        required: true,
         description: 'Schedule id returned by valley_enqueue or valley_queue.',
       },
       title: { type: 'string', description: 'Task name without the queue prefix or identity tag. An empty string derives it from the first line.' },
@@ -3068,7 +3304,6 @@ function registerTools(ctx, config) {
     parameters: {
       ids: {
         type: 'array',
-        required: false,
         description: 'Only repair these schedule ids. Omit to repair every armed valley task.',
         items: { type: 'string' },
       },
@@ -3099,12 +3334,9 @@ function registerTools(ctx, config) {
     name: 'valley_budget',
     description: 'Read the effective daily budget or override it until the plugin reloads. Use valley_window to see measured spend and the remaining allowance.',
     parameters: {
-      type: 'object',
-      properties: {
-        dailyBudgetUsd: {
-          oneOf: [{ type: 'number' }, { type: 'null' }],
-          description: 'Daily budget in USD. Set to 0 to disable the budget guard. Pass null to reset it to the configured default.',
-        },
+      dailyBudgetUsd: {
+        oneOf: [{ type: 'number' }, { type: 'null' }],
+        description: 'Daily budget in USD. Set to 0 to disable the budget guard. Pass null to reset it to the configured default.',
       },
     },
     output: { schema: { type: 'object' }, render: renderJson },
@@ -3153,8 +3385,35 @@ export function apply(ctx, rawConfig) {
   bindModelDefaults(ctx, config, rawConfig)
   ctx.inject(['schedule'], scoped => {
     registerTools(scoped, config)
+    const files = [...new Set(ownershipPrefixes(config).map(prefix => restartFile(scoped, prefix)).filter(Boolean))]
+    const [file] = files
+    const monitor = createWindowMonitor(scoped, config)
+    watchDeadlines(scoped, config)
+    if (file) {
+      const host = { schedule: scoped.schedule }
+      scoped.effect(() => async () => {
+        try {
+          await serializeWrite(scoped, () => parkForRestart(host, config, file))
+        } catch (error) {
+          debugReminder('could not save parked reservations', String(error))
+        }
+      })
+    }
     startConfigRefresh(scoped, config, base, {
-      onRefresh: createWindowMonitor(scoped, config),
+      async onRefresh(options) {
+        if (file && options.initial) {
+          await serializeWrite(scoped, async () => {
+            for (const path of files) {
+              try {
+                await restoreAfterRestart(scoped, config, path, options.isActive)
+              } catch (error) {
+                debugReminder('could not restore parked reservations', String(error))
+              }
+            }
+          })
+        }
+        await monitor(options)
+      },
     })
   })
 }
@@ -3165,6 +3424,7 @@ export const testing = {
   handleHttp,
   mountHttp,
   parsePin,
+  parkForRestart,
   pauseTasks,
   pinTag,
   readBudget,
@@ -3172,6 +3432,7 @@ export const testing = {
   refreshConfig,
   repairSeats,
   resolveConfig,
+  restoreAfterRestart,
   resumeTasks,
   retaskPin,
   runningSessionIds,

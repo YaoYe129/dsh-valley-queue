@@ -1,6 +1,6 @@
 {
   "name": "dsh-valley-queue",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Queues tasks and runs each one in a fresh session inside the next model off-peak price window, with a host-styled sidebar panel to manage the queue.",
   "type": "module",
   "license": "MIT",

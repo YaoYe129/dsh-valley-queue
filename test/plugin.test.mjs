@@ -3699,3 +3699,129 @@ test('0.4 a missing scheduled workspace cannot turn into a host-default task whe
   assert.equal(changed.result.code, 'workspace_changed')
   assert.equal(controller.created.length + updated.length, 0)
 })
+
+test('every registered tool describes its arguments as a closed object schema', () => {
+  const { tools } = harness({ windows: allDay })
+  assert.equal(tools.size, 11)
+  for (const { name, parameters: schema } of tools.values()) {
+    assert.equal(schema.type, 'object', name)
+    assert.equal(schema.additionalProperties, false, name)
+    for (const key of schema.required ?? []) assert.ok(schema.properties[key], key)
+    for (const property of Object.values(schema.properties)) assert.notEqual(typeof property.required, 'boolean')
+  }
+  const enqueue = tools.get('valley_enqueue').parameters
+  assert.deepEqual(enqueue.required, ['tasks'])
+  assert.equal(enqueue.properties.workspaceId.type, 'string')
+  const task = enqueue.properties.tasks.items
+  assert.deepEqual(task.required, ['prompt'])
+  assert.equal(task.additionalProperties, false)
+  assert.equal(task.properties.reasoningEffort.type, 'string')
+})
+
+test('a lost create response excludes uncertain tasks from the retry list and rolls back only confirmed rows', async () => {
+  const { tools, ctx, scheduled } = trackCreated(harness({ windows: allDay }))
+  const create = ctx.schedule.create
+  ctx.schedule.create = async request => {
+    const task = await create(request)
+    if (scheduled.length === 2) throw new Error('acknowledgement lost')
+    return task
+  }
+  const tasks = ['one', 'two', 'three'].map(prompt => ({ prompt }))
+  const result = await tools.get('valley_enqueue').execute({ tasks }, { agent })
+  assert.equal(result.code, 'create_unconfirmed')
+  assert.equal(result.uncertain, true)
+  assert.deepEqual(result.unconfirmed, [{ taskNumber: 2, candidateIds: ['schedule-2'] }])
+  assert.deepEqual(result.unscheduled.map(row => row.taskNumber), [1, 3])
+  assert.equal(result.unscheduledCount, 2)
+  assert.equal(result.shortfall, 2)
+  assert.deepEqual(result.rolledBack, ['schedule-1'])
+  assert.deepEqual(scheduled.map(task => task.id), ['schedule-2'])
+})
+
+test('a failed read after a create error cannot prove the appointment is absent', async () => {
+  const { tools, ctx } = harness({ windows: allDay })
+  ctx.schedule.create = async () => {
+    ctx.schedule.list = async () => { throw new Error('unavailable') }
+    throw new Error('unknown write outcome')
+  }
+  const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'check' }] }, { agent })
+  assert.equal(result.code, 'create_unconfirmed')
+  assert.deepEqual(result.unconfirmed, [{ taskNumber: 1, candidateIds: [] }])
+  assert.deepEqual(result.unscheduled, [])
+})
+
+test('rollback refuses live-object edits and races after readback', async () => {
+  for (const change of ['before-read', 'after-read']) {
+    const { tools, ctx, scheduled } = trackCreated(harness({ windows: allDay }))
+    const create = ctx.schedule.create
+    const originalVersion = iso('07:01')
+    const amend = () => Object.assign(scheduled[0], { prompt: 'edited elsewhere', updatedAt: iso('07:02') })
+    ctx.schedule.create = async request => {
+      if (!scheduled.length) return Object.assign(await create(request), { prompt: request.prompt, updatedAt: originalVersion })
+      if (change === 'before-read') amend()
+      throw new Error('second write rejected')
+    }
+    const writes = []
+    ctx.schedule.edit = async request => {
+      writes.push(request)
+      amend()
+      return request.expectedUpdatedAt === scheduled[0].updatedAt ? { deleted: true } : { code: 'schedule_conflict' }
+    }
+    const result = await tools.get('valley_enqueue').execute({ tasks: [{ prompt: 'original' }, { prompt: 'two' }] }, { agent })
+    assert.deepEqual(result.rollbackFailed, ['schedule-1'])
+    assert.deepEqual(result.rolledBack, [])
+    assert.equal(scheduled[0].prompt, 'edited elsewhere')
+    assert.deepEqual(writes, change === 'before-read' ? []
+      : [{ id: 'schedule-1', action: 'delete', expectedUpdatedAt: originalVersion }])
+  }
+})
+
+test('unusable replacement hours pause only unchanged, undelivered one-shots', async () => {
+  for (const next of [[{ start: 0, end: 24 }], [{ start: 0, end: 10 }, { start: 10.1, end: 24 }]]) {
+    let peakWindows = [{ start: 10, end: 12 }]
+    const meter = { getLocalState: async () => ({ config: { peakEnabled: true, peakSchedule: 'daily', peakWindows } }) }
+    const task = (id, extra) => pending(id, '09:00', { kind: 'at', updatedAt: iso('07:59'), ...extra })
+    const host = clockHost({
+      settings: { windowsSource: 'costMeter' }, services: { costMeter: meter },
+      tasks: [task('one'), task('manual', { status: 'paused' }), task('recurring', { kind: 'daily' }),
+        task('elsewhere', { title: 'independent' }), task('running', { executionActive: true }),
+        task('done', { lastDelivery: { deliveredAt: iso('07:55') } })],
+    })
+    await host.ready
+    peakWindows = next
+    await host.tick('08:11')
+    assert.equal(host.scheduled[0].status, 'paused')
+    assert.deepEqual(host.updated, [{ action: 'update', id: 'one', expectedUpdatedAt: iso('07:59'), patch: { active: false } }])
+    assert.equal(host.config.lastPriceChange.changes.find(row => row.id === 'one').paused, true)
+  }
+})
+
+test('a delayed wake protects a missed seat even if no five-minute reminder ran', async () => {
+  const host = clockHost({ from: '07:50', tasks: [
+    pending('missed', '07:51', { kind: 'at', updatedAt: iso('07:50') }),
+    pending('later', '12:01', { kind: 'at', updatedAt: iso('07:50') }),
+  ] })
+  await host.tick('09:30')
+  assert.deepEqual(host.updated.map(edit => edit.id), ['missed'])
+  assert.equal(host.scheduled[0].status, 'paused')
+  assert.equal(host.scheduled[1].status, 'active')
+})
+
+test('overlapping refreshes await one follow-up poll and never race an ongoing sweep', async () => {
+  const config = testing.resolveConfig({ windowsSource: 'config', windows: allDay })
+  let release
+  const slow = new Promise(resolve => { release = resolve })
+  const order = []
+  const handle = testing.startConfigRefresh({}, { ...config }, config, { manual: true,
+    async onRefresh({ initial }) {
+      order.push(initial ? 'initial' : 'next')
+      if (initial) await slow
+      order.push('done')
+    },
+  })
+  const next = handle.tick()
+  const another = handle.tick()
+  release()
+  await Promise.all([handle.ready, next, another])
+  assert.deepEqual(order, ['initial', 'done', 'next', 'done'])
+})

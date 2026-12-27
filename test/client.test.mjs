@@ -2463,3 +2463,30 @@ test('0.4 shared secondary folders warn once per task and disappear for an unrel
   await pick('c')
   assert.doesNotMatch(textOf(modal()), /可能同时修改文件/)
 })
+
+test('uncertain enqueue outcomes preserve the draft and block button and keyboard resubmission', async () => {
+  for (const outcome of ['unconfirmed', 'offline', 'incomplete', 'rollback']) {
+    const page = await mount({ respond: call => {
+      if (!call.url.endsWith('/enqueue')) return structuredClone(PAYLOAD)
+      if (outcome === 'offline') throw new Error('connection closed after write')
+      if (outcome === 'incomplete') return { ok: true, result: {} }
+      if (outcome === 'rollback') return { ok: false, result: { code: 'schedule_failed', rollbackFailed: ['one'] } }
+      return { ok: false, result: { code: 'create_unconfirmed', uncertain: true } }
+    } })
+    const prompt = () => nodes(page.tree).find(node => node.props.id === 'vq-task-prompt')
+    const key = () => prompt().props.onKeyDown({ key: 'Enter', ctrlKey: true, preventDefault() {} })
+    await page.act(() => clickable(page.tree, '加入任务'))
+    await page.act(() => prompt().props.onInput({ target: { value: 'keep this draft' } }))
+    await page.act(() => { key(); key() })
+    assert.match(page.text(), /可能已排入/)
+    assert.equal(prompt().props.value, 'keep this draft')
+    const submit = nodes(page.tree).find(node => node.type === 'button' && textOf(node) === '排入队列')
+    assert.equal(submit?.props.disabled, true)
+    await page.act(key)
+    assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 1)
+    const overlay = nodes(page.tree).find(node => node.props.className === 'vq-overlay')
+    await page.act(() => overlay.props.onKeyDown({ key: 'Escape', stopPropagation() {} }))
+    await page.act(() => clickable(page.tree, '加入任务'))
+    assert.equal(prompt().props.value, 'keep this draft')
+  }
+})

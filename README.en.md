@@ -12,7 +12,7 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-Version 0.15.0 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1). Check the main folder in **Add task** when upgrading to a multi-directory workspace.
+Version 0.15.1 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1). Check the main folder in **Add task** when upgrading to a multi-directory workspace.
 
 **Install in Harness** — Open **Plugins → Add plugin**, paste the following into the package name field and click **Install**. Enable the plugin or reload the host when prompted.
 
@@ -20,13 +20,13 @@ Version 0.15.0 was tested with Harness 0.2.2-rc.5, 0.3.0-rc.5 and [0.4.0-rc.1](h
 dsh-valley-queue
 ```
 
-The package name installs the current stable release. Use `dsh-valley-queue@0.15.0` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
+The package name installs the current stable release. Use `dsh-valley-queue@0.15.1` to select this version. If your registry has not synced yet, paste the archive URL into the same field.
 
 ```text
-https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.15.0/dsh-valley-queue-0.15.0.tgz
+https://github.com/YaoYe129/dsh-valley-queue/releases/download/v0.15.1/dsh-valley-queue-0.15.1.tgz
 ```
 
-You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
+You can also download the archive from the [GitHub release](https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1) to the machine running Harness and enter its absolute path. Leave the archive compressed. To try the main branch, enter `git+https://github.com/YaoYe129/dsh-valley-queue.git`.
 
 **Use the CLI** — This installs into the web profile. Replace `web` with your profile name if needed.
 
@@ -42,7 +42,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-0.15.0.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-0.15.1.tgz"
 ```
 
 </details>
@@ -133,7 +133,10 @@ Use [Discussions](https://github.com/YaoYe129/dsh-valley-queue/discussions) for 
 ## Scheduling and spending
 
 - **The margin applies at the actual transition to peak prices.** If peak pricing starts at 08:30, the default last start is 08:15. Adjacent or overlapping windows share a continuous off-peak period, with separate per-window limits. If enabled, the reminder goes out around 08:25 to confirmed running sessions that received tasks during that period. A missed reminder, unknown session state or unavailable automatic price schedule skips the message.
-- **Pausing releases a slot.** Resuming tries the original start before moving later. Startup, pricing changes and bulk repair can move conflicting or out-of-window future reservations. They leave the last ten seconds untouched and flag past-due tasks without receipts for manual verification. Sleep, offline time and delivery delays can affect actual starts.
+- **Pricing changes.** Pausing releases a slot. Resuming tries the original start before moving later. Startup, pricing changes and bulk repair can move future reservations. Automatic moves stop in the last ten seconds. If no usable off-peak seat remains, the plugin tries to pause affected one-shots. Review the new hours before resuming. If automatic moves are disabled and a replacement is available, you have time to repair the seat manually. The plugin checks again near the original start.
+- **Clean restarts.** When the Host provides a profile directory and task versions, the plugin tries to pause waiting one-shots before unloading. A local `.dsh-valley-queue-*.json` file in the profile records only the ID, original time and paused version of each reservation. On restart the plugin restores only the unchanged reservations it parked and still manages. Manual pauses, edits, deliveries and cancellations are respected. Review paused tasks if the file is missing or unreadable.
+- **Missed starts.** With startup repair enabled, an appointment missed during a clean shutdown can be rescheduled within the same continuous off-peak window if its complete history confirms no delivery and there is still room. A missed window leaves the appointment paused. Check Host history and sessions before rescheduling a task whose delivery is unclear.
+- **Limits.** The plugin checks near the deadline and tries to pause invalid starts after sleep. Power loss, forced termination, storage or scheduler failures, or a Host dispatch that has already begun can still lead to peak-time execution. Before going offline, manually pause any work that must stay stopped and confirm its state in the Host scheduler.
 - **Review the rules before submitting.** The form shows the source, rule time zone, holiday overrides and any reason for using fallback hours. If the rules change while you type, review the new times and resubmit your retained draft. Expand the latest pricing change above the queue to see affected appointments, including those that kept their original times.
 - **Tasks have separate sessions.** Directory and agent preset precedence is task, batch, plugin configuration, then originating session. The sidebar falls back to host defaults. A model or permission pin creates the session up front. Other tasks create it at delivery. Verify the target if a host restart removed a prepared session.
 - **The budget applies at admission.** It is disabled by default. When enabled, the plugin checks today's total host spending and estimates the new batch using up to five recent completed runs with positive bills. Without a sample, only current spending is checked. An unreadable daily total blocks new submissions. Already queued and running work continues. Final charges depend on actual usage.
@@ -202,12 +205,13 @@ windows:
 ### Recovering from errors
 
 - A failed quantity or budget check rejects the batch. If time is limited, the planner fills available slots in input order across at most 14 windows. `taskNumber` in `scheduled` and `unscheduled` starts at 1. Retry only the unplaced tasks.
+- For `create_unconfirmed`, timeouts or a dropped response, check the queue and the Host scheduler first. The panel preserves the draft and blocks another submission in that dialog. Tools list uncertain task numbers and possible IDs in `unconfirmed`. Even an empty `candidateIds` cannot prove the write failed. Retry only tasks you have verified are missing.
 - For `schedule_failed`, inspect `rolledBack` and `rollbackFailed`. Check any IDs whose removal was unconfirmed before retrying. The daily count keeps its high-water mark while running and is rebuilt from retained records after a reload.
 - On `edit_unconfirmed`, refresh and inspect the original schedule before taking another action. The host may already have saved the change.
 - Identity changes check the schedule version. Refresh on `edit_conflict`. Partial failures trigger an attempt to restore the prior settings. For `identity_unconfirmed`, check the target session before it runs or before retrying.
 
 ## Removal and development
 
-DSH retains its scheduled tasks after you disable or uninstall the plugin. Cancel pending work first or manage it from the host's scheduled tasks page.
+DSH retains its scheduled tasks after you disable or uninstall the plugin. A clean unload may leave waiting tasks paused. Cancel pending work first or manage it from the host's scheduled tasks page.
 
 Run `npm test` for the suite and `npm run pack:check` to inspect packaged files. See the [contribution guide](CONTRIBUTING.md) and [security policy](SECURITY.md) for maintenance and private reporting instructions.
