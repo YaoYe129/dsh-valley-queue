@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Adjust a daily budget with a 0–100 slider and a live amount display.
+  Keep manual entry for larger amounts and decimal values.
+- Animate the sun, glow and hills on hover in both Sunset modes. Respect
+  the system preference for reduced motion.
 - Attach host file paths to individual tasks when creating or editing them.
   New sessions receive file references and instructions to read them at run time.
 

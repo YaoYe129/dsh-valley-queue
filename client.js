@@ -158,6 +158,7 @@ window.__ModuleLoader__.load({
         budgetEditSaved: '预算已更新',
         budgetEditFailed: '保存失败，请重试',
         budgetEditHint: '设为 0 不限制，留空恢复默认值。',
+        budgetRange: s => '调整每日预算（' + (s === '¥' ? 'CNY' : 'USD') + '，0–100）',
         budgetNegative: '预算不能小于 0',
         budgetInvalid: '请输入有效金额，最多保留两位小数',
         budgetDailyPh: '0 = 不限制',
@@ -564,6 +565,7 @@ window.__ModuleLoader__.load({
         budgetEditSaved: 'Budget updated',
         budgetEditFailed: 'Save failed. Please try again.',
         budgetEditHint: 'Set to 0 for no limit. Leave empty to restore the default.',
+        budgetRange: s => 'Adjust daily budget (' + (s === '¥' ? 'CNY' : 'USD') + ', 0–100)',
         budgetNegative: 'The budget cannot be negative.',
         budgetInvalid: 'Enter an amount with up to two decimal places.',
         budgetDailyPh: '0 = no limit',
@@ -1072,6 +1074,25 @@ window.__ModuleLoader__.load({
   width:calc(var(--art) * .7);height:calc(var(--art) * .7);border-radius:50%;background:var(--disc);
   box-shadow:0 0 calc(var(--glow) * .6) 4px var(--halo)}
 .vq-scene[data-scene="sunset"] svg{height:calc(var(--art) * 1.08)}
+/* The horizon stays fixed while the sun and three ridge layers move independently. */
+@media (prefers-reduced-motion:no-preference){
+  .vq-scene[data-scene="sunset"]::before{transition:transform 1s var(--ease),box-shadow 1.1s var(--ease)}
+  .vq-scene[data-scene="sunset"]::after{content:"";position:absolute;z-index:-1;
+    left:var(--horizon);bottom:0;width:62%;height:calc(var(--glow) * 1.9);pointer-events:none;
+    background:radial-gradient(ellipse at 50% 100%,var(--halo),transparent 71%);
+    opacity:0;transform:translateX(-50%) scale(.6,.8);transform-origin:center bottom;
+    transition:opacity .9s var(--ease),transform 1.3s var(--ease)}
+  .vq-scene[data-scene="sunset"] .vq-land path{transform-origin:center bottom;transform-box:view-box;
+    transition:transform 1.2s var(--ease)}
+  .vq-dialog-head .vq-scene[data-scene="sunset"]{--sun-lift:-16%}
+  :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"]::before{
+    transform:translate(-50%,var(--sun-lift,-36%)) scale(1.05);box-shadow:0 0 var(--glow) 9px var(--halo)}
+  :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"]::after{
+    opacity:.88;transform:translateX(-50%) scale(1.12,1.06)}
+  :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"] .vq-land path:nth-child(1){transform:translateX(-.45%) scale(1.012,1.08)}
+  :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"] .vq-land path:nth-child(2){transform:translateX(.8%) scale(1.02,1.04)}
+  :is(.vq-grid,.vq-dialog-head):hover>.vq-scene[data-scene="sunset"] .vq-land path:nth-child(3){transform:translateX(-1.25%) scale(1.03,1.02)}
+}
 .vq-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.09fr);align-self:stretch}
 .vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
   font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
@@ -1345,6 +1366,49 @@ window.__ModuleLoader__.load({
 .vq-editor .vq-input,.vq-editor .vq-btn{font-size:13px;height:36px}
 .vq-editor .vq-input{font-variant-numeric:tabular-nums}
 .vq-editor [role="alert"]{color:var(--red);font-size:12px}
+/* Keep the editable amount independent of the quick range's upper bound. */
+.vq-editor.vq-budget-edit{display:grid;grid-template-columns:clamp(224px,22cqw,310px) minmax(0,1fr) clamp(116px,12cqw,170px) auto}
+.vq-budget-range{display:grid;grid-template-columns:28px minmax(0,1fr) 28px;align-items:end;
+  font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-3);min-width:0;direction:ltr}
+.vq-budget-range>span{line-height:28px;text-align:center}
+.vq-range-control{position:relative;height:49px;min-width:0}
+.vq-range-track{position:absolute;left:9px;right:9px;bottom:11px;height:6px;background:var(--track);border-radius:99px}
+.vq-range-fill{height:100%;width:var(--fill);border-radius:inherit;background:linear-gradient(90deg,var(--vq-a),var(--vq-b),var(--vq-c))}
+.vq-range-tag{position:absolute;left:var(--fill);bottom:15px;transform:translateX(-50%);
+  display:flex;align-items:center;justify-content:center;gap:3px;height:22px;min-width:56px;white-space:nowrap;overflow:hidden;
+  padding:0 7px;background:var(--selected);border-radius:7px;color:var(--link);font-weight:650;line-height:1.2}
+.vq-range-tag>span{display:flex}
+.vq-range-tag b{display:inline-block;font-weight:inherit}
+.vq-range-control input{position:absolute;left:0;bottom:0;width:100%;height:28px;min-width:0;
+  appearance:none;-webkit-appearance:none;cursor:pointer;margin:0;padding:0;border:none;background:transparent;touch-action:pan-y}
+.vq-range-control input::-webkit-slider-runnable-track{height:6px;background:transparent;border:none}
+.vq-range-control input::-moz-range-track{height:6px;background:transparent;border:none}
+.vq-range-control input::-webkit-slider-thumb{-webkit-appearance:none;margin-top:-6px;box-sizing:border-box;
+  width:18px;height:18px;border-radius:50%;border:3px solid var(--accent);background:var(--panel);
+  box-shadow:0 1px 4px #0003,0 0 0 var(--halo-size,0px) var(--ring);transition:box-shadow .16s var(--ease)}
+.vq-range-control input::-moz-range-thumb{box-sizing:border-box;width:18px;height:18px;
+  border-radius:50%;border:3px solid var(--accent);background:var(--panel);
+  box-shadow:0 1px 4px #0003,0 0 0 var(--halo-size,0px) var(--ring);transition:box-shadow .16s var(--ease)}
+.vq-range-control input:is(:hover,:focus-visible){--halo-size:3px}
+.vq-range-control input:active{--halo-size:5px;cursor:grabbing}
+.vq-range-control input:disabled{opacity:.6;cursor:default}
+@media (prefers-reduced-motion:no-preference){
+  .vq-range-tag b{animation:vqAmountRoll .17s var(--ease)}
+  @keyframes vqAmountRoll{from{transform:translateY(var(--roll));opacity:.57}to{transform:translateY(0);opacity:1}}
+  .vq-range-tag{transition:background-color .18s,color .18s}
+  .vq-range-control:is(:hover,:focus-within) .vq-range-tag{background:var(--link);color:var(--bg)}
+}
+@container vqapp (max-width:820px){
+  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) 118px auto;gap:8px 12px}
+  .vq-budget-edit .vq-editor-title{grid-column:1/-1}
+}
+@container vqapp (max-width:570px){
+  .vq-editor.vq-budget-edit{grid-template-columns:minmax(0,1fr) auto;gap:9px}
+  .vq-budget-range{grid-column:1/-1}
+}
+@container vqapp (max-width:310px){
+  .vq-budget-edit .vq-amount,.vq-budget-edit .vq-editor-actions{grid-column:1/-1}
+}
 .vq-confirm,.vq-sync-error{--near:var(--red);--far:var(--vq-e);--glyph:var(--red);
   border-color:color-mix(in srgb,var(--red) 33%,var(--line))}
 .vq-confirm{grid-column:1/-1}
@@ -3175,6 +3239,39 @@ window.__ModuleLoader__.load({
         props.budgetCard))
     }
 
+    const BUDGET_RANGE_MAX = 100
+
+    function BudgetRange({ t, draft, disabled, onSlide }) {
+      const symbol = moneySymbol(draft.currency)
+      const amount = draft.valid && draft.value !== '' ? Number(draft.value) : null
+      const value = Math.min(BUDGET_RANGE_MAX, Math.round(amount ?? 0))
+      const withinRange = amount !== null && amount <= BUDGET_RANGE_MAX
+      const text = withinRange ? amount.toFixed(2) : ''
+      const slide = event => {
+        if (disabled) return
+        const next = Math.min(BUDGET_RANGE_MAX, Math.max(0, Number(event.target.value)))
+        if (Number.isFinite(next)) onSlide(next.toFixed(2))
+      }
+      return h('div', { className: 'vq-budget-range' },
+        h('span', { 'aria-hidden': 'true' }, '0'),
+        h('div', { className: 'vq-range-control' },
+          h('div', { className: 'vq-range-track', 'aria-hidden': 'true',
+            style: { '--fill': (100 * value / BUDGET_RANGE_MAX) + '%', '--roll': draft.roll || '0em' } },
+            h('div', { className: 'vq-range-fill' }),
+            withinRange ? h('div', { className: 'vq-range-tag' },
+              symbol, h('span', null, Array.from(text, (digit, i) =>
+                h('b', { key: (text.length - i) + ':' + digit }, digit)))) : null),
+          h('input', {
+            type: 'range', id: 'vq-budget-range', min: 0, max: BUDGET_RANGE_MAX, step: 1, disabled, value,
+            'aria-label': t.budgetRange(symbol), 'aria-valuetext': symbol + value.toFixed(2),
+            'aria-describedby': 'vq-budget-hint', onInput: slide,
+            // A click on an already-clamped end does not fire input.
+            onClick: withinRange ? undefined : slide,
+          })),
+        h('span', { 'aria-hidden': 'true' }, String(BUDGET_RANGE_MAX)))
+    }
+
+
     // The editor sits below the complete summary so its height doesn't
     // stretch either time column or the decorative wave.
     function QueueSummary(props) {
@@ -3205,14 +3302,15 @@ window.__ModuleLoader__.load({
         setDraft(null)
         trigger.current?.focus({ preventScroll: true })
       }
-      const editDaily = ({ target }) => {
-        const { value, validity } = target
+      const updateDaily = (value, validity) => {
+        if (saving) return
         const amount = Number(value)
         // Browsers also expose an incomplete number as an empty value.
         const valid = validity?.valid !== false && !validity?.badInput
           && (value === '' || (value.trim() !== '' && Number.isFinite(amount) && amount >= 0))
         const rate = draft.currency === 'cny' ? CNY_PER_USD : 1
-        setDraft({ ...draft, value, valid, error: '', dailyBudgetUsd: value === '' ? null : amount / rate })
+        const roll = amount < Number(draft.value) ? '-.52em' : '.52em'
+        setDraft({ ...draft, value, valid, roll, error: '', dailyBudgetUsd: value === '' ? null : amount / rate })
       }
       const saveBudget = async () => {
         if (saving || !draft?.valid) return
@@ -3260,12 +3358,13 @@ window.__ModuleLoader__.load({
             h('span', { className: 'vq-glyph' }, h(IconSliders, { size: 18 })),
             h('div', null, h('label', { htmlFor: 'vq-budget-daily' }, t.budgetDaily(moneySymbol(draft.currency))),
               h('small', { id: 'vq-budget-hint' }, t.budgetEditHint))),
+          h(BudgetRange, { t, draft, disabled: saving, onSlide: updateDaily }),
           h('div', { className: 'vq-amount' },
             h('input', {
               id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
               autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
               'aria-describedby': validation ? 'vq-budget-error vq-budget-hint' : 'vq-budget-hint',
-              value: draft.value, onInput: editDaily, placeholder: t.budgetDailyPh,
+              value: draft.value, onInput: event => updateDaily(event.target.value, event.target.validity), placeholder: t.budgetDailyPh,
             }),
             validation ? h('small', { id: 'vq-budget-error', role: 'alert' }, validation) : null),
           h('div', { className: 'vq-editor-actions' },

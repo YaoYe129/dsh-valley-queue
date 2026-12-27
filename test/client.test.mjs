@@ -805,6 +805,68 @@ test('budget edits keep their currency and refresh even during an older read', a
   assert.match(await pageText(page), /\/\$15\.00/)
 })
 
+function budgetRange(page) {
+  const slider = nodes(page.tree).find(node => node.props.id === 'vq-budget-range' && node.type === 'input')
+  assert.equal(slider?.props.type, 'range')
+  return slider.props
+}
+
+const slideBudget = (page, value) => page.act(() => budgetRange(page).onInput({ target: { value } }))
+const budgetWrites = page => page.calls.filter(c => c.url.endsWith('/budget')).map(c => JSON.parse(c.body))
+
+test('the budget slider edits the draft currency and only writes on save', async () => {
+  const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  const { min, max, value } = budgetRange(page)
+  assert.deepEqual([Number(min), Number(max), Number(value)], [0, 100, 72])
+  await page.act(() => byAria(page.tree, '切换为 USD').props.onClick({}))
+  await slideBudget(page, '36')
+  assert.equal(budgetInput(page).value, '36.00')
+  assert.equal(Number(budgetRange(page).value), 36)
+  assert.deepEqual(budgetWrites(page), [])
+  await page.act(() => clickable(page.tree, '保存'))
+  assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 5 }])
+})
+
+test('manual USD amounts move the slider without capping the saved budget', async () => {
+  const page = await mount({ storage: new Map([['vq-currency', 'usd']]),
+    respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  assert.equal(Number(budgetRange(page).value), 10)
+  await page.act(() => budgetInput(page).onInput({ target: { value: '42' } }))
+  assert.equal(Number(budgetRange(page).value), 42)
+  await page.act(() => budgetInput(page).onInput({ target: { value: '123.45' } }))
+  assert.equal(Number(budgetRange(page).value), 100)
+  assert.equal(budgetInput(page).value, '123.45')
+  await page.act(() => clickable(page.tree, '保存'))
+  assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 123.45 }])
+})
+
+test('zero on the slider disables the limit while clearing the amount resets the default', async () => {
+  const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await slideBudget(page, '0')
+  assert.equal(budgetInput(page).value, '0.00')
+  await page.act(() => clickable(page.tree, '保存'))
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await slideBudget(page, '20')
+  await page.act(() => budgetInput(page).onInput({ target: { value: '' } }))
+  await page.act(() => clickable(page.tree, '保存'))
+  assert.deepEqual(budgetWrites(page), [{ dailyBudgetUsd: 0 }, { dailyBudgetUsd: null }])
+})
+
+test('cancelling a slider adjustment restores both budget controls without a write', async () => {
+  const page = await mount()
+  await page.act(() => clickable(page.tree, '修改预算'))
+  await slideBudget(page, '100')
+  assert.equal(budgetInput(page).value, '100.00')
+  await page.act(() => clickable(page.tree, '取消'))
+  await page.act(() => clickable(page.tree, '修改预算'))
+  assert.equal(budgetInput(page).value, '72.00')
+  assert.equal(Number(budgetRange(page).value), 72)
+  assert.deepEqual(budgetWrites(page), [])
+})
+
 test('invalid budget drafts cannot disable the guard and only an empty field resets it', async () => {
   const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
   await page.act(() => clickable(page.tree, '修改预算'))

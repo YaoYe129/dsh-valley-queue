@@ -84,6 +84,10 @@ Use the header swatch to choose Island, Aurora or Sunset, switch modes or change
 
 The first response includes the queue, workspaces and off-peak hours. Spending, receipts and model choices follow without interrupting your draft. Check the last sync time in the footer or refresh from the toolbar.
 
+### Adjust the daily budget
+
+Select the budget in the banner. The slider adjusts the amount from 0 to 100 in the currency shown when the editor opened. The amount updates as you drag. Type a decimal or a larger amount in the number field. Zero disables the limit. Leave the field empty to restore the default. Choose **Save** to apply changes.
+
 ### Attach files to one task
 
 In **Add task** or **Edit task**, write the instructions and choose **Add files** to select one or more files. You can also choose **Enter path**, paste an absolute path and select **Add**. Hosts without a file picker show the path field directly. Use paths on the machine that runs the task.
