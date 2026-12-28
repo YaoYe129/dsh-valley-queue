@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.0'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.1'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -1070,9 +1070,11 @@ window.__ModuleLoader__.load({
 .vq-page{
   --font-sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --font-mono:var(--font-sans);
-  --r-card:15px;--r-md:10px;--r-sm:7px;
+  --r-card:17px;--r-md:10px;--r-sm:7px;
   --card-edge:linear-gradient(165deg,#fff3,#ffffff14 54%,#ffffff0c);
-  --card-shadow:0 2px 3px -2px #0003;
+  --card-shadow:0 1px 2px #0002,0 8px 24px -14px #0007;
+  --sheet-shadow:inset 0 1px #ffffff08,0 2px 4px -2px #0002,0 14px 34px -20px #0006;
+  --tint:color-mix(in srgb,var(--accent) 10%,transparent);
   --ease:cubic-bezier(.18,.84,.25,1);
   --spectrum:linear-gradient(102deg,var(--vq-a),var(--vq-b) 32%,var(--vq-c) 59%,var(--vq-d) 86%,var(--vq-e));
   --glass:color-mix(in srgb,var(--bg) 85%,transparent);
@@ -1098,7 +1100,10 @@ window.__ModuleLoader__.load({
   color-scheme:light;--glass:rgba(255,255,255,.83);--veil:color-mix(in srgb,var(--ink) 27%,transparent);
   --card-edge:linear-gradient(165deg,color-mix(in srgb,var(--ink) 15%,transparent),
     color-mix(in srgb,var(--ink) 9%,transparent) 54%,var(--line));
-  --card-shadow:0 2px 3px -2px color-mix(in srgb,var(--ink) 15%,transparent);
+  --card-shadow:0 1px 2px color-mix(in srgb,var(--ink) 5%,transparent),
+    0 10px 20px -12px color-mix(in srgb,var(--accent) 18%,transparent);
+  --sheet-shadow:inset 0 1px #fffa,0 2px 3px -2px color-mix(in srgb,var(--ink) 6%,transparent),
+    0 13px 32px -18px color-mix(in srgb,var(--ink) 12%,transparent);
   --control:var(--menu);--control-edge:color-mix(in srgb,var(--ink) 19%,transparent);
   --selected:color-mix(in srgb,var(--vq-b) 12%,var(--menu));
   --line:color-mix(in srgb,var(--ink) 12%,transparent);--line-2:color-mix(in srgb,var(--ink) 21%,transparent);
@@ -1107,13 +1112,16 @@ window.__ModuleLoader__.load({
 }
 .vq-page *{box-sizing:border-box}
 .vq-page{scrollbar-color:color-mix(in srgb,var(--accent) 38%,var(--panel)) transparent;accent-color:var(--accent)}
-.vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px}
+.vq-page :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:6px;scroll-margin-block:5px}
 .vq-page .vq-num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.vq-app{position:relative;width:100%;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size}
+.vq-app{position:relative;width:100%;min-height:100%;padding:26px clamp(12px,3%,34px) 48px;container:vqapp/inline-size;
+  --unit:13px;--title:15px;--gap:16px;--rule:color-mix(in srgb,var(--ink) 9%,transparent);
+  background:radial-gradient(ellipse 73% 330px at 4% 0,color-mix(in srgb,var(--vq-b) 6%,transparent),transparent),
+    radial-gradient(ellipse 65% 400px at 105% 0,color-mix(in srgb,var(--vq-d) 4%,transparent),transparent)}
 
 /* Header and palette picker */
-.vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:21px;flex-wrap:wrap}
-.vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.022em;line-height:1.25}
+.vq-topbar{display:flex;align-items:center;gap:12px 22px;padding-bottom:20px;flex-wrap:wrap}
+.vq-h1{margin:0;display:flex;align-items:center;gap:9px;font-size:23px;font-weight:650;letter-spacing:-.01em;line-height:1.25}
 .vq-mark{flex:none;transition:transform .32s var(--ease)}
 .vq-h1:hover .vq-mark{transform:translateY(-1px) scale(1.05)}
 .vq-options,.vq-palettes,.vq-actions,.vq-palette{display:flex;align-items:center}
@@ -1136,9 +1144,10 @@ window.__ModuleLoader__.load({
 .vq-btn:hover{background-color:var(--panel-hi)}
 .vq-btn:disabled,.vq-btn[aria-disabled="true"]{opacity:.5;cursor:default}
 .vq-btn--primary{background:var(--action) 32% 50% / 130% 100%;padding-inline:15px;font-weight:600;
-  border:0;color:var(--btn-primary-ink);box-shadow:0 3px 10px -3px color-mix(in srgb,var(--vq-b) 35%,transparent)}
-.vq-btn--primary:hover{background-position:95% 50%;box-shadow:0 4px 14px -3px color-mix(in srgb,var(--vq-b) 45%,transparent)}
-.vq-btn--primary:hover svg{animation:vqTip .33s var(--ease)}
+  --bevel:inset 0 1px #ffffff38,inset 0 -1px #0002,0 1px 2px #0001;
+  border:0;color:var(--btn-primary-ink);box-shadow:var(--bevel),0 4px 10px -4px color-mix(in srgb,var(--vq-b) 38%,transparent)}
+.vq-btn--primary:enabled:hover{background-position:95% 50%;box-shadow:var(--bevel),0 5px 14px -4px color-mix(in srgb,var(--vq-b) 46%,transparent)}
+.vq-btn--primary:enabled:hover svg{animation:vqTip .33s var(--ease)}
 @keyframes vqTip{0%,100%{transform:none}45%{transform:rotate(-13deg) scale(1.14)}}
 .vq-btn--ghost{border-color:transparent;color:var(--ink-2)}
 .vq-btn--ghost:hover{color:var(--link)}
@@ -1148,7 +1157,8 @@ window.__ModuleLoader__.load({
 .vq-btn--icon{width:34px;padding:0;border-color:transparent;color:var(--ink-2)}
 .vq-btn--icon:hover{color:var(--ink);background-color:var(--panel-hover)}
 .vq-btn svg{width:16px;height:16px;flex:none}
-.vq-page button:enabled:active{transform:scale(.965)}
+.vq-page button:enabled:active{transform:scale(.98)}
+.vq-page :is(.vq-task,.vq-line-title,.vq-group-head,.vq-pin-toggle):enabled:active{transform:none}
 /* Infinite on purpose: the icon has to keep turning for however long the read
    takes, and the panel stops it on a whole turn so the arrow never snaps back. */
 .vq-spin{animation:vqSpin .7s linear infinite}
@@ -1267,10 +1277,13 @@ window.__ModuleLoader__.load({
   background:linear-gradient(0deg,color-mix(in srgb,var(--scene-sky) 83%,transparent),transparent 25%),
     linear-gradient(90deg,transparent,color-mix(in srgb,var(--scene-sky) 27%,transparent) 48%)}
 .vq-page[data-theme="light"] .vq-panorama[data-drawn]::after{
-  background:linear-gradient(0deg,#ffffffed,transparent 31%),linear-gradient(90deg,transparent,#ffffff50 45%)}
+  background:linear-gradient(0deg,#fffffff2,transparent max(52px,33%)),linear-gradient(90deg,transparent,#ffffff50 45%)}
 .vq-page[data-palette="island"] .vq-panorama[data-drawn]::after{
   background:linear-gradient(0deg,color-mix(in srgb,var(--scene-sky) 42%,transparent),transparent 23%),
     linear-gradient(90deg,transparent,color-mix(in srgb,var(--scene-sky) 17%,transparent) 64%)}
+.vq-page[data-theme="dark"][data-palette="island"] .vq-panorama[data-drawn]::after{
+  background:linear-gradient(0deg,#11283fa6,#11283f7a 19px,transparent max(34px,var(--sea-offset,40px))),
+    linear-gradient(90deg,transparent,#11283f26 64%)}
 .vq-scene[data-drawn] .vq-landscape{display:block}
 .vq-scene[data-drawn] :is(svg,.vq-bloom),.vq-scene[data-drawn]::before,.vq-scene[data-drawn]::after{display:none}
 .vq-page[data-theme] :is(.vq-grid,.vq-dialog-head) .vq-scene[data-scene][data-drawn]{background:var(--scene-sky)}
@@ -1447,15 +1460,10 @@ window.__ModuleLoader__.load({
 /* ---- queue card (§4.4) ---- */
 .vq-queue-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line-2)}
 .vq-queue-title{margin:0;padding-right:16px;border-right:1px solid var(--line-2);font-size:15px;font-weight:600;letter-spacing:-.01em}
-.vq-tabs{position:relative;display:grid;grid-template-columns:repeat(3,1fr);align-items:stretch;min-height:44px}
-.vq-tabs::after{content:"";position:absolute;left:0;bottom:-1px;height:3px;border-radius:3px;
-  width:33.33333%;transform:translateX(calc(100% * var(--vq-tab)));background:var(--spectrum);
-  transition:transform .24s var(--ease);pointer-events:none}
-.vq-tab{display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  border:0;padding:0 12px;background:transparent;color:var(--ink-2);font-family:inherit;font-size:14px;cursor:pointer}
+.vq-tab{display:inline-flex;align-items:center;justify-content:center;
+  border:0;background:transparent;color:var(--ink-2);font-family:inherit;cursor:pointer}
 .vq-tab:hover{color:var(--link)}
-.vq-tab[aria-selected="true"]{color:var(--ink);font-weight:650}
-.vq-tab .vq-c{font-size:12px;color:var(--ink-3)}
+.vq-tab .vq-c{font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .vq-tab[aria-selected="true"] .vq-c{color:var(--link)}
 .vq-activity{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:9px 0;border-bottom:1px solid var(--line-2)}
 .vq-state{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;min-height:30px;border:1px solid transparent;border-radius:9px;
@@ -1467,7 +1475,7 @@ window.__ModuleLoader__.load({
 .vq-state:hover,.vq-state[aria-pressed="true"]{border-color:var(--line);color:var(--link);background:var(--selected)}
 .vq-state strong{font-variant-numeric:tabular-nums;font-size:12.5px;font-weight:650}
 .vq-activity .vq-link{font-size:12px}
-.vq-trow .vq-k-status .vq-tag{white-space:normal;line-height:1.35}
+.vq-trow .vq-k-status .vq-tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 .vq-diagnostic{border:1px solid var(--line);border-radius:12px;margin-top:12px;padding:13px;background:var(--panel);
   font-size:12px;line-height:1.6;color:var(--ink-2)}
 .vq-diagnostic p{margin:0 0 9px}
@@ -1494,8 +1502,8 @@ window.__ModuleLoader__.load({
   background:linear-gradient(112deg,color-mix(in srgb,var(--vq-a) 4%,transparent),color-mix(in srgb,var(--vq-e) 3%,transparent)),
     color-mix(in srgb,var(--panel) 70%,var(--bg))}
 /* Anchor the marker to the first grid row, even with a long prompt or diagnostics open. */
-.vq-tbody .vq-trow::before{content:"";position:absolute;grid-row:1/2;left:8px;top:50%;translate:0 -50%;
-  width:3px;height:26px;border-radius:4px;pointer-events:none;opacity:0;transform:scaleY(.2);
+.vq-tbody .vq-trow::before{content:"";position:absolute;grid-row:1/2;left:4px;top:50%;translate:0 -50%;
+  width:3px;height:22px;border-radius:4px;pointer-events:none;opacity:0;transform:scaleY(.2);
   transition:opacity .19s,transform .24s var(--ease);
   background:linear-gradient(180deg,var(--vq-a),var(--vq-b) 30%,var(--vq-c) 60%,var(--vq-d) 88%,var(--vq-e))}
 .vq-tbody .vq-trow.is-open::before{transform:none;opacity:1}
@@ -1507,7 +1515,7 @@ window.__ModuleLoader__.load({
 .vq-task[aria-expanded="true"] .vq-chev{transform:rotate(90deg);color:var(--link)}
 .vq-task:hover{color:var(--link)}
 .vq-tname,.vq-tid{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vq-task[aria-expanded="true"] .vq-tname{white-space:normal;overflow-wrap:anywhere;line-height:1.55}
+.vq-task[aria-expanded="true"] .vq-tname{white-space:normal;overflow-wrap:anywhere;text-wrap:balance;line-height:1.55}
 .vq-compact-cost{display:none}
 .vq-tname{font-size:14px;font-weight:550}
 .vq-tid{color:var(--ink-3);font-size:11px;flex:none;max-width:24%}
@@ -1532,7 +1540,7 @@ window.__ModuleLoader__.load({
 .vq-row-actions .vq-link--danger:enabled svg{color:var(--red)}
 .vq-link svg{width:15px;height:15px;flex:none}
 .vq-link.vq-resume,.vq-detail-actions .vq-btn--ghost{color:var(--link)}
-.vq-row-actions .vq-link:not(.vq-link--danger) svg{animation:vqTip .31s var(--ease)}
+.vq-row-actions .vq-link:not(.vq-link--danger):enabled:hover svg{animation:vqTip .31s var(--ease)}
 .vq-detail{grid-column:1/-1;min-width:0;padding:0 6px 5px 25px}
 .vq-detail-prompt{margin:0;font-size:13px;line-height:1.65;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .vq-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(160px,22%)),1fr));gap:10px 18px;margin-top:12px}
@@ -1683,18 +1691,23 @@ window.__ModuleLoader__.load({
 .vq-btn--danger:enabled:hover{background:color-mix(in srgb,var(--red) 88%,var(--ink))}
 
 /* ---- dialog (§4.5) ---- */
-.vq-overlay{position:fixed;inset:0;z-index:50;background:var(--veil);backdrop-filter:blur(9px);
+.vq-overlay{position:fixed;inset:0;z-index:50;background:var(--veil);backdrop-filter:blur(6px);
   display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px;
   animation:vqFade .19s var(--ease)}
 @keyframes vqFade{from{opacity:0}to{opacity:1}}
-.vq-dialog{--pad:22px;width:100%;max-width:552px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;
-  background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:var(--shadow-pop);
+.vq-dialog{--pad:22px;--field-focus:color-mix(in srgb,var(--link) 50%,var(--vq-a));
+  width:100%;max-width:552px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:0 1px 4px #0002,var(--shadow-pop);
   animation:vqPop .26s var(--ease)}
+.vq-dialog-main{display:contents}
 @keyframes vqPop{from{opacity:0;transform:translateY(14px) scale(.976)}to{opacity:1;transform:none}}
 .vq-dialog-head{position:relative;isolation:isolate;overflow:hidden;flex:none;padding:18px var(--pad) 19px;
   border-bottom:1px solid var(--line)}
-.vq-dialog-head h2{display:flex;align-items:center;gap:9px;margin:0;font-size:18px;line-height:26px;font-weight:650;
-  letter-spacing:-.01em;padding-right:36px;color:var(--ink)}
+.vq-dialog-head:has(>.vq-scene)::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse 90% 74% at 94% 0,color-mix(in srgb,var(--vq-b) 13%,transparent),transparent),
+    linear-gradient(180deg,color-mix(in srgb,var(--panel) 36%,transparent),transparent 80%)}
+.vq-dialog-head h2{display:flex;align-items:center;gap:9px;margin:0;font-size:19px;line-height:26px;font-weight:650;
+  padding-right:36px;color:var(--ink)}
 .vq-dialog-head h2 svg{color:var(--link);stroke-width:2}
 .vq-dialog-head p{margin:5px 26px 0 0;font-size:12px;color:var(--ink-2);line-height:1.5}
 .vq-dialog-close{position:absolute;top:14px;right:14px;width:32px;height:32px;display:grid;place-items:center;
@@ -1704,7 +1717,7 @@ window.__ModuleLoader__.load({
 .vq-plan{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;margin:17px 0 0}
 .vq-plan > div{min-width:0}
 .vq-plan > div + div{padding-left:18px;border-left:1px solid var(--line-2)}
-.vq-plan dt{font-size:11.5px;color:var(--ink-2)}
+.vq-plan dt{font-size:12px;color:var(--ink-2)}
 .vq-plan dd{font-size:16px;line-height:1.4;letter-spacing:-.01em;color:var(--ink);font-weight:600;margin:3px 0 0;overflow-wrap:anywhere}
 .vq-dialog-body{padding:18px var(--pad);display:flex;flex-direction:column;gap:15px;min-height:0;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding:14px}
@@ -1716,29 +1729,31 @@ window.__ModuleLoader__.load({
 .vq-follow-mode .vq-btn{flex:1;min-width:0;padding:0 6px}
 .vq-follow-mode .vq-btn[aria-pressed=true]{background:var(--panel);color:var(--link);box-shadow:0 1px 4px #0002}
 .vq-follow-note{font-size:12px;line-height:1.5;margin:-7px 0 0;color:var(--amber,var(--ink-2))}
-.vq-composer{margin:0;padding:0 14px;background:color-mix(in srgb,var(--panel-hi) 60%,var(--panel));
-  border:1px solid var(--line-2);border-radius:13px;transition:border-color .17s,box-shadow .17s}
-.vq-composer:focus-within{border-color:color-mix(in srgb,var(--link) 70%,var(--panel));
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--link) 10%,transparent)}
+.vq-composer{margin:0;padding:0 14px;background:color-mix(in srgb,var(--ink) 2%,var(--panel));
+  border:1px solid var(--control-edge);border-radius:14px;transition:border-color .17s,box-shadow .17s,background-color .17s}
+.vq-composer:focus-within{background:var(--panel);border-color:var(--field-focus);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--field-focus) 12%,transparent)}
 .vq-composer:has(.vq-invalid){border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
 .vq-composer .vq-field{padding:11px 0 10px}
 .vq-composer .vq-field + .vq-field{border-top:1px solid var(--line)}
-.vq-composer .vq-field .vq-label{margin-bottom:5px}
+.vq-composer .vq-field .vq-label{margin-bottom:5px;font-weight:600}
 .vq-editor-label{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .vq-editor-label small{font-size:10.5px;color:var(--ink-3);font-weight:400}
+.vq-field:has(textarea) .vq-editor-label small{padding:0 6px;border-radius:5px;font-size:11px;
+  background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .vq-field:focus-within .vq-editor-label{color:var(--link)}
 .vq-composer .vq-invalid .vq-editor-label{color:var(--red)}
 .vq-composer .vq-field :is(.vq-input,.vq-textarea){display:block;background:transparent;border:0;box-shadow:none;
   padding:0;border-radius:0;outline:none;line-height:1.55;color:var(--ink)}
-.vq-composer .vq-input{font-size:15px;font-weight:550;height:25px}
-.vq-composer .vq-textarea{font-size:13.5px;min-height:78px}
+.vq-composer .vq-input{font-size:14px;font-weight:550;height:25px}
+.vq-composer .vq-textarea{font-size:14px;min-height:78px}
 .vq-attachments{padding:9px 0 11px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
 .vq-file-tools,.vq-file-label{display:flex;align-items:center;gap:6px}
 .vq-file-tools{justify-content:space-between;flex-wrap:wrap}
 .vq-file-tools .vq-link{height:28px;color:var(--link);font-size:12.5px;font-weight:550;padding:0 5px}
 .vq-file-tools .vq-link svg,.vq-file-label svg{width:15px;height:15px}
-.vq-file-label{font-weight:550}
-.vq-file-note{margin:5px 0 0;color:var(--ink-3);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.vq-file-label{font-size:13px;font-weight:600}
+.vq-file-note{margin:5px 0 0;color:var(--ink-3);font-size:12px;line-height:1.5;overflow-wrap:anywhere;text-wrap:balance}
 .vq-files{display:grid;gap:5px;list-style:none;padding:0;margin:6px 0 0;min-width:0}
 .vq-files li{display:flex;gap:7px;align-items:center;min-width:0;padding:6px 8px;background:var(--control);
   border:1px solid var(--line);border-radius:var(--r-sm);font-size:12px;color:var(--ink-2)}
@@ -1752,11 +1767,23 @@ window.__ModuleLoader__.load({
 .vq-files .vq-file-change{width:auto;color:var(--link);font-size:12px}
 .vq-files .vq-file-name .vq-file-invalid{color:var(--red);font-weight:600;white-space:normal}
 .vq-files li:has(.vq-file-invalid){border-color:var(--red)}
+@media(max-width:460px){
+  /* Keep actions with the name and give the full, selectable path its own line. */
+  .vq-attachments .vq-files li{display:grid;grid-template-columns:15px minmax(0,1fr) auto auto;gap:3px 6px}
+  .vq-attachments .vq-file-name{display:contents}
+  .vq-attachments .vq-file-name strong{grid-area:1/2;display:-webkit-box;-webkit-box-orient:vertical;
+    -webkit-line-clamp:2;overflow:hidden}
+  .vq-attachments .vq-file-name small{grid-column:1/-1}
+  .vq-attachments .vq-file-invalid{grid-row:2}
+  .vq-attachments .vq-files .vq-file-change{grid-area:1/3}
+  .vq-attachments .vq-files .vq-link:last-child{grid-area:1/4}
+}
 .vq-file-actions,.vq-form-decisions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .vq-form-decisions{margin-top:5px}
 .vq-form-decisions .vq-link{font-size:12px;min-height:28px;color:var(--link);white-space:normal;text-align:start}
 .vq-detail .vq-files{margin-block:10px}
 .vq-attachments .vq-err{display:flex;align-items:center;gap:6px;margin-top:5px}
+.vq-dialog input:placeholder-shown{text-overflow:ellipsis}
 .vq-dialog :is(input,textarea)::placeholder{color:var(--ink-3);font-weight:400;opacity:1}
 
 .vq-field{display:block;min-width:0}
@@ -1835,7 +1862,7 @@ window.__ModuleLoader__.load({
 }
 
 .vq-ws-title,.vq-ws-heading,.vq-ws-row,.vq-editor-actions,.vq-field-hint{display:flex;align-items:center;gap:7px}
-.vq-ws-title{justify-content:space-between;margin-bottom:6px;min-height:26px;font-size:12.5px;font-weight:550;color:var(--ink)}
+.vq-ws-title{justify-content:space-between;margin-bottom:6px;min-height:26px;font-size:13px;font-weight:600;color:var(--ink)}
 .vq-ws-title .vq-link{font-size:12px;color:var(--link);font-weight:500;padding:0 5px}
 .vq-ws-new,.vq-pin-fields{animation:vqRowIn .24s var(--ease)}
 .vq-ws-new{margin-top:9px;border-radius:13px;padding:13px;border:1px solid var(--ring);
@@ -1860,8 +1887,9 @@ window.__ModuleLoader__.load({
 .vq-field-hint svg{flex:none;margin-top:2px;color:var(--accent)}
 .vq-editor-actions .vq-field-hint{margin:0 auto 0 0;flex:1 1 195px}
 .vq-pin-toggle{font:inherit;color:var(--ink);background:transparent;border:0;cursor:pointer}
-.vq-pin-title{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:550}
-.vq-pin-title small{color:var(--ink-3);font-size:10.5px;font-weight:400;border:1px solid var(--line);border-radius:6px;padding:0 5px}
+.vq-pin-title{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
+.vq-pin-title small{color:var(--ink-3);font-size:11px;font-weight:400;border-radius:6px;padding:1px 6px;
+  background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .vq-pin-toggle .vq-selection{flex:1;min-width:0;text-align:right}
 .vq-pin-toggle[aria-expanded="true"] .vq-choice-chevron{transform:rotate(-90deg);color:var(--link)}
 .vq-pin-fields{padding:0 12px 12px}
@@ -1897,12 +1925,12 @@ window.__ModuleLoader__.load({
 .vq-form-feedback svg{flex:none;margin-top:2px}
 .vq-form-feedback[data-tone="error"]{color:var(--red);background:var(--red-soft)}
 .vq-dialog-foot{display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:15px var(--pad);
-  border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel-hi) 45%,var(--panel))}
-.vq-dialog-foot .vq-left{font-size:11.5px;color:var(--ink-3);line-height:1.55;overflow-wrap:anywhere}
+  border-top:1px solid var(--line);background:color-mix(in srgb,var(--ink) 2%,var(--panel))}
+.vq-dialog-foot .vq-left{font-size:12px;color:var(--ink-3);line-height:1.55;overflow-wrap:anywhere}
 .vq-dialog-foot .vq-right{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
-.vq-dialog-foot .vq-btn--primary{min-height:38px;gap:9px}
+.vq-dialog-foot .vq-btn--primary{min-height:38px;gap:9px;padding-inline:19px}
 .vq-dialog-foot .vq-btn--primary svg{transition:transform .22s var(--ease)}
-.vq-dialog-foot .vq-btn--primary:hover svg{animation:none;transform:translateX(2px)}
+.vq-dialog-foot .vq-btn--primary:enabled:hover svg{animation:none;transform:translateX(2px)}
 
 
 .vq-loading{position:relative}
@@ -1923,7 +1951,9 @@ window.__ModuleLoader__.load({
   @keyframes vqRead{from{opacity:.48}to{opacity:1}}
 }
 /* ---- toast (§4.6) ---- */
-.vq-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:60;
+/* Keep the hidden toast's slide within the scrollable area. */
+.vq-toast-anchor{position:sticky;bottom:0;height:0;pointer-events:none;z-index:60}
+.vq-toast{position:absolute;left:50%;bottom:18px;transform:translate(-50%,14px);
   display:flex;align-items:center;gap:9px;padding:11px 15px;border-radius:11px;
   background:var(--panel);border:1px solid var(--line-2);box-shadow:var(--shadow-pop);
   font-size:12.5px;color:var(--ink);opacity:0;pointer-events:none;
@@ -1950,7 +1980,7 @@ window.__ModuleLoader__.load({
 @container vqapp (max-width:760px){
   .vq-h1{font-size:21px}
   .vq-topbar{padding-bottom:14px}
-  .vq-trow{grid-template-columns:minmax(0,1fr) 102px 76px 156px}
+  .vq-trow{grid-template-columns:minmax(0,1fr) 104px 120px 140px}
   .vq-trow > .vq-cell.vq-k-cost,.vq-thead > span:nth-child(4){display:none}
   .vq-compact-cost{display:block}
   .vq-stat-title,.vq-pill{font-size:12px}
@@ -1966,10 +1996,8 @@ window.__ModuleLoader__.load({
   .vq-meta{gap:10px}
   .vq-hero-date{font-size:11px}
   .vq-queue-title{display:none}
-  .vq-tabs{width:100%}
   .vq-charts{gap:10px}
   .vq-chart-caption>span:last-child{margin-left:0}
-  .vq-tabs .vq-tab{font-size:13px;padding:0 7px}
   .vq-foot-tools{justify-content:flex-start}
   .vq-editor{padding:12px;gap:10px}
   .vq-editor .vq-editor-title{flex-basis:100%}
@@ -2016,12 +2044,10 @@ window.__ModuleLoader__.load({
   .vq-palette span{width:24px;height:13px}
   .vq-options{gap:5px}
   .vq-page .vq-report{padding-inline:5px;font-size:12px;gap:4px}
-  .vq-trow > .vq-row-actions .vq-link:has(svg){font-size:0;gap:0;padding:0 8px;min-height:34px}
-  .vq-trow > .vq-row-actions .vq-link svg{width:16px;height:16px}
+  .vq-trow > .vq-row-actions > .vq-link:has(svg){min-height:34px}
   .vq-row-actions{max-width:96px}
   .vq-trow > .vq-k-time{padding-left:4px}
   .vq-trow{grid-template-columns:fit-content(40%) minmax(0,1fr) auto}
-  .vq-tabs .vq-tab{font-size:12px;padding:0 4px;gap:4px}
   .vq-tname{font-size:13px}
 }
 @container vqapp (max-width:390px){
@@ -2036,7 +2062,6 @@ window.__ModuleLoader__.load({
   .vq-actions .vq-btn--primary svg{display:none}
   .vq-stat{padding-inline:9px}
   .vq-trow{gap:5px}
-  .vq-trow > .vq-row-actions .vq-link:has(svg){padding:0 6px}
 }
 @container vqapp (max-width:330px){
   .vq-palette{padding-inline:4px}
@@ -2047,7 +2072,9 @@ window.__ModuleLoader__.load({
 @media(max-width:540px){
   .vq-overlay{padding:10px}
   .vq-dialog{--pad:15px;border-radius:16px}
+  .vq-composer{padding-inline:10px}
   .vq-dialog-head{padding-block:15px}
+  .vq-dialog-head h2{font-size:17px}
   .vq-dialog-head p{margin-right:0;font-size:11.5px}
   .vq-plan{gap:7px;margin-top:13px}
   .vq-plan > div + div{padding-left:9px}
@@ -2061,11 +2088,27 @@ window.__ModuleLoader__.load({
   .vq-pin-toggle .vq-choice-chevron{grid-column:3;grid-row:1/3}
   .vq-pin-toggle .vq-selection{grid-column:2;text-align:left}
   .vq-dialog-foot{padding-block:12px;flex-wrap:wrap;gap:7px}
+  .vq-dialog-foot .vq-btn--primary{padding-inline:13px}
 }
-@media(min-width:541px) and (max-height:760px){
-  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-dialog-body{padding-block:12px;gap:10px}
-  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-composer .vq-textarea{min-height:58px}
-  .vq-dialog:has(.vq-pin-fields,.vq-ws-new) .vq-dialog-foot{padding-block:11px}
+/* Keep the last setting above the footer before making the form scroll. */
+@media(max-height:820px){
+  .vq-dialog-head{padding-top:14px}
+  .vq-dialog-head:has(>.vq-scene){padding-bottom:34px}
+  .vq-plan{margin-top:12px}
+  .vq-dialog-body{padding-block:14px;gap:12px}
+  .vq-composer .vq-field{padding-block:9px 8px}
+  .vq-composer .vq-textarea{min-height:66px}
+  .vq-attachments{padding-block:8px}
+  .vq-dialog-foot{padding-block:12px}
+}
+@media(max-height:760px){
+  .vq-dialog-head:has(>.vq-scene){padding-bottom:30px}
+  .vq-dialog-body{padding-block:12px;gap:10px}
+  .vq-composer .vq-field{padding-block:8px 7px}
+  .vq-composer .vq-textarea{min-height:58px}
+  .vq-dialog .vq-overlap{margin-top:8px;padding-block:7px}
+  .vq-choice-face,.vq-pin-toggle{padding-block:9px}
+  .vq-dialog-foot{padding-block:10px}
 }
 @media(max-height:590px){
   .vq-overlay{padding-block:8px}
@@ -2081,9 +2124,18 @@ window.__ModuleLoader__.load({
   .vq-composer .vq-textarea{min-height:54px}
 }
 @media(max-height:500px){
-  .vq-dialog{overflow:auto}
-  .vq-dialog-body{flex:none;overflow:visible}
-  .vq-dialog-foot{position:sticky;bottom:0}
+  .vq-dialog-head{padding-top:8px}
+  .vq-dialog-head:has(>.vq-scene){padding-bottom:19px}
+  .vq-plan{margin-top:6px}
+  .vq-dialog-body{padding-block:8px;gap:8px;scroll-padding-block:8px}
+  .vq-follow-note{margin-top:-2px}
+  .vq-composer .vq-field{padding-block:6px}
+  .vq-composer .vq-field .vq-label{margin-bottom:3px}
+}
+@media(max-height:360px),(max-width:540px) and (max-height:460px){
+  /* When the header and footer leave too little room, scroll the header with the fields. */
+  .vq-dialog-main{display:block;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:8px}
+  .vq-dialog-body{overflow:visible}
 }
 @media(pointer:coarse){
   .vq-page .vq-palette,.vq-page .vq-tab,.vq-page .vq-task,.vq-page .vq-link,.vq-page .vq-report{min-height:42px}
@@ -2092,28 +2144,27 @@ window.__ModuleLoader__.load({
 /* Layout follows the host panel, which may be narrower than the window. */
 .vq-page{--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--bg))}
 .vq-page[data-theme="light"]{--notice:color-mix(in srgb,var(--amber-dot) 14%,var(--panel))}
-/* Both views fill the host panel while keeping the same type scale and row heights. */
-.vq-app{--unit:13px;--title:15px;--gap:16px;--rule:color-mix(in srgb,var(--accent) 17%,var(--line))}
 .vq-app>*,.vq-layout>*{min-width:0}
 .vq-topbar{position:relative;z-index:5}
 .vq-topbar .vq-mark{width:1.18em;height:1.18em}
 .vq-topbar .vq-actions{gap:10px;flex-wrap:nowrap}
-.vq-appearance>summary{font-size:var(--unit);height:36px;border-radius:var(--r-md)}
+.vq-appearance>summary{font-size:var(--unit);height:36px;border-radius:var(--r-md);padding:0 12px;
+  background:color-mix(in srgb,var(--panel) 74%,transparent);box-shadow:inset 0 0 0 1px var(--rule);
+  transition:background-color .16s,box-shadow .16s}
+.vq-appearance:is(:hover,[open])>summary{background:var(--panel-hi);box-shadow:inset 0 0 0 1px var(--ring)}
 .vq-appearance,.vq-row-menu{position:relative}
 .vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary{
   list-style:none;cursor:pointer;color:var(--ink-2)}
 .vq-app summary::-webkit-details-marker{display:none}
 .vq-appearance>summary,.vq-inspect-more>summary,.vq-manage>summary,.vq-row-menu>summary{
   display:flex;align-items:center;justify-content:center;gap:.5em}
-.vq-appearance>summary::before,.vq-appearance>summary::after,.vq-jumps .vq-link+.vq-link::before{
+.vq-jumps .vq-link+.vq-link::before{
   content:"";height:1.1em;width:1px;background:var(--line-2)}
-.vq-appearance>summary::before{margin-right:.55em}
-.vq-appearance>summary::after{margin-left:.55em}
-.vq-swatch{width:2em;height:1em;border-radius:1em;background:var(--spectrum);box-shadow:0 0 0 2px var(--menu),0 0 0 3px var(--line)}
+.vq-swatch{width:2em;height:1em;border-radius:16px;background:var(--spectrum);box-shadow:inset 0 1px #ffffff45,inset 0 0 0 1px #0000000b}
 .vq-appearance>summary svg,.vq-manage>summary svg,.vq-day-title svg{width:1.05em;height:1.05em;transform:rotate(90deg)}
 .vq-appearance[open]>summary svg,.vq-manage[open]>summary svg,.vq-window-toggle[aria-expanded="true"] .vq-day-title svg{transform:rotate(-90deg)}
-.vq-picker{position:absolute;z-index:4;top:100%;right:0;display:grid;gap:3px;min-width:156px;padding:7px;border:1px solid var(--line);
-  background:var(--menu);box-shadow:var(--shadow-pop);border-radius:13px}
+.vq-picker{position:absolute;z-index:4;top:calc(100% + 4px);right:0;display:grid;gap:3px;min-width:156px;padding:7px;border:1px solid var(--line);
+  background:var(--menu);box-shadow:0 2px 6px #0001,var(--shadow-pop);border-radius:14px;animation:vqFade .14s var(--ease)}
 .vq-appearance .vq-picker{width:222px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 86px);
   overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .vq-motion-options,.vq-alert-settings{border-top:1px solid var(--line);padding:7px 9px;font-size:13px}
@@ -2168,15 +2219,18 @@ window.__ModuleLoader__.load({
 .vq-page .vq-overview button:enabled:active{transform:none}
 .vq-grid .vq-window-toggle{display:flex;min-height:var(--height);justify-content:space-between;gap:10px;border-radius:inherit;
   padding:var(--card-top) var(--inset) max(60px,calc(var(--height) * .46));align-items:flex-start;outline-offset:-3px}
+.vq-page[data-theme="dark"]:is([data-palette="aurora"],[data-palette="island"]) .vq-grid .vq-window-toggle{
+  background:linear-gradient(180deg,color-mix(in srgb,var(--scene-sky) 26%,transparent),transparent 66%)}
 .vq-window-info{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-width:0;max-width:62%}
 .vq-window-status{display:flex;align-items:center;gap:8px;color:var(--amber);font-weight:600;font-size:clamp(14px,1.16cqw,16px)}
-.vq-window-status .vq-dot{background:currentColor}
+.vq-window-status .vq-dot{background:currentColor;width:6px;height:6px;box-shadow:0 0 0 4px color-mix(in srgb,currentColor 11%,transparent)}
 .vq-window-status[data-inside="true"]{color:var(--mint)}
 .vq-window-range{flex-basis:100%;font-size:clamp(14px,1.1cqw,16px);line-height:1.5}
+.vq-page[data-theme="dark"][data-palette="island"] .vq-window-range{color:color-mix(in srgb,var(--ink-2) 60%,var(--ink))}
 .vq-zone{white-space:nowrap}
 .vq-window-clock{flex:none;max-width:38%;text-align:right;line-height:1.5;padding-top:2px}
 .vq-window-clock,.vq-wallet button{font-size:clamp(13px,1.07cqw,15px)}
-.vq-window-clock strong{display:block;font-size:clamp(16px,1.5cqw,21px);color:var(--ink);margin-top:1px;line-height:1.35}
+.vq-window-clock strong{display:block;font-size:clamp(16px,1.5cqw,21px);color:var(--ink);margin-top:1px;line-height:1.35;font-weight:650}
 .vq-grid .vq-scene .vq-lights{height:calc(var(--art) * 1.95)}
 .vq-reflection{transform-box:fill-box;transform-origin:center}
 .vq-bloom{position:absolute;bottom:0;left:0;width:100%;height:var(--art);opacity:0;
@@ -2191,8 +2245,9 @@ window.__ModuleLoader__.load({
     radial-gradient(ellipse 30% 15% at 68% 61%,color-mix(in srgb,var(--violet) 29%,transparent),transparent);
   transform:skewY(-13deg);filter:blur(4px)}
 .vq-day-title,.vq-balance strong,.vq-spent strong{display:block;color:var(--ink);font-size:var(--figure);
-  font-weight:700;line-height:1.3;letter-spacing:-.025em}
-.vq-day-title svg{width:.52em;height:.52em;margin-left:.21em;color:var(--ink-3);vertical-align:middle}
+  font-weight:650;line-height:1.3;letter-spacing:-.012em}
+.vq-day-title{display:inline-flex;align-items:center;gap:.22em;min-width:0;text-wrap:balance}
+.vq-day-title svg{width:.52em;height:.52em;flex:none;color:var(--ink-3)}
 .vq-window-toggle:hover .vq-day-title,.vq-appearance>summary:hover,.vq-balance:hover>span,.vq-manage>summary:hover,
 .vq-usage-toggle:hover .vq-spent strong{color:var(--link)}
 .vq-wallet{--wallet-bottom:14px;display:grid;isolation:isolate;min-width:0;min-height:var(--height);border-radius:var(--r-card);
@@ -2213,13 +2268,16 @@ window.__ModuleLoader__.load({
 .vq-usage-toggle[aria-expanded="true"] .vq-spent svg{transform:rotate(90deg)}
 .vq-week{grid-area:3/1/4/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;color:var(--ink)}
 .vq-wallet:has(.vq-panorama[data-drawn]) .vq-week{text-shadow:0 1px 3px var(--scene-sky)}
-.vq-week strong{font-weight:550}
+.vq-week strong{font-weight:650}
 .vq-usage-toggle:not(:has(.vq-trend)) .vq-week{justify-content:space-between}
 .vq-trend{grid-area:2/1/3/-1;position:absolute;inset:0;width:100%;height:100%;overflow:visible;
   color:var(--curve);pointer-events:none;filter:drop-shadow(0 1px 2px #01142a94)}
 .vq-page[data-theme="light"] .vq-trend{color:var(--link);filter:drop-shadow(0 1px 2px #fff9)}
-.vq-page[data-palette="island"] .vq-trend{grid-row:2/4;
-  height:clamp(28px,calc(100% + var(--wallet-bottom) - var(--sea-offset,40px)),100%)}
+/* Align the curve with the waterline, leaving the last row for the weekly total. */
+.vq-page[data-palette="island"] .vq-trend{
+  height:clamp(28px,calc(100% + 1.25em + var(--wallet-bottom) - var(--sea-offset,40px)),100%)}
+.vq-page[data-palette="island"] .vq-week{line-height:1.25;position:relative;
+  top:clamp(0px,calc(var(--wallet-bottom) + 1lh + 4px - var(--sea-offset,40px)),calc(var(--wallet-bottom) - 5px))}
 .vq-trend path:last-child{stroke:var(--ink);filter:drop-shadow(0 0 3px currentColor)}
 .vq-overview+.vq-pricing-source{margin-top:8px}
 .vq-digit{display:inline-block;vertical-align:bottom;overflow:clip}
@@ -2228,35 +2286,38 @@ window.__ModuleLoader__.load({
 .vq-digit>span[data-rise]::before{top:-100%}
 
 /* The two views use the same navigation baseline. */
-.vq-layout,.vq-queue{margin-top:var(--gap)}
+.vq-layout,.vq-queue{--sheet:color-mix(in srgb,var(--panel) 78%,var(--bg));
+  border:1px solid var(--rule);background:var(--sheet);border-radius:var(--r-card);box-shadow:var(--sheet-shadow);
+  padding:16px clamp(14px,1.8cqw,26px) 0;margin-top:18px}
 .vq-layout[data-inspecting="true"]{display:grid;grid-template-columns:minmax(0,2fr) minmax(272px,1fr);column-gap:24px;
   grid-template-rows:auto 1fr;grid-template-areas:"views inspector" "track inspector"}
 .vq-layout .vq-viewbar{grid-area:views}
 .vq-viewbar,.vq-views,.vq-jumps{display:flex;gap:10px;align-items:center}
-.vq-viewbar{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--rule)}
+.vq-viewbar{justify-content:space-between;align-items:flex-start;flex-wrap:wrap;border-bottom:1px solid var(--rule);container:vqviews/inline-size}
 .vq-find{display:flex;align-items:center;flex:0 1 22em;margin:0 0 .56em auto;min-width:0;gap:.5em;
-  border:1px solid var(--rule);border-radius:.65em;background:var(--panel-hi);padding:0 .7em;
-  font-size:max(12px,.92em);color:var(--ink-3)}
-.vq-find:focus-within{border-color:var(--link)}
+  border:1px solid var(--rule);border-radius:9px;background:color-mix(in srgb,var(--ink) 3.5%,transparent);padding:0 .75em;
+  font-size:max(12px,.92em);color:var(--ink-3);transition:border-color .16s,box-shadow .16s,background-color .16s}
+.vq-find:hover{border-color:var(--line-2)}
+.vq-find:focus-within{background:var(--panel);border-color:var(--link);box-shadow:0 0 0 3px var(--tint)}
 .vq-find svg{flex:none}
 .vq-find input{min-width:0;flex:1;margin:0;padding:0;border:none;background:none;color:var(--ink);font:inherit;
   height:max(32px,2.2em);appearance:none}
 .vq-find input:focus-visible{outline:none}
+.vq-find input:placeholder-shown{text-overflow:ellipsis}
 .vq-find input::placeholder{color:var(--ink-3)}
 .vq-find input::-webkit-search-cancel-button{display:none}
 .vq-find button{display:grid;place-items:center;cursor:pointer;border:0;padding:6px;margin-right:-5px;
   appearance:none;background:none;color:var(--ink-2);border-radius:5px}
 .vq-find button:hover{color:var(--link);background:var(--selected)}
 .vq-find span{white-space:nowrap;color:var(--link)}
-.vq-viewbar{container:vqviews/inline-size}
 .vq-findbar,.vq-dispatch-toggle,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-warning{
   display:flex;align-items:center;gap:10px}
-.vq-findbar{container:vqtools/inline-size;margin:0 0 .56em auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
+.vq-findbar{container:vqtools/inline-size;margin:0 0 12px auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
 .vq-findbar .vq-find{flex:1 1 0;max-width:22em;margin:0 0 0 auto;font-size:inherit}
 .vq-dispatch-toggle,.vq-dispatch-choices button,.vq-stepper button{font:inherit;cursor:pointer;color:var(--ink-2);
   appearance:none;background:none;border:0;padding:0;white-space:nowrap}
-.vq-dispatch-toggle{gap:.5em;max-width:48%;height:max(34px,calc(2.2em + 2px));padding:0 .8em;border-radius:.65em;
-  font-weight:500;transition:background-color .16s}
+.vq-dispatch-toggle{gap:.5em;max-width:48%;height:max(34px,calc(2.2em + 2px));padding:0 .8em;border-radius:9px;
+  background:var(--panel);box-shadow:inset 0 0 0 1px var(--line-2);font-weight:500;transition:background-color .16s}
 .vq-dispatch-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .vq-dispatch-name{flex:none}
 .vq-dispatch-value{border-inline-start:1px solid var(--line-2);padding-inline-start:.6em;color:var(--link)}
@@ -2279,8 +2340,7 @@ window.__ModuleLoader__.load({
 .vq-dispatch-choices button[aria-pressed="false"]:enabled:hover,.vq-stepper button:enabled:hover{
   color:var(--link);background:var(--panel-hover)}
 .vq-dispatch-choices button[aria-pressed="true"]{font-weight:650}
-.vq-dispatch-choices button[aria-pressed="true"],.vq-queue .vq-tabs .vq-tab[aria-selected="true"]{
-  background:var(--selected);color:var(--link)}
+.vq-dispatch-choices button[aria-pressed="true"]{background:var(--selected);color:var(--link)}
 .vq-dispatch-limit{grid-area:limit;justify-content:flex-end;gap:10px;min-width:0}
 .vq-dispatch-limit label{font-weight:500;line-height:1.3;text-wrap:balance}
 .vq-stepper,.vq-dispatch-fixed{width:var(--settings-field);flex:none}
@@ -2318,7 +2378,15 @@ window.__ModuleLoader__.load({
 @container vqtools (max-width:350px){
   .vq-dispatch-toggle svg:first-child{display:none}
 }
+@container vqtools (max-width:310px){
+  .vq-find:has([role="status"]){gap:3px;padding-inline:6px}
+  .vq-find:has([role="status"])>svg{display:none}
+  .vq-find input{flex-basis:6em}
+  .vq-find span{white-space:normal;word-break:keep-all;line-height:1.15;text-align:center}
+}
 @container vqviews (min-width:920px){
+  .vq-findbar{font-size:13px}
+  .vq-views button{--title:16px}
   .vq-editor.vq-dispatch-editor{grid-template-columns:clamp(290px,31cqw,410px) minmax(0,1fr) auto auto;
     grid-template-areas:"modes counts limit actions" "modes info limit actions";row-gap:2px;padding-block:13px}
   .vq-dispatch-info:not([role="alert"]) svg{display:none}
@@ -2334,6 +2402,7 @@ window.__ModuleLoader__.load({
   .vq-dispatch-editor .vq-dispatch-buttons{border:0;padding:0;justify-self:end}
 }
 @container vqviews (max-width:800px){
+  .vq-views button{--tab-space:6px}
   .vq-findbar{order:3;flex:1 1 100%;margin:0 0 8px}
   .vq-findbar .vq-find{order:0;flex:1 1 0;max-width:none;margin:0}
 }
@@ -2370,64 +2439,67 @@ window.__ModuleLoader__.load({
 }
 .vq-views{gap:24px}
 .vq-views button{position:relative;cursor:pointer;appearance:none;background:none;font:inherit;font-size:var(--title);font-weight:500;
-  line-height:1.45;color:var(--ink-2);border:0;padding:.05em .1em .6em}
+  line-height:34px;color:var(--ink-3);border:0;padding:0 0 var(--tab-space,12px);transition:color .16s}
 .vq-views button[aria-pressed="true"]{color:var(--ink);font-weight:700}
-.vq-views button[aria-pressed="true"]::after{content:"";position:absolute;inset:auto 0 -1px;height:max(3px,.19em);background:var(--accent)}
+.vq-views button[aria-pressed="true"]::after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:var(--accent);border-radius:3px}
 .vq-views button:hover{color:var(--link)}
 .vq-layout .vq-link,.vq-viewbar .vq-link,.vq-queue .vq-row-actions>.vq-link{
-  min-height:2em;height:auto;font-size:var(--unit);padding:.16em .32em;gap:.4em;color:var(--link);font-weight:550}
+  min-height:2em;height:auto;font-size:var(--unit);padding:.16em .32em;gap:.4em;color:var(--link);font-weight:500}
 .vq-layout .vq-link svg,.vq-viewbar .vq-link svg,.vq-queue .vq-row-actions>.vq-link svg{height:1.12em;width:1.12em;flex:none}
 .vq-layout .vq-link--danger{color:var(--red)}
-.vq-jumps{padding-bottom:.58em;font-size:var(--unit)}
+.vq-jumps{min-height:34px;font-size:var(--unit)}
 .vq-jumps .vq-link{color:var(--ink-2);font-weight:500;padding-inline:.1em}
 .vq-jumps .vq-link+.vq-link::before{margin-inline:.35em .5em}
 .vq-app .vq-link.vq-review-link,.vq-queue .vq-row-actions>.vq-review-link{color:var(--amber)}
 .vq-review-link svg:first-child,.vq-tag--amber svg,.vq-state[data-state="review"] svg,.vq-review-card>svg{color:var(--amber-dot);flex:none}
 
 /* Ordered list, fixed time column and one shared spine. */
-.vq-track{grid-area:track;--time:88px;--rail:40px;--node:12px}
+.vq-track{grid-area:track;--time:82px;--rail:40px;--node:10px}
 .vq-tbody{position:relative}
 .vq-line time,.vq-k-time{border-radius:.42em}
-.vq-track ol{position:relative;margin:var(--gap) 0;padding:0;list-style:none;isolation:isolate}
-.vq-track ol::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--time) + var(--rail) / 2 - .8px);
-  width:1.6px;background:var(--accent);opacity:.82}
+.vq-track ol{position:relative;margin:12px 0 16px;padding:0;list-style:none;isolation:isolate}
+.vq-track ol::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--time) + var(--rail) / 2 - 1px);
+  width:2px;opacity:.32;background:linear-gradient(transparent,var(--accent) 32px,var(--accent) calc(100% - 32px),transparent)}
 .vq-line{display:grid;grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;
-  position:relative;align-items:center;min-height:60px;padding:3px 0}
-.vq-line::before{content:"";position:absolute;inset:3px -.5em 3px var(--time);border-radius:.7em;z-index:-1}
+  position:relative;align-items:center;min-height:66px;padding:3px 0}
+.vq-line::before{content:"";position:absolute;inset:2px 0 2px var(--time);border-radius:11px;z-index:-1;
+  transition:background-color .16s}
 .vq-line:hover::before{background:var(--panel-hover)}
-.vq-line[data-selected="true"]::before{background:var(--selected);box-shadow:inset 4px 0 var(--accent)}
-.vq-line[data-selected="true"][data-kind="review"]::before{background:var(--notice);box-shadow:inset 4px 0 var(--amber-dot)}
-.vq-line time{text-align:right;padding-right:17%;color:var(--ink);font-size:16px;font-weight:600;line-height:1.18;overflow-wrap:anywhere}
+.vq-line[data-selected="true"]::before{background:var(--tint);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 20%,transparent)}
+.vq-line[data-selected="true"][data-kind="review"]::before{background:var(--notice);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--amber-dot) 22%,transparent)}
+.vq-line time{text-align:right;padding-right:10%;color:var(--ink-2);font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.vq-line time span{display:block;color:var(--ink-3);font-size:12px;font-weight:400;margin-bottom:2px}
 .vq-node{width:var(--node);height:var(--node);border-radius:50%;justify-self:center;display:grid;place-content:center;
-  position:relative;background:var(--accent);color:var(--amber-dot);box-shadow:0 0 0 3px var(--bg)}
+  position:relative;background:var(--accent);color:var(--amber-dot);box-shadow:0 0 0 3px var(--sheet)}
 .vq-node>i{position:absolute;inset:-1px;opacity:0;border-radius:50%;pointer-events:none;color:var(--accent);
   border:1px solid currentColor;background:color-mix(in srgb,currentColor 21%,transparent)}
 .vq-line[data-kind="running"] .vq-node>i{color:var(--mint-dot)}
-.vq-line[data-kind="running"] .vq-node{background:var(--mint-dot);box-shadow:0 0 0 5px color-mix(in srgb,var(--mint-dot) 24%,var(--bg))}
+.vq-line[data-kind="running"] .vq-node{background:var(--mint-dot);box-shadow:0 0 0 3px var(--sheet),0 0 0 6px color-mix(in srgb,var(--mint-dot) 23%,transparent)}
 .vq-line:is([data-kind="pending"],[data-kind="paused"],[data-kind="loading"]) .vq-node{background:var(--ink-3)}
-.vq-line[data-kind="review"] .vq-node{width:calc(var(--node)*1.5);height:calc(var(--node)*1.5);background:var(--bg)}
-.vq-line[data-kind="review"] .vq-node svg{width:calc(var(--node)*1.6);height:calc(var(--node)*1.6)}
-.vq-line-title{display:grid;gap:.05em;min-width:0;cursor:pointer;padding:.35em .5em .35em .65em;text-align:left;
+.vq-line[data-kind="review"] .vq-node{width:18px;height:18px;background:var(--sheet)}
+.vq-line[data-kind="review"] .vq-node svg{width:18px;height:18px}
+.vq-line-title{display:grid;gap:.2em;min-width:0;cursor:pointer;padding:.35em .5em .35em .65em;text-align:left;
   border:0;background:none;font:inherit;color:var(--ink);font-size:var(--unit);line-height:1.45}
 .vq-line-title strong,.vq-line-title span,.vq-name-stack small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.vq-line-title strong{font-size:var(--title);font-weight:650}
+.vq-line-title strong{font-size:var(--title);font-weight:600;transition:color .16s}
 .vq-line-title:hover strong{color:var(--link)}
-.vq-line-title span{color:var(--ink-2)}
+.vq-line-title span{color:var(--ink-3)}
 .vq-line-title .vq-line-caption{display:flex;align-items:center;white-space:pre}
 .vq-line-title .vq-line-caption>span{min-width:0;color:inherit;white-space:nowrap}
 .vq-line[data-kind="review"] .vq-line-title span{color:var(--amber)}
 .vq-line[data-kind="running"] .vq-line-title span{color:var(--mint);font-weight:550}
 .vq-running{display:inline-block;width:.94em;height:.94em;border:2px dotted var(--mint-dot);border-radius:50%;vertical-align:-.09em;flex:none}
 .vq-line-title .vq-running{margin-right:.55em}
+.vq-line>.vq-link{color:color-mix(in srgb,var(--link) 65%,var(--ink-2));padding-inline:.7em}
 .vq-now{position:relative;display:flex;align-items:center;min-height:32px}
-.vq-now::after{content:"";flex:1;border-top:2px dashed var(--accent);opacity:.72}
-.vq-now span{width:var(--time);text-align:center;padding:.18em 0;background:var(--selected);color:var(--link);font-size:var(--unit);font-weight:650;border-radius:.44em}
+.vq-now::after{content:"";flex:1;border-top:1px dashed var(--accent);opacity:.75;mask-image:linear-gradient(to right,#000,#0004)}
+.vq-now span{width:var(--time);text-align:center;padding:4px 0;background:var(--tint);color:var(--link);font-size:12px;font-weight:600;border-radius:8px}
 
 /* Task details open alongside the timeline or below it on narrow panels. */
 .vq-inspector{grid-area:inspector;border-left:1px solid var(--rule);padding:0 0 var(--gap) 24px;overflow-wrap:anywhere;color:var(--ink-2);font-size:var(--unit)}
 .vq-inspector>section{position:sticky;top:12px;padding-top:2px;scroll-margin-top:12px}
 .vq-inspector h2[tabindex="-1"]:focus{outline:none}
-.vq-inspector h2{margin:0;color:var(--ink);font-size:17px;font-weight:700;line-height:1.4}
+.vq-inspector h2{margin:0;color:var(--ink);font-size:17px;font-weight:700;line-height:1.4;text-wrap:balance}
 .vq-requeue-hint{margin:.5em 0 .8em;font-size:max(12px,.88em);color:var(--ink-3)}
 .vq-inspect-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:1.08em;color:var(--ink-3)}
 .vq-inspector .vq-inspect-head .vq-link{padding:0;min-height:1.5em}
@@ -2435,12 +2507,13 @@ window.__ModuleLoader__.load({
 .vq-inspector .vq-inspect h2{font-size:17px;scroll-margin-top:4em}
 .vq-context{margin-top:.32em;display:flex;align-items:center;gap:.5em}
 .vq-context svg{flex:none;width:1.2em;height:1.2em}
-.vq-review-card{display:flex;gap:.6em;padding:.64em .8em;margin:1em 0 0 -.3em;border-radius:.52em;
-  border:1px solid color-mix(in srgb,var(--amber-dot) 42%,transparent);background:var(--notice)}
+.vq-review-card{display:flex;gap:.6em;padding:12px;margin:1em 0 0;border-radius:12px;
+  border:1px solid color-mix(in srgb,var(--amber-dot) 22%,transparent);background:var(--notice)}
 .vq-review-card>svg{width:1.4em;height:1.4em;margin-top:.1em}
 .vq-review-card strong{color:var(--amber);font-size:1.14em}
-.vq-review-card p{margin:.17em 0 0;font-size:max(12px,.88em);color:var(--ink)}
-.vq-facts{display:grid;grid-template-columns:minmax(0,34%) 1fr;gap:.32em .6em;margin:.94em 0 0;padding-bottom:1.06em;border-bottom:1px solid var(--rule)}
+.vq-review-card p{margin:.32em 0 0;font-size:max(12px,.88em);line-height:1.65;color:var(--ink)}
+.vq-facts{display:grid;grid-template-columns:minmax(0,34%) 1fr;gap:.56em .6em;margin:1.1em 0 .62em;
+  padding-bottom:1.1em;border-bottom:1px solid var(--rule);color:var(--ink-3)}
 .vq-facts dd{margin:0;color:var(--ink)}
 .vq-verify{margin:1.14em 0 .7em}
 .vq-verify label{display:flex;align-items:center;gap:.72em;color:var(--ink);cursor:pointer}
@@ -2463,35 +2536,48 @@ window.__ModuleLoader__.load({
 
 /* List, secondary filters, queue management and shared usage summary */
 .vq-queue-title,#vq-insights-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap;margin:0;padding:0;border:0}
-.vq-queue .vq-queue-head{justify-content:space-between;padding:1.12em 0 .8em;gap:6px 14px;font-size:var(--unit);border-bottom-color:var(--rule)}
-.vq-queue .vq-tabs{width:auto;display:flex;gap:.75em;min-height:0}
-.vq-queue .vq-tabs::after{content:none}
-.vq-queue .vq-tabs .vq-tab{font-size:inherit;padding:.25em .78em;gap:.45em;border-radius:.48em;min-height:max(34px,2em)}
-.vq-queue .vq-tab .vq-c,.vq-activity .vq-state strong{font:inherit;color:inherit}
-.vq-queue .vq-activity{padding:0;gap:.12em .6em;border-bottom:0;font-size:.9em}
+.vq-queue .vq-queue-head{justify-content:space-between;padding:12px 0;gap:6px 10px;font-size:var(--unit);border-bottom:0}
+.vq-queue .vq-tabs{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:11px;
+  background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.vq-queue .vq-tabs .vq-tab{font-size:inherit;padding:.25em .86em;gap:.45em;border-radius:8px;min-height:30px;
+  font-weight:500;transition:background-color .16s,color .16s,box-shadow .16s}
+.vq-queue .vq-tabs .vq-tab[aria-selected="true"]{font-weight:600;background:var(--menu);color:var(--ink);
+  box-shadow:0 1px 4px #0001,inset 0 0 0 1px var(--rule)}
+.vq-queue .vq-tabs .vq-tab[aria-selected="false"]:hover{background:var(--panel-hover)}
+.vq-activity .vq-state strong{font:inherit;color:inherit}
+.vq-queue .vq-activity{padding:0;gap:.12em .5em;border-bottom:0;font-size:var(--unit)}
 .vq-queue .vq-state{font-size:inherit;padding:.3em .48em}
 .vq-queue .vq-state svg{width:1.18em;height:1.18em}
 .vq-queue .vq-state[data-state="review"]{font-weight:600}
 .vq-queue .vq-tbody .vq-trow[data-review="true"]::before{transform:none;opacity:1;background:var(--amber-dot)}
 .vq-queue .vq-trow:has(.vq-row-menu[open]){z-index:3}
-.vq-name-stack{min-width:0;display:grid;text-align:left}
-.vq-name-stack small{color:var(--ink-2);font-size:max(12px,.95em)}
+.vq-name-stack{min-width:0;display:grid;gap:2px;text-align:left}
+.vq-name-stack small{color:var(--ink-3);font-size:12px}
+.vq-task-context{display:flex;align-items:center;gap:6px;min-width:0}
+.vq-task-context .vq-tid{max-width:none;margin-left:2px;padding-left:8px;line-height:1.1;border-left:1px solid var(--line-2)}
 .vq-queue .vq-task{gap:.65em}
 .vq-queue .vq-task .vq-chev{height:1.08em;width:1.08em}
 .vq-queue .vq-tid{font-size:max(11px,.74em)}
 .vq-queue .vq-tname{font-size:14px;font-weight:600;line-height:1.4}
 .vq-tag--waiting{color:var(--link)}
 .vq-tag--waiting .vq-dot{background:var(--accent)}
-.vq-queue .vq-tag{font-size:inherit;gap:.56em;font-weight:540}
-.vq-queue .vq-tag .vq-dot{width:.65em;height:.65em}
+.vq-queue .vq-tag{font-size:inherit;gap:.5em;font-weight:500}
+.vq-queue .vq-tag .vq-dot{width:7px;height:7px}
 .vq-queue .vq-tag svg{height:1.2em;width:1.2em}
 .vq-queue .vq-trow{border-color:var(--rule)}
 .vq-queue .vq-cell{font-size:inherit}
-.vq-queue .vq-thead{font-size:12px;font-weight:500;color:var(--ink-2)}
+.vq-queue .vq-k-cost{color:var(--ink);font-weight:550}
+.vq-queue .vq-thead{font-size:12px;font-weight:550;color:var(--ink-3);border-radius:9px;
+  background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .vq-queue .vq-right{text-align:left}
-.vq-row-menu>summary{padding:0 .3em;min-height:max(32px,1.8em);min-width:32px;letter-spacing:.1em;line-height:1}
-.vq-row-menu>summary:hover,.vq-row-menu[open]>summary{background:var(--panel-hover);border-radius:.35em}
-.vq-row-menu .vq-picker{min-width:130px}
+.vq-row-menu>summary{padding:0 .3em;min-height:max(32px,1.8em);min-width:32px;letter-spacing:.1em;line-height:1;
+  color:var(--ink-3);border-radius:8px;transition:color .16s,background-color .16s}
+.vq-row-menu>summary:hover,.vq-row-menu[open]>summary{background:var(--panel-hover);color:var(--ink)}
+.vq-row-menu .vq-picker{min-width:144px;width:max-content;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.vq-row-menu .vq-link{font-size:13px;border-radius:8px}
+.vq-row-menu .vq-link:not(:has(svg)){padding-inline-start:37px}
+.vq-row-menu .vq-link--danger{color:var(--red)}
+.vq-page [data-above]>.vq-picker{top:auto;bottom:calc(100% + 4px)}
 .vq-queue .vq-row-actions{justify-content:space-between;gap:.3em;flex-wrap:nowrap}
 .vq-queue .vq-row-menu{margin-left:auto}
 .vq-queue .vq-group-head{font-size:var(--unit);padding:1em .42em;border-color:var(--rule)}
@@ -2506,13 +2592,23 @@ window.__ModuleLoader__.load({
 .vq-app>.vq-insights{border-top:1px solid var(--rule);padding-top:.48em;margin:var(--gap) 0 0;font-size:var(--unit)}
 .vq-app>.vq-insights>summary{font-size:14px;font-weight:600;color:var(--ink);gap:.55em}
 .vq-app>.vq-insights>summary>.vq-chev{width:1.05em;height:1.05em}
-.vq-app>.vq-foot-side{justify-content:flex-end;border-top:1px solid var(--rule);margin-top:var(--gap);
-  font-size:12px;color:var(--ink-2);padding:13px 4px 0}
+.vq-app>.vq-foot-side{justify-content:flex-end;font-size:12px;color:var(--ink-3);padding:12px 4px 0}
 #vq-usage-detail{font-size:var(--unit);margin:clamp(10px,1.05cqw,16px) 0 0}
+@container vqapp (min-width:601px){
+  .vq-queue .vq-tbody>.vq-trow:first-child{border-top-color:transparent}
+  .vq-table .vq-empty{border-top:0}
+}
+@container vqapp (min-width:355px){
+  .vq-queue .vq-k-status .vq-tag{padding:4px 8px;border-radius:8px;background:color-mix(in srgb,currentColor 7%,transparent)}
+}
 @container vqapp (min-width:761px){
   .vq-queue .vq-trow{grid-template-columns:minmax(0,2.12fr) minmax(112px,1fr) minmax(90px,1fr) minmax(92px,.86fr) minmax(146px,.94fr);
-    padding:3px 12px;min-height:53px}
-  .vq-queue .vq-thead{min-height:40px}
+    padding:4px 12px 4px 18px;min-height:60px}
+  .vq-queue .vq-thead{min-height:36px}
+}
+@container vqapp (min-width:1000px){
+  .vq-queue .vq-tname{font-size:15px}
+  .vq-queue .vq-k-time,.vq-queue .vq-k-cost{font-size:14px}
 }
 
 @container vqapp (max-width:960px){
@@ -2523,13 +2619,13 @@ window.__ModuleLoader__.load({
   .vq-layout[data-inspecting="true"]{grid-template-columns:minmax(0,1fr) 284px}
   .vq-layout .vq-inspector{padding-left:2.3cqw}
   .vq-line-title{padding-inline:.26em}
-  .vq-track{--rail:34px;--time:82px}
-  .vq-line time{font-size:15px}
+  .vq-track{--rail:34px}
   .vq-jumps{gap:.3em}
   .vq-jumps .vq-link+.vq-link::before{margin-inline:.1em}
-  .vq-queue .vq-activity{font-size:13px}
 }
 @container vqapp (max-width:760px){
+  .vq-layout,.vq-queue{padding-top:12px}
+  .vq-queue .vq-tabs .vq-tab{padding-inline:.68em}
   .vq-layout[data-inspecting="true"]{grid-template-columns:100%;grid-template-areas:"views" "track" "inspector";grid-template-rows:auto auto auto}
   .vq-layout .vq-inspector{border-left:0;border-top:1px solid var(--rule);padding:var(--gap) 0 0}
   .vq-inspector>section{position:relative;top:auto}
@@ -2539,35 +2635,46 @@ window.__ModuleLoader__.load({
   .vq-queue .vq-row-actions{justify-content:flex-end}
   .vq-window .vq-hero{grid-template-columns:1fr 1fr;gap:12px 0}
   .vq-window .vq-hero .vq-budget{grid-column:1/-1;border:0;padding-top:10px;border-top:1px solid var(--line-2)}
-  .vq-queue .vq-tabs .vq-tab{font-size:13px}
   .vq-topbar .vq-actions .vq-report{font-size:0;padding:0 6px}
   .vq-topbar .vq-actions .vq-report svg{width:17px;height:17px;display:block}
-  .vq-topbar .vq-appearance>summary::before,.vq-topbar .vq-appearance>summary::after{display:none}
+  .vq-topbar .vq-appearance>summary{padding-inline:8px}
   .vq-topbar .vq-actions{gap:8px}
   .vq-topbar .vq-actions>.vq-btn--primary{padding-inline:.8em}
   .vq-window .vq-stat{flex-direction:column;align-items:flex-start}
 }
 @container vqapp (max-width:600px){
+  /* Release both gutters to the task content in the narrow host pane. */
+  .vq-layout,.vq-queue{--sheet:var(--bg);padding:0;border:0;background:none;box-shadow:none}
+  .vq-app>.vq-foot-side{border-top:1px solid var(--rule)}
   .vq-queue .vq-trow:not(.vq-thead){grid-template-columns:minmax(0,1fr) auto;
-    grid-template-areas:"task task" "time actions" "status actions";gap:2px 8px;padding:9px 9px 9px 14px}
-  .vq-queue .vq-trow>.vq-k-time,.vq-queue .vq-trow .vq-detail{padding-left:0}
+    grid-template-areas:"task task" "time actions" "status actions";gap:2px 10px;padding:8px 6px 8px 11px}
+  .vq-queue .vq-trow:not([data-session-detail],[data-selecting]){--task-indent:20px}
+  .vq-queue .vq-trow::before{left:2px}
+  .vq-queue .vq-trow>.vq-k-time,.vq-queue .vq-trow>.vq-k-status,.vq-queue .vq-trow .vq-detail{padding-left:var(--task-indent,0px)}
+  .vq-queue .vq-trow>.vq-k-time{color:var(--ink-3);font-size:12px}
+  .vq-queue .vq-trow .vq-tag{font-size:12px}
   .vq-queue .vq-trow>.vq-k-status{min-width:0}
   .vq-queue .vq-trow .vq-row-actions{max-width:none}
   .vq-queue .vq-trow .vq-tname{font-size:15px}
-  .vq-queue .vq-trow>.vq-task{gap:.45em}
+  .vq-queue .vq-trow>.vq-task{gap:.45em;padding-block:2px}
   .vq-queue .vq-trow>.vq-row-actions>.vq-link:has(svg){font-size:13px;gap:.25em;padding:0 .3em}
   .vq-window .vq-hero .vq-stat+.vq-stat{border-left:0}
   .vq-window .vq-hero{grid-template-columns:1fr}
   .vq-window .vq-hero .vq-stat{padding:0 14px}
   .vq-topbar .vq-actions{gap:5px}
   .vq-topbar .vq-h1{font-size:18px;gap:6px}
-  .vq-topbar .vq-appearance>summary{gap:5px}
+  .vq-topbar .vq-appearance>summary{gap:5px;padding-inline:4px;background:none;box-shadow:none}
   .vq-topbar .vq-swatch{width:1.55em;height:.8em}
   .vq-viewbar{gap:5px 10px}
   .vq-jumps svg:last-child{display:none}
   .vq-views{gap:14px}
   .vq-app>.vq-foot-side{gap:4px 10px}
-  .vq-queue .vq-tabs{gap:3px}
+}
+@container vqapp (min-width:355px) and (max-width:600px){
+  .vq-queue .vq-trow:not(.vq-thead,[data-session-detail],[data-selecting]){
+    grid-template-columns:minmax(0,max-content) minmax(96px,1fr) auto;
+    grid-template-areas:"task task task" "time status actions"}
+  .vq-queue .vq-trow>.vq-k-status{padding-left:0}
 }
 @container vqapp (max-width:455px){
   .vq-appearance .vq-picker{right:-58px}
@@ -2585,23 +2692,24 @@ window.__ModuleLoader__.load({
   .vq-window-clock strong{font-size:15px}
   .vq-wallet{padding-inline:12px}
   .vq-balance strong[data-empty="true"]{font-size:13px}
-  .vq-track{--time:76px;--rail:29px;--node:11px}
+  .vq-track{--time:76px;--rail:29px}
   .vq-track .vq-line{grid-template-columns:var(--time) var(--rail) minmax(0,1fr) auto;min-height:62px}
-  .vq-now span{font-size:12px}
   .vq-line-title strong{font-size:15px}
   .vq-line-title span{font-size:12px}
   .vq-track .vq-line>.vq-link{font-size:12px;gap:2px;padding-inline:1px;min-height:34px}
   .vq-track .vq-line>.vq-link svg{display:none}
   .vq-track .vq-line time{padding-right:6%;font-size:14px}
-  .vq-line[data-kind="review"] .vq-node{box-shadow:0 0 0 1px var(--bg)}
+  .vq-line[data-kind="review"] .vq-node{box-shadow:0 0 0 1px var(--sheet)}
 }
 @container vqapp (max-width:350px){
+  .vq-day-title{font-size:16px}
   .vq-page .vq-topbar{gap:5px 4px}
   .vq-topbar .vq-h1{font-size:15px;gap:4px}
   .vq-topbar .vq-actions>.vq-btn--primary{font-size:12px;padding-inline:7px}
   .vq-topbar .vq-actions .vq-report{width:22px}
   .vq-topbar .vq-actions .vq-btn--primary svg{display:none}
   .vq-views button{font-size:15px}
+  .vq-queue .vq-tabs:has(>.vq-tab:nth-child(4)) .vq-tab{padding-inline:.42em;gap:.32em}
   .vq-jumps .vq-link{font-size:12px}
   .vq-jumps svg{display:none}
   .vq-topbar .vq-appearance .vq-picker{right:-52px}
@@ -2610,7 +2718,9 @@ window.__ModuleLoader__.load({
   .vq-track .vq-line>time,.vq-track .vq-line>.vq-node{grid-row:1/3}
   .vq-track .vq-line>.vq-link{grid-column:3;justify-self:start;min-height:29px;padding-inline:.35em}
 }
-
+@container vqapp (max-width:280px){
+  .vq-queue .vq-tabs:has(>.vq-tab:nth-child(4)){display:grid;grid-template-columns:repeat(2,1fr);width:100%}
+}
 
 @media(max-height:800px){
   .vq-app{padding-bottom:24px}
@@ -2634,7 +2744,7 @@ window.__ModuleLoader__.load({
 .vq-trow[data-session-detail]>.vq-detail{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:0 8px 0 1.73em}
 .vq-trow[data-session-detail]>.vq-detail>*{flex:1 1 100%;min-width:0;margin:0}
 .vq-trow[data-session-detail]>.vq-detail>.vq-receipt-note{flex:1 1 220px;color:var(--ink-3)}
-.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions{flex:0 0 auto;margin-left:auto}
+.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions{flex:0 1 auto;margin-left:auto;justify-content:flex-end}
 .vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions .vq-btn{gap:4px;padding-inline:5px;font-size:12px}
 .vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions svg{transition:transform .2s var(--ease)}
 .vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions [aria-expanded="true"] svg{transform:rotate(90deg)}
@@ -2658,12 +2768,19 @@ window.__ModuleLoader__.load({
   .vq-queue .vq-trow[data-session-detail]{grid-template-columns:minmax(0,1fr) auto;
     grid-template-areas:"task task" "status actions" "cost actions";padding:10px 12px;gap:3px 6px}
   .vq-trow[data-session-detail]>.vq-detail{padding:6px 0 0;gap:7px}
-  .vq-session-facts dl{grid-template-columns:28% minmax(0,1fr);overflow-wrap:anywhere}
+  .vq-session-facts dl{grid-template-columns:fit-content(40%) minmax(0,1fr);overflow-wrap:anywhere}
 }
-.vq-queue .vq-tbody .vq-trow:is(.is-open,[data-review="true"]){padding-left:20px}
-.vq-queue .vq-tabs{flex-wrap:wrap}
-.vq-history-tools{display:flex;align-items:center;gap:.35em .55em;flex-wrap:wrap;padding:.65em 0;color:var(--ink-2);
-  font-size:max(12px,.93em);border-bottom:1px solid var(--rule)}
+@container vqapp (max-width:300px){
+  .vq-queue .vq-trow[data-selecting]{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);
+    grid-template-areas:"task task" "time status" "actions actions"}
+  .vq-queue .vq-trow[data-session-detail]{grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"task task" "status cost" "actions actions"}
+}
+.vq-history-tools{display:flex;align-items:center;gap:.35em .55em;flex-wrap:wrap;color:var(--ink-2);font-size:max(12px,.93em)}
+.vq-history-tools:has(>small){flex-basis:100%;padding-top:.55em;border-top:1px solid var(--rule)}
+.vq-queue-head:has(.vq-history-tools>.vq-link:only-child) .vq-activity{margin-left:auto}
+.vq-history-tools>.vq-link:only-child{background:var(--tint);border-radius:8px;padding-inline:11px}
+.vq-history-tools>.vq-link:only-child:hover{background:var(--selected)}
 .vq-history-tools .vq-link{min-height:32px;height:auto;font:inherit}
 .vq-history-tools .vq-link:not(.vq-link--danger){color:var(--link)}
 .vq-history-tools .vq-link--danger{color:var(--red)}
@@ -2696,7 +2813,7 @@ window.__ModuleLoader__.load({
       .vq-grid .vq-window-toggle[data-shine]::after{opacity:.95}
       @supports (offset-path:inset(0 round 10px)){
         .vq-sweep{display:block;overflow:hidden;padding:1.5px;background:none;border-radius:var(--r-md)}
-        .vq-line .vq-sweep{inset:3px -.5em 3px var(--time);border-radius:.7em}
+        .vq-line .vq-sweep{inset:2px 0 2px var(--time);border-radius:11px}
         .vq-sweep::before{content:"";position:absolute;opacity:0;
           width:clamp(110px,18%,210px);height:46px;offset-path:inset(0 round var(--r-md));offset-rotate:auto;
           background:radial-gradient(ellipse closest-side,var(--mint) 4%,var(--mint-dot) 25%,
@@ -2722,15 +2839,30 @@ window.__ModuleLoader__.load({
 .vq-page[data-motion=off],.vq-page[data-motion=off] *,.vq-page[data-motion=off] *::before,.vq-page[data-motion=off] *::after{
   transition:none!important;animation:none!important;scroll-behavior:auto!important}
 .vq-page[data-motion=off] .vq-choice .vq-select::picker(select){animation:none!important}
-.vq-page[data-motion=off] :is(.vq-palette:hover span,.vq-h1:hover .vq-mark,button:enabled:active){transform:none}
+.vq-page[data-motion=off] :is(.vq-grid:hover .vq-ripples,.vq-grid:hover .vq-lights,.vq-palette:hover span,
+  .vq-h1:hover .vq-mark,button:enabled:active,.vq-dialog-foot .vq-btn--primary:enabled:hover svg,
+  .vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph,.vq-report:hover svg){transform:none}
 @media (prefers-reduced-motion:reduce){
   .vq-picker .vq-system-motion{display:block}
   .vq-page[data-motion] *{transition:none!important;animation:none!important}
   .vq-page, .vq-page *, .vq-page *::before, .vq-page *::after,
   .vq-overlay, .vq-dialog, .vq-toast{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
   .vq-grid:hover :is(.vq-ripples,.vq-lights),.vq-h1:hover .vq-mark,.vq-palette:hover span,.vq-page button:enabled:active,
-  .vq-dialog-foot .vq-btn--primary:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph,.vq-report:hover svg{transform:none}
+  .vq-dialog-foot .vq-btn--primary:enabled:hover svg,.vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph,.vq-report:hover svg{transform:none}
   .vq-choice .vq-select::picker(select){animation:none!important}
+}
+@media (forced-colors:active){
+  .vq-appearance .vq-swatch,.vq-palette span{forced-color-adjust:none;outline:1px solid ButtonText}
+  .vq-btn--primary{border:1px solid ButtonText}
+  .vq-dot{outline:1px solid CanvasText;outline-offset:-1px}
+  .vq-views button[aria-pressed="true"]::after{border-bottom:3px solid Highlight}
+  .vq-tab[aria-selected="true"]:not(:focus-visible),.vq-state[aria-pressed="true"]:not(:focus-visible),
+  .vq-appearance button[aria-pressed="true"]:not(:focus-visible),.vq-line[data-selected="true"]::before{
+    outline:1px solid Highlight;outline-offset:-2px}
+  .vq-track ol::before{border-left:1px solid CanvasText;opacity:1}
+  .vq-line:not([data-kind="review"]) .vq-node{border:2px solid CanvasText}
+  .vq-line[data-kind="running"] .vq-node{outline:1px solid Highlight;outline-offset:2px}
+  .vq-composer:focus-within,.vq-find:focus-within{outline:2px solid Highlight}
 }
 `
 /** Inject the stylesheet once; returns a disposer for plugin unload. */
@@ -4633,12 +4765,16 @@ window.__ModuleLoader__.load({
         function lagoon() {
           const p = t / VALLEY_ENTRY_MS,
             crest = breath(p),
-            rise = smooth(0.03, 0.86, p),
+            drop = smooth(0.065, 0.83, p),
+            radiance = 1 - smooth(0.4, 0.86, p),
+            reflection = 0.3 + 0.7 * radiance,
             flow = air + p * 3.8
           const breeze = crest * 1.48 + hover * 0.87
+          // The water covers the disc and the crescent's sparks as they set.
+          // Fade out pointer lift too, so hovering cannot bring them back.
           const h = SEA_LEVEL,
-            cx = w * 0.671 - 2 * panX + rise * 4,
-            cy = 133 - 23 * rise - 6 * hover + panY * 2
+            cx = w * 0.671 - 2 * panX + drop * 4,
+            cy = mix(133 - 6 * hover + panY * 2, h + 22, drop)
           const aqua = light ? [44, 216, 203] : [32, 199, 192],
             pearl = light ? [255, 253, 214] : [255, 228, 159]
           g.fillStyle = vgrad(
@@ -4662,38 +4798,40 @@ window.__ModuleLoader__.load({
           wash(w * 0.12, 167, w * 0.6, 93, aqua, light ? 0.3 : 0.43)
           wash(cx, 165, w * 0.35, 85, light ? [255, 219, 156] : [250, 186, 120], 0.46 + 0.18 * crest)
           wash(cx, 167, w * 0.23, 44, pearl, 0.59)
-          if (!light) distantStars(120, 0.62 + 0.18 * rise, crest, 5, 144)
+          if (!light) distantStars(120, 0.62 + 0.18 * drop, crest, 5, 144)
           vaporLayer(nebula, (-0.12 + 0.04 * sin(air * 0.064)) * w, 84, w * 0.78, 67, light ? 0.47 : 0.14)
           vaporLayer(nebula, (0.64 + 0.03 * sin(air * 0.14)) * w, 98, w * 0.47, 52, light ? 0.6 : 0.19)
           vaporLayer(clouds, (0.17 + 0.036 * sin(air * 0.16)) * w, 122, w * 0.52, 38, light ? 0.46 : 0.24)
-          wash(cx, cy, 110, 79, light ? [255, 217, 105] : [255, 218, 154], 0.25 + 0.17 * crest)
-          wash(cx, cy, 55, 54, pearl, 0.29 + 0.15 * hover + 0.1 * crest)
-          if (light) {
-            wash(cx, cy, 32, 32, [255, 176, 47], 0.95)
-            dot(
-              cx,
-              cy,
-              16.5,
-              vgrad(cy - 16, cy + 16, [
-                [0, 'ffffe0'],
-                [0.5, 'fff498'],
-                [1, 'ffd063'],
-              ]),
-            )
-          } else {
-            g.save()
-            g.translate(cx, cy)
-            g.rotate(-0.15 + 0.05 * breeze)
-            const cres = new Path2D('M -2 -16.89 A 17 17 0 1 0 13.81 9.95 A 15.85 15.85 0 0 1 -2 -16.89 Z')
-            g.fillStyle = vgrad(-17, 17, [
-              [0, 'ffffec'],
-              [1, 'ffdb91'],
-            ])
-            g.fill(cres)
-            g.restore()
-            spark(cx + 17, cy - 14, 3.35 + 0.8 * sin(air * 1.62), [255, 250, 212], 1)
-            spark(cx - 30, cy + 6, 2.42 + 0.48 * cos(air * 1.3), [255, 253, 217], 0.96)
-            spark(cx + 32, cy - 3, 1.25, pearl, 0.8)
+          if (radiance > 0) {
+            wash(cx, cy, 110, 79, light ? [255, 217, 105] : [255, 218, 154], (0.25 + 0.17 * crest) * radiance)
+            wash(cx, cy, 55, 54, pearl, (0.29 + 0.15 * hover + 0.1 * crest) * radiance)
+            if (light) {
+              wash(cx, cy, 32, 32, [255, 176, 47], 0.95 * radiance)
+              dot(
+                cx,
+                cy,
+                16.5,
+                vgrad(cy - 16, cy + 16, [
+                  [0, 'ffffe0'],
+                  [0.5, 'fff498'],
+                  [1, 'ffd063'],
+                ]),
+              )
+            } else {
+              g.save()
+              g.translate(cx, cy)
+              g.rotate(-0.15 + 0.05 * breeze)
+              const cres = new Path2D('M -2 -16.89 A 17 17 0 1 0 13.81 9.95 A 15.85 15.85 0 0 1 -2 -16.89 Z')
+              g.fillStyle = vgrad(-17, 17, [
+                [0, 'ffffec'],
+                [1, 'ffdb91'],
+              ])
+              g.fill(cres)
+              g.restore()
+              spark(cx + 17, cy - 14, 3.35 + 0.8 * sin(air * 1.62), [255, 250, 212], 1)
+              spark(cx - 30, cy + 6, 2.42 + 0.48 * cos(air * 1.3), [255, 253, 217], 0.96)
+              spark(cx + 32, cy - 3, 1.25, pearl, 0.8)
+            }
           }
           const paths = coastPaths(w + ':' + span)
           const bases = light ? ['#70bfc6', '#389da9', '#247b8c'] : ['#32697a', '#1b5064', '#11394d']
@@ -4723,8 +4861,8 @@ window.__ModuleLoader__.load({
           )
           g.fillStyle = sea
           g.fillRect(0, h, span, H - h + 1)
-          wash(cx, h, w * 0.18, 73, pearl, 0.43 + 0.14 * crest)
-          wash(cx, h, w * 0.061, 72, pearl, 0.4 + 0.22 * rise)
+          wash(cx, h, w * 0.18, 73, pearl, 0.28 + 0.15 * radiance + 0.14 * crest)
+          wash(cx, h, w * 0.061, 72, pearl, (0.4 + 0.22 * crest) * reflection)
           wash(0.08 * w, 217, w * 0.29, 58, aqua, 0.48)
           wash(0.92 * w, 218, w * 0.33, 52, aqua, 0.3 + 0.23 * crest)
           line(0, h + 0.2, span, h + 0.2, light ? '#fffff4b3' : '#a0f2de88', 1)
@@ -4764,7 +4902,7 @@ window.__ModuleLoader__.load({
                 cyw + 0.48 * sin(a * 0.04 + drift) + rand() * 1.1,
                 len * 0.54,
                 0.39 + shine * 0.49 + depth * 0.36,
-                ink(pearl, 0.21 + shine * 0.86),
+                ink(pearl, (0.21 + shine * 0.86) * reflection),
               )
             }
             oval(
@@ -4772,7 +4910,7 @@ window.__ModuleLoader__.load({
               cyw + 0.2,
               2 + wave * 10 * (1 - depth) + roller * 5,
               0.32 + 0.48 * wave,
-              ink([255, 251, 217], 0.45 + 0.55 * wave),
+              ink([255, 251, 217], (0.45 + 0.55 * wave) * reflection),
             )
           }
           const glimmer = crest * 0.91 + hover * 0.39
@@ -4898,7 +5036,7 @@ window.__ModuleLoader__.load({
             H = northH,
             phi = 0.212 * air + p * 2.5
           const openness = smooth(490, 810, w),
-            lift = 11 * flare + 5 * hover + 3 * p
+            lift = 11 * flare + 5 * hover - 96 * smooth(0.32, 0.96, p)
           const center = panX * 0.27 + 0.5,
             travel = smooth(0.04, 0.98, p)
           field.fill(0)
@@ -5044,7 +5182,9 @@ window.__ModuleLoader__.load({
             skies.set(mode, still)
           }
         })
-        function spinSky(p, flare) {
+        function spinSky(p, flare, opacity) {
+          // Let the curtains sink behind the ridges, leaving the diffuse sky and stars.
+          if (opacity === 0) return
           let sky = skies.get(light)
           if (air || p || hover) {
             traceRays(p, flare, air, panX, panY, hover, false).next()
@@ -5053,10 +5193,10 @@ window.__ModuleLoader__.load({
           }
           g.save()
           g.globalCompositeOperation = light ? 'source-over' : 'lighter'
-          g.globalAlpha = light ? 0.71 : 0.72
+          g.globalAlpha = (light ? 0.71 : 0.72) * opacity
           g.filter = 'blur(' + 0.88 * scale + 'px)'
           g.drawImage(sky, 0, 0, w, H)
-          g.globalAlpha = light ? 0.52 : 0.62
+          g.globalAlpha = (light ? 0.52 : 0.62) * opacity
           g.filter = 'blur(' + 6.3 * scale + 'px)'
           g.drawImage(sky, 0, 0, w, H)
           g.restore()
@@ -5403,7 +5543,8 @@ window.__ModuleLoader__.load({
         }
         function polar() {
           const p = t / VALLEY_ENTRY_MS,
-            flare = breath(p)
+            flare = breath(p),
+            afterglow = smooth(0.42, 0.96, p)
           const tinge = light ? [96, 206, 220] : [27, 174, 166],
             amethyst = light ? [177, 160, 238] : [124, 93, 220]
           const zenith = w * (0.51 + 0.024 * sin(0.23 * air) + panX * 0.031)
@@ -5429,7 +5570,11 @@ window.__ModuleLoader__.load({
           wash(w * 0.835, 163, w * 0.38, 80, amethyst, 0.42 + 0.08 * hover)
           wash(zenith, 129, w * 0.26, 120, tinge, light ? 0.12 : 0.19)
           wash(w * 0.5, 168, w * 0.42, 57, light ? [249, 239, 252] : [169, 151, 211], 0.53)
-          spinSky(p, flare)
+          if (afterglow > 0) {
+            wash(w * 0.44, 149, w * 0.24, 56, tinge, 0.45 * afterglow)
+            wash(w * 0.63, 142, w * 0.19, 48, amethyst, 0.38 * afterglow)
+          }
+          spinSky(p, flare, 1 - afterglow)
           if (!light) distantStars(407, 1.14, 0.1 * hover, 1, 166)
           const skytint = light ? [255, 255, 255] : [219, 249, 255]
           for (const [x, y, r] of [
@@ -6371,7 +6516,7 @@ window.__ModuleLoader__.load({
           setResult({ text, message: t.copyManually })
         }
       }
-      return h('section', { className: 'vq-diagnostic', 'aria-label': t.diagnostic },
+      return h('section', { className: 'vq-diagnostic', 'aria-label': t.diagnostic, ref: revealSection },
         h('p', null, t.sharingHint),
         h('textarea', {
           ref: field, className: 'vq-input vq-mono', 'aria-label': t.diagnostic, rows: text.split('\n').length,
@@ -6546,7 +6691,7 @@ window.__ModuleLoader__.load({
       const search = h('div', { className: 'vq-find' },
         h(IconFindTask, { size: 16 }),
         h('input', {
-          type: 'search', value: query, placeholder: t.findTask, 'aria-label': t.searchTasks,
+          type: 'search', value: query, placeholder: t.findTask, title: t.findTask, 'aria-label': t.searchTasks,
           autoComplete: 'off', onChange: event => onQuery(event.target.value),
           onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
         }),
@@ -6608,7 +6753,10 @@ window.__ModuleLoader__.load({
         const { item, key, local } = event
         if (event.now) return h('li', { className: 'vq-now', key },
           h('span', null, t.nowMark(pad2(now.h) + ':' + pad2(now.mi))))
-        const time = h('time', { title: slotText(t, local, nowLocal) }, compactTime(t, local, nowLocal))
+        const stamp = compactTime(t, local, nowLocal)
+        const clockStart = stamp.lastIndexOf(' ') + 1
+        const time = h('time', { title: slotText(t, local, nowLocal) },
+          clockStart ? h('span', null, stamp.slice(0, clockStart)) : null, stamp.slice(clockStart))
         const state = states.get(item.id)
         const title = titleFor(item, props.labelOf)
         const reviewing = state?.kind === 'review'
@@ -6656,6 +6804,26 @@ window.__ModuleLoader__.load({
       if (bounds && (top < bounds.top || bottom > bounds.bottom)) panel.scrollIntoView({ block: 'start' })
     }
 
+    // Scroll only the host pane, and keep the disclosure button in sight when
+    // the newly opened section is taller than the available space.
+    function revealSection(node) {
+      const row = node?.closest('.vq-trow,.vq-inspect')
+      const trigger = row?.querySelector(':focus')
+      if (!trigger) return
+      const pane = row.closest('.vq-page')
+      const bounds = pane.getBoundingClientRect()
+      const room = trigger.getBoundingClientRect().top - Math.max(0, bounds.top) - 10
+      const overflow = node.getBoundingClientRect().bottom - Math.min(window.innerHeight, bounds.bottom) + 10
+      if (room > 0 && overflow > 0) pane.scrollTop += Math.min(room, overflow)
+    }
+
+    function dismissSection(event, row, back) {
+      if (row.busy) return
+      if (row.timingAction || row.showDiagnostic || row.confirming) onEscape(event, row.onDismiss)
+      else if (row.retaskOpen) onEscape(event, row.onCancelRetask)
+      else if (back) onEscape(event, back)
+    }
+
     function Inspector({ row, detail, title, actions, canRequeue, requeuing, confirm }) {
       const { t, item, activity, nowLocal, onInspect, busy, stale } = row
       const review = activity?.kind === 'review'
@@ -6673,7 +6841,7 @@ window.__ModuleLoader__.load({
       }, t.diagnostic)
       return h('section', {
         className: 'vq-inspect', 'aria-label': title,
-        onKeyDown: event => { if (!busy) onEscape(event, row.timingAction || row.showDiagnostic ? row.onDismiss : back) },
+        onKeyDown: event => dismissSection(event, row, back),
       },
         h('div', { className: 'vq-inspect-head' },
           h(LinkButton, { icon: IconChevron, onClick: back }, t.backTimeline), shortTaskId(item.id)),
@@ -6713,6 +6881,47 @@ window.__ModuleLoader__.load({
       if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
     }
 
+    // Use the visible host pane, which can end well above the window edge.
+    function positionMenu(menu) {
+      const picker = menu.querySelector('.vq-picker')
+      const pane = menu.closest('.vq-page').getBoundingClientRect()
+      const anchor = menu.getBoundingClientRect()
+      const top = Math.max(0, pane.top)
+      const bottom = Math.min(pane.bottom, window.innerHeight)
+      if (anchor.top >= bottom || anchor.bottom <= top) {
+        menu.open = false
+        return
+      }
+      const below = bottom - anchor.bottom - 6
+      const above = anchor.top - top - 6
+      const height = picker.scrollHeight + picker.offsetHeight - picker.clientHeight
+      const up = below < height && above > below
+      menu.toggleAttribute('data-above', up)
+      picker.style.maxHeight = Math.max(0, Math.floor(up ? above : below)) + 'px'
+    }
+
+    function onMenuToggle({ target, currentTarget }) {
+      if (target !== currentTarget || !target.open) return
+      positionMenu(target)
+      target.querySelector('.vq-picker').scrollTop = 0
+    }
+
+    // A closed details element hides its buttons. Return focus to its visible summary.
+    function actionSource(event) {
+      const button = event?.currentTarget
+      const menu = button?.closest?.('.vq-row-menu')
+      if (!menu) return button
+      menu.open = false
+      return menu.querySelector('summary')
+    }
+
+    function menuAction(action) {
+      return event => {
+        actionSource(event)?.focus({ preventScroll: true })
+        action()
+      }
+    }
+
     function closeOptions(event) {
       const menu = event.currentTarget
       onEscape(event, () => {
@@ -6723,10 +6932,11 @@ window.__ModuleLoader__.load({
 
     function Appearance({ t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency,
       motionLevel, chooseMotion, alerts, setAlert, denied }) {
-      return h('details', { className: 'vq-appearance', onBlur: closeOutside, onKeyDown: closeOptions },
+      return h('details', { className: 'vq-appearance', onToggle: onMenuToggle, onBlur: closeOutside, onKeyDown: closeOptions },
         h('summary', { title: t.appearance, 'aria-label': t.appearance + ' · ' + t.colors[palette] },
           h('span', { className: 'vq-swatch' }), t.colors[palette], h(IconChevron, { size: 14 })),
-        h('div', { className: 'vq-picker' },
+        // Keep focus inside while a label click is passed on to its switch.
+        h('div', { className: 'vq-picker', tabIndex: -1 },
           h('div', { className: 'vq-palettes', role: 'group', 'aria-label': t.palette },
             PALETTES.map(value => h('button', {
               key: value, type: 'button', className: 'vq-palette', 'data-palette': value,
@@ -6841,13 +7051,14 @@ window.__ModuleLoader__.load({
         if (cost && !session) meta.push({ key: 'cost', icon: IconBars, k: ended ? t.costLabel : t.estimateLabel, v: cost, mono: true, compact: !ended })
       }
 
+      const flip = paused ? props.onResume : props.onPause
       const actions = [
         canFlip ? h(LinkButton, {
           key: 'flip', disabled: props.busy,
           icon: paused ? IconPlay : IconPause,
           className: paused ? 'vq-resume' : 'vq-pause',
           'aria-label': paused ? t.resume : t.pause,
-          onClick: paused ? props.onResume : props.onPause,
+          onClick: reviewing && !props.inspector ? menuAction(flip) : flip,
         }, paused ? t.resume : t.pause) : null,
         h(LinkButton, {
           key: 'cancel', tone: 'danger', icon: IconTrash,
@@ -6862,7 +7073,7 @@ window.__ModuleLoader__.load({
           onCancel: props.onAskCancelBack, onConfirm: props.onConfirmCancel,
         }) : null
       const detail = expanded
-          ? h('div', { className: 'vq-detail' },
+          ? h('div', { className: 'vq-detail', ref: props.inspector ? undefined : revealSection },
             !session || content.prompt !== heading ? h('p', { className: 'vq-detail-prompt' }, content.prompt) : null,
             content.files.length ? h(FileList, { t, files: content.files }) : null,
             session ? h(SessionFacts, { meta }) : meta.length > 0
@@ -6900,13 +7111,14 @@ window.__ModuleLoader__.load({
                 ? h(Button, { variant: 'ghost', icon: IconEdit, disabled: props.busy, onClick: props.onEditText }, t.editText)
                 : null,
               editable && !item.followup
-                ? h(Button, { variant: 'ghost', icon: IconSliders, disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
+                ? h(Button, { variant: 'ghost', icon: IconSliders, className: 'vq-retask-toggle',
+                  disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
                 : null,
               props.inspector ? null : h(Button, {
                 icon: session ? IconChevron : IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
                 onClick: props.showDiagnostic ? props.onDismiss : props.onDiagnostic,
               }, t.diagnostic)),
-            props.showDiagnostic ? h(DiagnosticPanel, {
+            !props.inspector && props.showDiagnostic ? h(DiagnosticPanel, {
               t, text: diagnosticText(item, activity, props.info, props.failure),
             }) : null,
             advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
@@ -6917,7 +7129,7 @@ window.__ModuleLoader__.load({
               onCancel: props.onDismiss, onConfirm: props.onConfirmTiming,
             }) : null,
             editable && props.retaskOpen
-              ? h('div', { className: 'vq-retask' },
+              ? h('div', { className: 'vq-retask', ref: revealSection },
                 h(IdentityFields, {
                   t, model: props.draftModel, permission: props.draftPermission,
                   hostModel: props.hostModel, hostEffort: props.hostEffort, busy: props.busy,
@@ -6933,6 +7145,9 @@ window.__ModuleLoader__.load({
           : null
 
       if (props.inspector) return h(Inspector, { row: props, detail, title, actions, canRequeue, requeuing, confirm })
+      const folder = overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null
+      const taskId = h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')
+      const showWorkspace = !session && workspace
       const primary = reviewing
         ? h(LinkButton, { className: 'vq-review-link', onClick: () => props.onInspect(item.id) }, t.seeReason)
         : actions[0] || (sessionId ? h(LinkButton, { icon: session ? IconExternal : null, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
@@ -6944,6 +7159,7 @@ window.__ModuleLoader__.load({
         'data-session-detail': session || undefined,
         'data-id': item?.id ?? '', 'data-review': reviewing,
         'data-selecting': props.selection ? true : undefined,
+        onKeyDown: event => dismissSection(event, props),
       },
         props.selection ? h('label', { className: 'vq-select-record' },
           h('input', { type: 'checkbox', disabled: props.selection.disabled,
@@ -6955,18 +7171,18 @@ window.__ModuleLoader__.load({
         }, h(IconChevron, { className: 'vq-chev' }),
         h('span', { className: 'vq-name-stack' },
           h('span', { className: 'vq-tname' }, heading),
-          !session && workspace ? h('small', null, workspace) : null),
-        overlap ? h('span', { className: 'vq-overlap-icon', title: t.overlapTag }, h(IconFolder, { size: 14 })) : null,
-        h('span', { className: 'vq-tid' }, shortTaskId(item?.id) || '—')),
+          showWorkspace ? h('span', { className: 'vq-task-context' },
+            folder, h('small', { title: workspace }, workspace), taskId) : null),
+        showWorkspace ? null : folder, showWorkspace ? null : taskId),
         session ? null : h('div', { className: 'vq-cell vq-mono vq-k-time' }, reviewing && paused && item.scheduledAtLocal
           ? t.original + ' ' + compactTime(t, item.scheduledAtLocal, nowLocal) : when),
         h('div', { className: 'vq-cell vq-k-status' }, h(StatusTag, { t, status, activity: activity?.kind, reason: activity?.reason })),
         h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost', title: session ? t.costLabel : undefined }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, primary,
-          h('details', { className: 'vq-row-menu', onBlur: closeOutside, onKeyDown: closeOptions },
+          h('details', { className: 'vq-row-menu', onToggle: onMenuToggle, onBlur: closeOutside, onKeyDown: closeOptions },
             h('summary', { 'aria-label': t.more + ' · ' + title, title: t.more }, '•••'),
             h('div', { className: 'vq-picker' },
-              h(LinkButton, { onClick: props.onToggle }, expanded ? t.detailHide : t.detail),
+              h(LinkButton, { onClick: menuAction(props.onToggle) }, expanded ? t.detailHide : t.detail),
               duplicate ? h(LinkButton, duplicate, t.copyTask) : null,
               followupTarget(item) ? h(LinkButton, {
                 icon: IconPlus, disabled: props.busy || props.stale, onClick: props.onFollowup,
@@ -6980,6 +7196,10 @@ window.__ModuleLoader__.load({
 
     function onEscape(event, cancel) {
       if (event.key !== 'Escape' || isComposing(event) || event.defaultPrevented) return
+      // The native picker owns its first Escape, including events from customized options.
+      if (event.target?.closest?.('option, optgroup') ||
+          (typeof CSS !== 'undefined' && CSS.supports?.('selector(select:open)') &&
+            event.currentTarget?.querySelector?.('select:open'))) return
       event.stopPropagation?.()
       cancel()
     }
@@ -7066,9 +7286,13 @@ window.__ModuleLoader__.load({
     }
 
     function HistoryTools({ t, archived, busy, selected, eligible, selecting, onSelect, onAsk }) {
+      // Reattach the ref on mode changes. The focused toggle can move by several lines.
+      const toolbar = useCallback(node => {
+        if (node?.contains(document.activeElement)) node.scrollIntoView({ block: 'nearest' })
+      }, [selecting])
       const all = eligible.size > 0 && selected.length === eligible.size
       const removable = selected.every(bulkRemovable)
-      return h('div', { className: 'vq-history-tools', role: 'group', 'aria-label': t.tabEnded },
+      return h('div', { className: 'vq-history-tools', ref: toolbar, role: 'group', 'aria-label': t.tabEnded },
         selecting ? h('strong', { role: 'status' }, t.bulkCount(selected.length)) : null,
         selecting ? h(LinkButton, { disabled: busy || !eligible.size, icon: IconTick,
           onClick: () => onSelect(all ? new Map() : eligible) }, all ? t.deselectAllHistory : t.selectAllHistory) : null,
@@ -7079,6 +7303,40 @@ window.__ModuleLoader__.load({
         selecting || !eligible.size ? h('small', null, removable ? t.bulkEligible : t.bulkNoVersion) : null,
         h(LinkButton, { icon: selecting ? IconClose : IconLayers, disabled: busy || (!selecting && !eligible.size),
           onClick: () => onSelect(selecting ? null : new Map()) }, selecting ? t.bulkFinish : t.bulkStart))
+    }
+
+    function navigateTabs(event) {
+      if (event.defaultPrevented || isComposing(event) || event.ctrlKey || event.metaKey || event.altKey) return
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'))
+      const current = tabs.indexOf(event.target)
+      if (current < 0) return
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+      event.preventDefault()
+      if (next === current) return
+      tabs[next].focus()
+      tabs[next].click()
+    }
+
+    // Timeline shortcuts and bulk confirmations disappear on navigation.
+    // Keep the destination and first result above any status message.
+    function focusListDestination(pane) {
+      const head = pane?.querySelector('.vq-queue-head')
+      if (!head) return
+      const target = head.querySelector('.vq-state[aria-pressed="true"]') ?? head.querySelector('[aria-selected="true"]')
+      const bounds = pane.getBoundingClientRect()
+      const top = Math.max(0, bounds.top)
+      const notice = pane.querySelector('.vq-toast[data-show="true"]')
+      const bottom = Math.min(window.innerHeight, bounds.bottom, notice?.getBoundingClientRect().top ?? Infinity)
+      const headTop = head.getBoundingClientRect().top
+      const first = pane.querySelector('.vq-tbody .vq-trow') ?? pane.querySelector('.vq-queue-foot') ?? head
+      const end = first.getBoundingClientRect().bottom
+      if (headTop < top || end > bottom) {
+        const bar = pane.querySelector('.vq-viewbar').getBoundingClientRect().top - 12
+        pane.scrollTop += (end - bar <= bottom - top ? bar : headTop) - top
+      }
+      target?.focus({ preventScroll: true })
     }
 
     function QueueTable(props) {
@@ -7195,7 +7453,7 @@ window.__ModuleLoader__.load({
         onConfirmCancel: () => props.onCancel(item.id),
         onOpenSession: props.onOpenSession,
         onEditText: event => props.onEditText(item, event),
-        onRetask: () => props.onRetask(item.id),
+        onRetask: event => props.onRetask(item.id, event),
         onDraftModel: props.onDraftModel,
         onDraftPermission: props.onDraftPermission,
         onSaveRetask: () => props.onSaveRetask(item.id),
@@ -7217,12 +7475,13 @@ window.__ModuleLoader__.load({
         viewBar,
         h('div', { className: 'vq-queue-head' },
           h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
-          h('div', { className: 'vq-tabs', role: 'tablist', style: { '--vq-tab': tabs.findIndex(entry => entry.key === tab) } },
+          h('div', { className: 'vq-tabs', role: 'tablist', 'aria-label': t.queue, onKeyDown: navigateTabs },
             tabs.map(entry => h('button', {
               key: entry.key,
               type: 'button',
               role: 'tab',
               className: 'vq-tab',
+              tabIndex: tab === entry.key ? 0 : -1,
               'aria-selected': tab === entry.key ? 'true' : 'false',
               onClick: () => props.onTab(entry.key),
             }, entry.label, h('span', { className: 'vq-c' }, String(entry.count))))),
@@ -7235,13 +7494,16 @@ window.__ModuleLoader__.load({
             title: kind === 'review' ? t.reviewHint : undefined,
             onClick: () => props.onFilter(filter === kind ? '' : kind),
           }, kind === 'review' ? h(IconWarning, { size: 17 }) : h('span', { className: 'vq-dot', 'aria-hidden': 'true' }), t.activity[kind], h('strong', null, String(n)))),
-          filter ? h(LinkButton, { icon: IconClose, onClick: () => props.onFilter('') }, t.activityClear) : null) : null),
-        filter === 'review' ? h('p', { className: 'vq-receipt-note', 'data-review': true },
-          h(IconInfo, { size: 14 }), t.reviewHint) : null,
+          filter ? h(LinkButton, { icon: IconClose, onClick: event => {
+            event?.currentTarget?.parentElement?.querySelector('[aria-pressed="true"]')?.focus()
+            props.onFilter('')
+          } }, t.activityClear) : null) : null,
         historical && (picking || shown.length) ? h(HistoryTools, {
           t, archived: inArchive, busy: locked, selected: selection, eligible, selecting: picking,
           onSelect: props.onSelectHistory, onAsk: props.onAskHistory,
-        }) : null,
+        }) : null),
+        filter === 'review' ? h('p', { className: 'vq-receipt-note', 'data-review': true },
+          h(IconInfo, { size: 14 }), t.reviewHint) : null,
         confirmed ? h(ConfirmAction, {
           t, busy: locked, icon: deleting ? null : restoring ? IconRestoreHistory : IconArchive,
           label: deleting ? t.confirmDelete : restoring ? t.confirmRestore : t.confirmArchive,
@@ -7381,7 +7643,7 @@ window.__ModuleLoader__.load({
           const problem = checks?.errors?.get(path)
           return h('li', { key: path },
             h(IconPaperclip, { size: 15 }),
-            h('span', { className: 'vq-file-name' }, h('strong', { dir: 'auto' }, name), h('small', { dir: 'ltr' }, path),
+            h('span', { className: 'vq-file-name' }, h('strong', { dir: 'auto', title: name }, name), h('small', { dir: 'ltr' }, path),
               problem ? h('small', { className: 'vq-file-invalid' }, problem === 'missing' ? t.missingFile : t.unreadableFile) : null),
             onReplace ? h(LinkButton, {
               className: 'vq-file-change', disabled, 'aria-label': t.replaceFile(name), onClick: () => onReplace(path),
@@ -7394,8 +7656,24 @@ window.__ModuleLoader__.load({
     }
 
     function TaskFiles({ t, files, checks, recheck, fileError, onFileError, onFiles, disabled }) {
+      const section = useRef(null)
       const input = useRef(null)
       const replacing = useRef(null)
+      const returnIndex = useRef(null)
+      useLayoutEffect(() => {
+        const node = section.current
+        const index = returnIndex.current
+        returnIndex.current = null
+        if (!node || (document.activeElement !== document.body && !node.contains(document.activeElement))) return
+        if (index !== null) {
+          const row = node.querySelectorAll('.vq-files li')[Math.min(index, files.length - 1)]
+          const next = row?.querySelector('button') ?? node.querySelector('.vq-file-actions button:last-child')
+          next?.focus({ preventScroll: true })
+          row?.scrollIntoView({ block: 'nearest' })
+        }
+        // An asynchronous warning can also reduce the visible height of the dialog.
+        node.querySelector(':focus')?.scrollIntoView({ block: 'nearest' })
+      }, [files, checks?.errors?.size])
       const bridge = hostPathBridge()
       const pick = path => {
         replacing.current = path
@@ -7422,9 +7700,10 @@ window.__ModuleLoader__.load({
           if (!seen.has(key)) next.push(path)
           seen.add(key)
         }
+        if (replace) returnIndex.current = next.findIndex(path => fileKey(path) === fileKey(paths[0]))
         onFiles(next)
       }
-      return h('section', { className: 'vq-attachments', 'aria-label': t.attachments },
+      return h('section', { className: 'vq-attachments', ref: section, 'aria-label': t.attachments },
         h('div', { className: 'vq-file-tools' },
           h('span', { className: 'vq-file-label' }, h(IconPaperclip, { size: 15 }), t.attachments),
           bridge ? h('input', {
@@ -7440,7 +7719,10 @@ window.__ModuleLoader__.load({
             icon: IconClose, 'aria-label': t.dismissFileError, title: t.dismissFileError, onClick: () => onFileError(false),
           })) : null,
         h(FileList, { t, files, disabled, checks, onReplace: bridge ? pick : null,
-          onRemove: path => onFiles(files.filter(value => value !== path)) }),
+          onRemove: path => {
+            returnIndex.current = files.indexOf(path)
+            onFiles(files.filter(value => value !== path))
+          } }),
         files.length && (checks?.checking || checks?.unavailable || !recheck) ? h('p', { className: 'vq-file-note', role: 'status' },
           checks?.checking ? t.checkingFiles : t.filesUnverified) : null,
         h('p', { className: 'vq-file-note' }, bridge ? t.pathHint : t.filesUnavailable))
@@ -7466,9 +7748,11 @@ window.__ModuleLoader__.load({
       // Replacing an attachment, removing a confirmation or disabling the
       // submit button can detach the focused control. Keep Esc and Tab local.
       useLayoutEffect(() => {
-        if (props.open && dialog.current && document.activeElement === document.body) {
-          dialog.current.querySelector('#vq-task-prompt')?.focus({ preventScroll: true })
-        }
+        if (!props.open || !dialog.current) return
+        const prompt = dialog.current.querySelector('#vq-task-prompt')
+        if (document.activeElement === document.body) prompt?.focus({ preventScroll: true })
+        // Autofocus can leave the last lines underneath the footer in short windows.
+        if (document.activeElement === prompt) prompt?.scrollIntoView({ block: 'nearest' })
       }, [props.open, props.files, props.discarding, props.submitting, props.checkCreation])
       useEffect(() => {
         if (props.open && props.promptInvalid) dialog.current?.querySelector('#vq-task-prompt')?.focus()
@@ -7476,18 +7760,19 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (props.cwdInvalid) dialog.current?.querySelector('#vq-ws-path')?.focus()
       }, [props.cwdInvalid])
-      // Reveal an explicitly expanded section. Reopening a draft keeps the
-      // initial focus on the prompt even if the identity picker is still open.
+      // Copied tasks and restored drafts can already have an expanded identity
+      // section. Reveal it only when the user expands it from its own toggle.
       useEffect(() => {
-        if (props.pinOpen) {
-          dialog.current?.querySelector('.vq-pin-fields')?.scrollIntoView({ block: 'nearest' })
-        }
+        const pin = dialog.current?.querySelector('.vq-pin')
+        if (props.pinOpen && pin?.contains(document.activeElement)) pin.scrollIntoView({ block: 'nearest' })
       }, [props.pinOpen])
       useEffect(() => {
         if (props.workspaceFormOpen) {
           const form = dialog.current?.querySelector('.vq-ws-new')
-          form?.querySelector('input')?.focus({ preventScroll: true })
+          const input = form?.querySelector('input')
+          input?.focus({ preventScroll: true })
           form?.scrollIntoView({ block: 'nearest' })
+          input?.scrollIntoView({ block: 'nearest' })
         } else {
           dialog.current?.querySelector('.vq-ws-title button')?.focus()
         }
@@ -7546,15 +7831,7 @@ window.__ModuleLoader__.load({
       ].filter(Boolean).join(' · ') || t.followHost
       const onKeyDown = event => {
         if (isComposing(event) || event.defaultPrevented) return
-        if (event.key === 'Escape') {
-          // Customizable native selects dispatch keydown from their options.
-          // Let the browser dismiss the picker before dismissing the dialog.
-          if (event.target?.closest?.('option, optgroup') ||
-              (typeof CSS !== 'undefined' && CSS.supports?.('selector(select:open)') &&
-                event.currentTarget?.querySelector('select:open'))) return
-          event.stopPropagation?.()
-          props.onClose()
-        }
+        if (event.key === 'Escape') return onEscape(event, props.onClose)
         if (event.key !== 'Tab') return
         const controls = event.currentTarget.querySelectorAll('button:enabled,input:enabled,textarea:enabled,select:enabled')
         const first = controls[0]
@@ -7565,22 +7842,8 @@ window.__ModuleLoader__.load({
           next?.focus()
         }
       }
-      return h('div', {
-        className: 'vq-overlay',
-        onMouseDown: event => {
-          if (event.target === event.currentTarget) props.onClose()
-        },
-        onKeyDown,
-      },
-        h('div', {
-          ref: dialog, onChange: props.onEdit,
-          className: 'vq-dialog',
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-labelledby': 'vq-dialog-title',
-          'aria-busy': props.submitting,
-          'aria-describedby': 'vq-dialog-sub',
-        },
+      const content =
+        h('div', { className: 'vq-dialog-main' },
           h('header', { className: 'vq-dialog-head' },
             h(Landscape, { ...props.backdrop, dialog: true }),
             h('h2', { id: 'vq-dialog-title' }, h(editing ? IconEdit : IconQueue, { size: 21 }),
@@ -7736,7 +7999,24 @@ window.__ModuleLoader__.load({
                     onModel: props.onModel, onPermission: props.onPermission,
                   }),
                   h(FieldHint, null, configuredPin ? t.configuredPinHint : t.pinHint))
-                : null)),
+                : null)))
+      return h('div', {
+        className: 'vq-overlay',
+        onMouseDown: event => {
+          if (event.target === event.currentTarget) props.onClose()
+        },
+        onKeyDown,
+      },
+        h('div', {
+          ref: dialog, onChange: props.onEdit,
+          className: 'vq-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'vq-dialog-title',
+          'aria-busy': props.submitting,
+          'aria-describedby': 'vq-dialog-sub',
+        },
+          content,
           feedback ? h('div', {
             className: 'vq-form-feedback', 'data-tone': feedback.tone,
             role: feedback.tone === 'error' ? 'alert' : 'status',
@@ -8303,6 +8583,16 @@ window.__ModuleLoader__.load({
       const [syncedMs, setSyncedMs] = useState(() => restored?.anchor ?? Date.now())
       const panel = useRef(null)
       const motion = useRef(null)
+      useEffect(() => {
+        const pane = panel.current
+        if (!pane || !window.ResizeObserver) return
+        const observer = new window.ResizeObserver(() => {
+          pane.querySelectorAll('.vq-appearance[open],.vq-row-menu[open]').forEach(positionMenu)
+          pane.querySelector('.vq-picker :focus,.vq-dialog :focus')?.scrollIntoView({ block: 'nearest' })
+        })
+        observer.observe(pane)
+        return () => observer.disconnect()
+      }, [])
       useLayoutEffect(() => {
         const change = motion.current
         if (!change || change.next !== payload) return
@@ -8387,6 +8677,7 @@ window.__ModuleLoader__.load({
       const [promptInvalid, setPromptInvalid] = useState(false)
 
       const [view, setView] = useState(readView)
+      const listJump = useRef(false)
       const [tab, setTab] = useState('all')
       const [query, setQuery] = useState('')
       const [archive, setArchive] = useState(() => readArchive() || new Set())
@@ -8403,6 +8694,14 @@ window.__ModuleLoader__.load({
           : previous?.id === id ? null : previous)
       }
       const [retaskId, setRetaskId] = useState('')
+      const retaskTrigger = useRef(null)
+      useLayoutEffect(() => {
+        if (retaskId || busy || !retaskTrigger.current) return
+        const trigger = retaskTrigger.current
+        retaskTrigger.current = null
+        // A save can finish after the user has moved to another field.
+        if (document.activeElement === document.body && trigger.isConnected) trigger.focus()
+      }, [retaskId, busy])
       const [draftModel, setDraftModel] = useState('')
       const [draftEffort, setDraftEffort] = useState('')
       const [draftPermission, setDraftPermission] = useState('')
@@ -8410,12 +8709,13 @@ window.__ModuleLoader__.load({
       // Row and bulk confirmations are mutually exclusive.
       const timingPending = useRef(false)
       const openAction = (event, kind, id, details) => {
-        actionTrigger.current = event?.currentTarget
+        actionTrigger.current = actionSource(event)
         setQueueAction({ kind, id, ...details })
       }
       const dismissAction = () => {
         setQueueAction(null)
         actionTrigger.current?.focus({ preventScroll: true })
+        actionTrigger.current?.scrollIntoView?.({ block: 'nearest' })
         actionTrigger.current = null
       }
 
@@ -8753,9 +9053,7 @@ window.__ModuleLoader__.load({
         if (initial) loadDraft(initial)
         checkFiles(draft?.files ?? initial?.files ?? files)
         setRetaskId('')
-        const menu = event?.currentTarget?.closest?.('.vq-row-menu')
-        formTrigger.current = menu?.querySelector('summary') ?? event?.currentTarget
-        if (menu) menu.open = false
+        formTrigger.current = actionSource(event)
         setQueueAction(null)
         setFormError('')
         setNotice(null)
@@ -9123,13 +9421,20 @@ window.__ModuleLoader__.load({
         if (busy || checking || fetchError || deletingHistory.current || queueAction?.operation !== operation) return
         const latest = payloadRef.current
         if (!selected.length || latest?.pendingCosts || latest?.refreshingCosts) return
+        const origin = actionTrigger.current
+        const finishSelection = () => {
+          // A slow reply must not pull focus from search or another view.
+          const active = document.activeElement
+          if (origin?.isConnected && (active === document.body || active?.closest('.vq-confirm'))) listJump.current = true
+          selectHistory(null)
+        }
         const rows = new Map(latest.queue.items.map(item => [item.id, item]))
         for (const { id } of selected) {
           const item = rows.get(id)
           const state = item && taskActivity(item, false, Date.parse(latest.window.nowUtc))
           if (item?.status !== 'ended' || !closedActivity(state?.kind) ||
               historySelection?.get(id) !== historyStamp(item, state.kind)) {
-            selectHistory(null)
+            finishSelection()
             return showToast(t.historyChanged, 'error')
           }
         }
@@ -9138,7 +9443,7 @@ window.__ModuleLoader__.load({
           if (!storeArchive(selected, hiding)) return showToast(t.archiveFailed, 'error')
           showToast((hiding ? t.archiveSaved : t.archiveRestored)(selected.length))
           if (!hiding) setTab('ended')
-          selectHistory(null)
+          finishSelection()
           return
         }
         if (operation !== 'delete' || !selected.every(bulkRemovable)) return
@@ -9160,7 +9465,7 @@ window.__ModuleLoader__.load({
           showToast(t.historyUnconfirmed, 'error')
         } finally {
           // A dropped reply can follow a successful delete. Do not offer a blind retry.
-          selectHistory(null)
+          finishSelection()
           await refresh({ manual: true })
           setBusy('')
           deletingHistory.current = false
@@ -9463,6 +9768,11 @@ window.__ModuleLoader__.load({
       /* -- render ----------------------------------------------------- */
 
       const selectedTitle = useRef(null)
+      useLayoutEffect(() => {
+        if (view !== 'list' || !listJump.current) return
+        listJump.current = false
+        focusListDestination(panel.current)
+      }, [view, tab, historySelection])
       const switchView = (next, id = '', tabKey = 'all', filter = '') => {
         setHistorySelection(null)
         setQueueAction(null)
@@ -9535,7 +9845,11 @@ window.__ModuleLoader__.load({
             dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
             items, folderGroups, view, selectedTitle,
             onView: next => switchView(next),
-            onList: (key, filter) => { setQuery(''); switchView('list', '', key, filter) },
+            onList: (key, filter) => {
+              listJump.current = true
+              setQuery('')
+              switchView('list', '', key, filter)
+            },
             onInspect: id => {
               if (!id) selectedTitle.current?.focus()
               switchView('timeline', id)
@@ -9583,8 +9897,9 @@ window.__ModuleLoader__.load({
             onEditText: (item, event) => openForm(event, item),
             onFollowup: (event, item) => openForm(event, item, true),
             onDuplicate: (event, item) => openForm(event, item, false, true),
-            onRetask: id => {
+            onRetask: (id, event) => {
               setQueueAction(null)
+              retaskTrigger.current = event?.currentTarget
               const item = items.find(entry => entry?.id === id)
               identityVersion.current = item?.updatedAt
               setRetaskId(retaskId === id ? '' : id)
@@ -9707,7 +10022,8 @@ window.__ModuleLoader__.load({
           },
           onClose: closeDialog,
         }),
-        h(Toast, { notice: formOpen ? null : notice || taskAlert }),
+        h('div', { className: 'vq-toast-anchor' },
+          h(Toast, { notice: formOpen ? null : notice || taskAlert })),
       )
     }
 

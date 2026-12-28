@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1]
+
 ### Added
 
 - Choose serial, limited or staggered dispatch from the task list or
@@ -20,13 +22,45 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Planned for 1.0.1. Remove remaining capacity counts from Today's schedule
-  and the task dialog. Explain a later start only when the current off-peak
+- Remove remaining capacity counts from Today's schedule and the task
+  dialog. Explain a later start only when the current off-peak
   window is full and the scheduler has found another slot. The window
   capacity calculation is unchanged.
+- Match the six-second Sunset animation when off-peak pricing starts.
+  On Island, the sun or crescent moon sets below the horizon, leaving a
+  shimmer on the water. In Aurora, the lights fade behind the snowy peaks.
+- Group the toolbar and tasks on one surface. Show the workspace and task
+  ID below the title and put dates above times on the timeline.
+- Refine spacing, focus rings and button feedback across the three
+  palettes. Keep status and actions together when space allows.
 
 ### Fixed
 
+- Show one diagnostics summary per task in the timeline. Keep expanded
+  sections in view. Esc closes the open picker, editor or summary before
+  closing task details.
+- Focus the selected tab or filter when opening the task list from the
+  timeline. Keep keyboard focus in the list after clearing a filter or
+  completing a bulk action. Arrow keys follow the visible tab order.
+- Keep notifications inside the plugin panel when the host window is
+  split or resized.
+- Give the full attachment path its own line in narrow dialogs. After a
+  replacement or removal, keep focus on the file, a nearby file or the
+  Add files button.
+- Keep the weekly spend label clear of the Island chart and improve text
+  contrast in the dark Island and Aurora palettes.
+- Fit the last setting above the task dialog footer in shorter windows.
+  Preserve selection indicators in high contrast mode and suppress hover
+  movement when motion is off.
+- Prevent hidden notifications from adding empty scrolling space.
+- Keep task actions and appearance settings within the visible panel as it
+  resizes. Clicking an alert label now toggles its switch. Opening details
+  or cancelling a removal from the menu returns focus to the menu button.
+- Keep search text, action labels, status and costs readable in narrow
+  task lists. Keep history selection controls in view when they wrap.
+- Keep focused fields and discard warnings clear of the action buttons in
+  short task and follow-up dialogs. Open copied tasks at the prompt even
+  when their identity settings are expanded.
 - Keep running sessions counted after their delivery records are deleted.
   Reserve a slot before sending an immediate follow-up and release it when
   the host refuses the message or the turn finishes.
@@ -305,7 +339,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.1
 [1.0.0]: README.en.md#install
 [0.15.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1
 [0.15.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.0

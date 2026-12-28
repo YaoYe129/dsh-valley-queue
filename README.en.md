@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.0.0** opens with the timeline on your first visit. Select a task to see its details. The schedule, budget and spending stay above the queue.
+> **1.0.1** opens with the timeline on your first visit. Select a task to see its details. The schedule, budget and spending stay above the queue.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install the local 1.0.0 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.0.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install the local 1.0.1 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.1.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
 If you tested an earlier local build marked 1.0.0, put the new archive in a fresh directory and install it from its new absolute path. DSH can reuse cached code from the old path. After reloading, you can press **Enter** in the budget amount field to save.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.1.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.0.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.1.tgz"
 ```
 
 </details>
@@ -63,11 +63,11 @@ You can also ask in chat.
 
 [Task list screenshot](docs/preview-tasks.png) · [Delivery review screenshot](docs/preview-verify.png)
 
-**Tasks** appears before **Timeline**. The first visit opens **Timeline**. Later visits restore the last view you selected. The timeline fills the panel until you select a task. Choose **Back to timeline** or press Esc to close the details.
+**Tasks** appears before **Timeline**. The first visit opens **Timeline**. Later visits restore the last view you selected. The timeline fills the panel until you select a task. Choose **Back to timeline** or press Esc to close the details. Within the details, Esc closes an open picker, model and permission editor or diagnostics summary first.
 
 Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
-**Tasks** offers queue and session filters. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
+**Tasks** offers queue and session filters. With a list tab focused, use the left and right arrow keys to switch tabs, or Home and End to jump to the first and last tabs. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
 
 Expand an ended session to see its status, cost and available session link in the heading. Long workspace paths and model names have room to wrap. Scheduled and delivered times share one entry when they match. Select **Diagnostics** at the bottom to review the shareable summary.
 
@@ -172,7 +172,7 @@ The timeline makes room for new tasks and highlights the new time when a task mo
 
 Moving the pointer near the schedule card’s edge lights up a short section of the border. Expanded tasks in the list have a short marker beside the title. With reduced motion enabled, the edge effects stay off and the marker and status text remain visible.
 
-Only changed digits roll when the remaining budget updates on the same day in the same currency. When off-peak pricing starts with the schedule card visible, a six-second animation plays once. Light spreads across the waves on Island, the aurora rises above the peaks, or the sun slips behind the ridges on Sunset. Refreshing unchanged data does not replay the animation. The landscape stays still when your system requests reduced motion.
+Only changed digits roll when the remaining budget updates on the same day in the same currency. When off-peak pricing starts with the schedule card visible, a six-second animation plays once. On Island, the sun or crescent moon sets below the horizon, leaving a shimmer on the water. In Aurora, the lights sweep across the snowy peaks and fade to a soft teal and violet glow. In Sunset, the sun slips behind the ridges. Refreshing unchanged data does not replay the animation. The landscape stays still when your system requests reduced motion.
 
 While the panel is visible, it checks the host about every 4 seconds for queued, pending or running work and every 15 seconds when idle. It also checks when a start is due or you return to the window. Billing can lag behind session updates. A failed refresh leaves the last successful sync time in the footer.
 

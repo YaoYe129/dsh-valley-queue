@@ -1728,6 +1728,42 @@ test('task attachments keep only distinct paths, require instructions and stay w
   assert.equal(taskControl(page, 'vq-task-prompt').props.value, '')
 })
 
+test('attachment focus follows replacements, merged paths and the remaining files', async t => {
+  mockHostPaths(t, file => '/samples/' + file.name)
+  const focused = []
+  const button = name => ({ focus() { focused.push(name) } })
+  const page = await mount({
+    panel(tree) {
+      const section = nodes(tree).find(n => n.props.className === 'vq-attachments')
+      if (!section) return null
+      const rows = attachmentNames({ tree }).map(name => ({
+        querySelector: () => button(name), scrollIntoView() {},
+      }))
+      section.props.ref.current = {
+        contains: () => false,
+        querySelectorAll: () => rows,
+        querySelector: selector => selector.includes('.vq-file-actions') ? button('add') : null,
+      }
+      return null
+    },
+  })
+  document.body = {}
+  document.activeElement = document.body
+  const choose = label => page.act(() => clickable(page.tree, label))
+  await choose('加入任务')
+  await selectFiles(page, 'one', 'two', 'three', 'four')
+  await choose('重新选择附件 three')
+  await selectFiles(page, 'new')
+  await choose('重新选择附件 new')
+  await selectFiles(page, 'one')
+  assert.deepEqual(attachmentNames(page), ['one', 'two', 'four'])
+  await choose('移除附件 two')
+  await choose('移除附件 four')
+  await choose('移除附件 one')
+  assert.deepEqual(focused, ['new', 'one', 'four', 'one', 'add'])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
 test('an oversized UTF-8 task keeps its attachments without starting a submission', async t => {
   mockHostPaths(t, file => '/work/项目/' + file.name)
   const page = await mount()
@@ -2075,6 +2111,69 @@ test('queue management retains repair and clear without a slot preview in either
     assert.doesNotMatch(page.text(), /排期预览|Slot preview|Back to preview/i)
     assert.equal(page.calls.some(c => c.url.endsWith('/preview')), false)
   }
+})
+
+test('menus use the visible part of the host pane and ignore nested toggles', async () => {
+  const page = await mountList()
+  const toggle = component(page, 'vq-row-menu').props.onToggle
+  const picker = { style: {}, scrollHeight: 180, offsetHeight: 72, clientHeight: 70, scrollTop: 20 }
+  const pane = { getBoundingClientRect: () => ({ top: 60, bottom: 460 }) }
+  let top = 390
+  const menu = {
+    open: true,
+    closest: key => key === '.vq-page' ? pane : null,
+    querySelector: key => key === '.vq-picker' ? picker : null,
+    getBoundingClientRect: () => ({ top, bottom: top + 32 }),
+    toggleAttribute(key, enabled) { this[key] = enabled },
+  }
+  window.innerHeight = 520
+  const open = () => toggle({ currentTarget: menu, target: menu })
+  open()
+  assert.equal(menu['data-above'], true)
+  assert.equal(picker.style.maxHeight, '324px')
+  assert.equal(picker.scrollTop, 0)
+
+  top = 200
+  open()
+  assert.equal(menu['data-above'], false)
+  assert.equal(picker.style.maxHeight, '222px')
+  window.innerHeight = 300
+  open()
+  assert.equal(menu['data-above'], true)
+  assert.equal(picker.style.maxHeight, '134px')
+
+  picker.scrollTop = 42
+  component(page, 'vq-appearance').props.onToggle({ currentTarget: menu, target: { open: true } })
+  assert.equal(picker.scrollTop, 42, 'expanding alert settings keeps the menu scroll position')
+})
+
+test('row actions close the menu and return focus to its visible summary', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.nowUtc = '2026-11-19T04:15:00Z'
+  data.queue.items[0].scheduledAt = '2026-11-19T04:10:00Z'
+  const page = await mountList({ respond: call => call.url.endsWith('/pause') ? { result: { moved: [] } } : data })
+  let focused = 0
+  const summary = { focus() { focused++ } }
+  const menu = { open: true, querySelector: key => key === 'summary' ? summary : null }
+  const currentTarget = { closest: key => key === '.vq-row-menu' ? menu : null }
+  const choose = async label => {
+    const more = nodes(rowOf(page.tree, '写周报')).find(n => n.props.className === 'vq-row-menu')
+    const option = nodes(more).find(n => n.type === 'button' && textOf(n) === label)
+    menu.open = true
+    await page.act(() => option.props.onClick({ currentTarget }))
+    assert.equal(menu.open, false)
+  }
+  await choose('详情')
+  assert.match(rowOf(page.tree, '写周报').props.className, /is-open/)
+  assert.equal(focused, 1)
+  await choose('移除')
+  const confirm = nodes(page.tree).find(n => n.props.className === 'vq-editor vq-confirm')
+  await page.act(() => confirm.props.onKeyDown({ key: 'Escape' }))
+  assert.equal(focused, 2)
+  assert.equal(page.calls.some(call => call.url.endsWith('/cancel')), false)
+  await choose('暂停')
+  assert.equal(focused, 3)
+  assert.equal(page.calls.filter(call => call.url.endsWith('/pause')).length, 1)
 })
 
 test('only one queue action opens at once and Escape restores focus without cancelling a task', async () => {
@@ -3215,6 +3314,12 @@ test('case-sensitive, unknown, parent and paused folders do not produce spurious
   data.queue.items[5].status = 'active'
   await page.act(() => clickable(page.tree, '刷新'))
   assert.equal(nodes(page.tree).filter(n => n.props.className === 'vq-overlap-icon').length, 2)
+  const row = rowOf(page.tree, 'task0')
+  const context = nodes(row).find(n => n.props.className === 'vq-task-context')
+  assert.equal(textOf(context), 'work #0')
+  assert.ok(nodes(context).some(n => n.props.className === 'vq-overlap-icon'))
+  assert.equal(textOf(nodes(row).find(n => n.props.className === 'vq-tname')), 'task0')
+  assert.equal(nodes(row).filter(n => n.props.className === 'vq-tid').length, 1)
 })
 
 test('diagnostics show only a fixed set of safe, normalized fields and never add queue data to URLs', async () => {
@@ -3892,6 +3997,18 @@ test('timeline is the fresh default, orders local days and keeps running session
   assert.ok(track(page))
 })
 
+test('timeline dates get their own line without losing the separator or seconds', async () => {
+  const page = await mount({ respond: () => timelinePayload() })
+  const times = nodes(track(page)).filter(node => node.type === 'time')
+  const nextDay = times.find(node => node.props.title === '明天 00:16:03')
+  assert.ok(nextDay)
+  assert.equal(textOf(nodes(nextDay).find(node => node.type === 'span')).trim(), '明天')
+  assert.equal(flat(nextDay).filter(v => typeof v === 'string').join(''), '明天 00:16:03')
+  const today = times.find(node => textOf(node) === '12:10')
+  assert.ok(today)
+  assert.ok(!nodes(today).some(node => node.type === 'span'))
+})
+
 test('an empty timeline keeps the next estimate in the add dialog without creating a task row', async () => {
   const queue = { ...PAYLOAD.queue, activeCount: 0, items: [] }
   const page = await mount({ respond: () => ({ ...PAYLOAD, queue }) })
@@ -3931,6 +4048,93 @@ test('selecting a task twice or pressing Escape closes its details', async () =>
   await select()
   await page.act(() => inspect(page).props.onKeyDown({ key: 'Escape' }))
   assert.equal(sidebar(page), undefined)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('one diagnostic summary opens per task and Escape closes only the active disclosure', async () => {
+  const page = await mount({ respond: () => timelinePayload() })
+  const escape = container => page.act(() => container.props.onKeyDown({ key: 'Escape' }))
+  for (const name of ['写周报', '核对实例', '执行实例']) {
+    await page.act(() => clickable(track(page), name))
+    await page.act(() => clickable(inspect(page), '诊断摘要'))
+    assert.equal(nodes(inspect(page)).filter(n => n.props.className === 'vq-diagnostic').length, 1)
+    assert.equal(nodes(inspect(page)).filter(n => n.type === 'textarea').length, 1)
+    await escape(inspect(page))
+    assert.ok(inspect(page))
+    assert.equal(component(page, 'vq-diagnostic'), undefined)
+    await escape(inspect(page))
+    assert.equal(inspect(page), undefined)
+  }
+  await page.act(() => clickable(page.tree, '任务列表'))
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  const trigger = nodes(row()).find(n => n.type === 'button' && textOf(n) === '诊断摘要')
+  const restored = []
+  await page.act(() => trigger.props.onClick({ currentTarget: {
+    focus() { restored.push('focus') },
+    scrollIntoView(options) { restored.push(options.block) },
+  } }))
+  assert.ok(component(page, 'vq-diagnostic'))
+  await escape(row())
+  assert.equal(component(page, 'vq-diagnostic'), undefined)
+  assert.deepEqual(restored, ['focus', 'nearest'])
+  assert.match(row().props.className, /is-open/)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('Escape respects the native picker, then returns to the identity button without leaving the task', async () => {
+  const page = await mount()
+  await page.act(() => clickable(track(page), '写周报'))
+  let focused = 0
+  const trigger = { isConnected: true, focus() { focused++ } }
+  document.body = {}
+  document.activeElement = document.body
+  const edit = () => page.act(() => component(page, 'vq-btn vq-btn--ghost vq-retask-toggle').props.onClick({ currentTarget: trigger }))
+  const escape = details => page.act(() => inspect(page).props.onKeyDown({ key: 'Escape', ...details }))
+  await edit()
+  await escape({ target: { closest: selector => selector.includes('option') } })
+  await escape({ isComposing: true })
+  assert.ok(component(page, 'vq-retask'))
+  assert.equal(focused, 0)
+  await escape()
+  assert.equal(component(page, 'vq-retask'), undefined)
+  assert.equal(focused, 1)
+  assert.ok(inspect(page))
+  await edit()
+  document.activeElement = { type: 'search' }
+  await page.act(() => clickable(component(page, 'vq-retask'), '取消'))
+  assert.equal(focused, 1, 'a different focused field is left alone')
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('the task tab strip has a single tab stop and follows the visible tab order', async () => {
+  const page = await mountList()
+  const strip = () => component(page, 'vq-tabs')
+  const tabs = () => nodes(strip()).filter(n => n.props.role === 'tab')
+  const current = () => tabs().findIndex(n => n.props['aria-selected'] === 'true')
+  let focused = 0
+  const key = async (value, expected, options = {}) => {
+    const buttons = tabs().map((tab, index) => ({
+      focus() { focused = index },
+      click: () => tab.props.onClick(),
+    }))
+    let handled = false
+    await page.act(() => strip().props.onKeyDown({
+      key: value, target: buttons[current()], currentTarget: { querySelectorAll: () => buttons },
+      preventDefault() { handled = true }, ...options,
+    }))
+    assert.equal(handled, !options.altKey && !options.isComposing)
+    assert.equal(focused, expected)
+    assert.equal(current(), expected)
+    assert.deepEqual(tabs().map(n => n.props.tabIndex), buttons.map((_, i) => i === expected ? 0 : -1))
+  }
+  await key('ArrowLeft', 2)
+  await key('ArrowRight', 0)
+  await key('ArrowRight', 1)
+  await key('Home', 0)
+  await key('End', 2)
+  await key('ArrowLeft', 2, { altKey: true })
+  await key('ArrowRight', 2, { isComposing: true })
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
 })
 
@@ -4346,6 +4550,41 @@ test('bulk history deletion requires a fresh selection and reports partial remov
   assert.match(page.text(), /已删除 1 条，另有 1 条/)
   assert.ok(rowOf(page.tree, 'failed'))
   assert.doesNotMatch(page.text(), /跑测试/)
+})
+
+test('history jumps and bulk replies restore a visible tab without taking focus from search', async () => {
+  const position = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom }) })
+  let focused = 0
+  const tab = { focus() { focused++ } }
+  const elements = {
+    '.vq-viewbar': position(500, 630),
+    '.vq-queue-head': {
+      ...position(640, 730),
+      querySelector: selector => selector.includes('aria-selected') ? tab : null,
+    },
+    '.vq-tbody .vq-trow': position(805, 950),
+  }
+  const pane = { ...position(60, 500), scrollTop: 0, querySelector: selector => elements[selector] }
+  const data = historySnapshot()
+  const page = await mount({
+    panel: () => pane,
+    respond: call => call.url.endsWith('/cancel') ? { result: { deleted: [] } } : structuredClone(data),
+  })
+  window.innerHeight = 720
+  document.body = {}
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  assert.equal(focused, 1)
+  assert.equal(pane.scrollTop, 580, 'the header and first result must fit in the visible host pane')
+  for (const active of [document.body, { closest: () => null }]) {
+    await click('多选')
+    await click('全选可选项')
+    const remove = nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '删除记录')
+    await page.act(() => remove.props.onClick({ currentTarget: { isConnected: true } }))
+    document.activeElement = active
+    await click('确认删除')
+    assert.equal(focused, 2)
+  }
 })
 
 test('history archive reports blocked local storage without moving the selected rows', async () => {
