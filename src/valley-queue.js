@@ -167,6 +167,17 @@ export function affordableTasks(dailyBudgetUsd, spentTodayUsd, averageRunCostUsd
 }
 
 /**
+ * Format a USD amount for refusal text without hiding non-zero sub-cent values.
+ * @param {number} amount - USD amount.
+ * @returns {string} Display amount without the currency symbol.
+ */
+function formatUsd(amount) {
+  if (amount === 0 || Math.abs(amount) >= 0.01) return amount.toFixed(2)
+  const fixed = amount.toFixed(6).replace(/\.?0+$/, '')
+  return Number(fixed) === 0 ? amount.toExponential(2) : fixed
+}
+
+/**
  * Check whether one batch may enter the queue.
  *
  * The rules run in a fixed order so the reported reason is the first limit the
@@ -231,7 +242,7 @@ export function admissionRefusal(input) {
       if (input.batchSize > affordable) {
         return {
           code: 'budget_exceeded',
-          message: `today's spend is $${spentTodayUsd.toFixed(2)}; adding ${input.batchSize} task(s) at the measured average of $${averageRunCostUsd.toFixed(2)} each is $${estimatedUsd.toFixed(2)}, over dailyBudgetUsd ${dailyBudgetUsd.toFixed(2)}`,
+          message: `today's spend is $${formatUsd(spentTodayUsd)}; adding ${input.batchSize} task(s) at the measured average of $${formatUsd(averageRunCostUsd)} each is $${formatUsd(estimatedUsd)}, over dailyBudgetUsd ${formatUsd(dailyBudgetUsd)}`,
           spentTodayUsd,
           estimatedCostUsd: estimatedUsd,
           dailyBudgetUsd,
@@ -241,7 +252,7 @@ export function admissionRefusal(input) {
     } else if (spentTodayUsd >= dailyBudgetUsd) {
       return {
         code: 'budget_exceeded',
-        message: `today's spend is $${spentTodayUsd.toFixed(2)}, already at dailyBudgetUsd ${dailyBudgetUsd.toFixed(2)}; no task has been measured yet, so the remaining cost of a batch cannot be projected`,
+        message: `today's spend is $${formatUsd(spentTodayUsd)}, already at dailyBudgetUsd ${formatUsd(dailyBudgetUsd)}; no task has been measured yet, so the remaining cost of a batch cannot be projected`,
         spentTodayUsd,
         estimatedCostUsd: 0,
         dailyBudgetUsd,

@@ -150,6 +150,42 @@ test('the budget guard refuses only on facts when nothing has been measured', ()
   assert.equal(spent.estimatedCostUsd, 0)
 })
 
+test('budget refusal text keeps non-zero sub-cent amounts visible', () => {
+  const config = { maxQueued: 10, maxTasksPerDay: 0, timeZone: SHANGHAI, dailyBudgetUsd: 0.001 }
+  const measured = admissionRefusal({
+    tasks: [],
+    batchSize: 1,
+    nowMs: afternoon,
+    config,
+    budget: { spentTodayUsd: 0.001975986, dailyBudgetUsd: 0.001, averageRunCostUsd: 0.001975986 },
+  })
+  assert.equal(measured.code, 'budget_exceeded')
+  assert.equal(measured.message, "today's spend is $0.001976; adding 1 task(s) at the measured average of $0.001976 each is $0.001976, over dailyBudgetUsd 0.001")
+  assert.equal(measured.spentTodayUsd, 0.001975986)
+  assert.equal(measured.dailyBudgetUsd, 0.001)
+
+  const noSamples = admissionRefusal({
+    tasks: [],
+    batchSize: 1,
+    nowMs: afternoon,
+    config,
+    budget: { spentTodayUsd: 0.001, dailyBudgetUsd: 0.001, averageRunCostUsd: null },
+  })
+  assert.equal(noSamples.code, 'budget_exceeded')
+  assert.equal(noSamples.message, "today's spend is $0.001, already at dailyBudgetUsd 0.001; no task has been measured yet, so the remaining cost of a batch cannot be projected")
+  assert.equal(noSamples.averageRunCostUsd, null)
+
+  const microscopic = admissionRefusal({
+    tasks: [],
+    batchSize: 1,
+    nowMs: afternoon,
+    config: { ...config, dailyBudgetUsd: 4e-7 },
+    budget: { spentTodayUsd: 4e-7, dailyBudgetUsd: 4e-7, averageRunCostUsd: null },
+  })
+  assert.equal(microscopic.code, 'budget_exceeded')
+  assert.equal(microscopic.message, "today's spend is $4.00e-7, already at dailyBudgetUsd 4.00e-7; no task has been measured yet, so the remaining cost of a batch cannot be projected")
+})
+
 test('plans and the live valley check agree on second-precision boundaries', () => {
   const windows = normalizeWindows([{ start: '00:30:45', end: '01:30:15' }])
   const input = { ...plan, windows, timeZone: 'UTC', nowMs: Date.parse('2026-12-25T23:59:00Z'), count: 1 }
@@ -406,4 +442,3 @@ test('resuming reports a task that finds no seat instead of dropping it silently
   assert.deepEqual(result.placed, [])
   assert.deepEqual(result.rejected, [{ id: 'p1', reason: 'capacity_exceeded' }])
 })
-

@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Show non-zero sub-cent dollar amounts in budget refusal messages instead
+  of rounding them to `$0.00`.
 - Show one diagnostics summary per task in the timeline. Keep expanded
   sections in view. Esc closes the open picker, editor or summary before
   closing task details.
