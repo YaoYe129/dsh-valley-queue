@@ -362,8 +362,12 @@ function profileTest(name, run) {
     try {
       await run(t, dir)
     } finally {
-      for (const file of await readdir(dir)) await unlink(join(dir, file))
-      await rmdir(dir)
+      // Run after the fixtures' shutdown hooks, including on an assertion
+      // failure. A live dispatcher can still be renaming or removing files.
+      t.after(async () => {
+        for (const file of await readdir(dir)) await unlink(join(dir, file))
+        await rmdir(dir)
+      })
     }
   })
 }
@@ -446,8 +450,17 @@ profileTest('new holds survive a restart during corruption and merge only with u
   rows.splice(rows.indexOf(next.find('q6')), 1)
   await next.call('pause', { ids: ['q9'] })
   assert.equal(await readFile(path, 'utf8'), broken)
+  const pendingPath = path.replace(/\.holds\.json$/, '.pending.holds.json')
+  assert.deepEqual(JSON.parse(await readFile(pendingPath, 'utf8')).markers.map(row => row.id), ['q8'])
   await writeFile(path, original)
   await next.settle()
+  // The in-memory queue can reflect the repair before both file operations
+  // finish. Wait for the merge receipt using real time, not the fake clock.
+  const deadline = systemNow() + 5000
+  while ((await readdir(dir)).some(file => join(dir, file) === pendingPath)) {
+    assert.ok(systemNow() < deadline, 'the repaired holds must absorb the pending file')
+    await delay(10)
+  }
   const queue = await next.queue()
   assert.equal(queue.dispatch.warning, undefined)
   assert.deepEqual(queue.items.filter(row => row.dispatchHeld).map(row => row.id), ['q2', 'q8'])
