@@ -2153,7 +2153,8 @@ test('a picked workspace travels with the task', async () => {
 test('a workspace created from the dialog is selected and used', async () => {
   const created = { id: 'ws-3', title: '报告', path: 'O:\\projects\\weekly-report' }
   const page = await mount({
-    respond: call => (call.url.endsWith('/workspace') ? { ok: true, workspace: created } : PAYLOAD),
+    respond: call => call.url.endsWith('/workspace') ? { ok: true, workspace: created }
+      : { ...PAYLOAD, workspaces: [...PAYLOAD.workspaces, created] },
   })
   await page.act(() => clickable(page.tree, '加入任务'))
   assert.doesNotMatch(page.text(), /目录要已经存在/, 'the inline form starts closed')
@@ -2184,6 +2185,73 @@ test('a workspace created from the dialog is selected and used', async () => {
 
   const enqueued = page.calls.find(call => call.url.endsWith('/enqueue'))
   assert.equal(JSON.parse(enqueued.body).cwd, 'O:\\projects\\weekly-report', 'the new folder is used')
+  assert.equal(JSON.parse(enqueued.body).workspaceId, 'ws-3')
+})
+
+test('workspace creation waits for a matching receipt and a unique registry entry, keeping both fields on failure', async () => {
+  const created = { id: 'ws-3', title: '报告', path: 'D:\\Reports', directories: ['D:\\Reports', 'D:\\Notes'] }
+  const valid = { ok: true, workspace: created }
+  const state = structuredClone(PAYLOAD)
+  let reply
+  const page = await mount({ respond: call => call.url.endsWith('/workspace') ? reply : structuredClone(state) })
+  const click = label => page.act(() => clickable(page.tree, label))
+  const choice = () => byAria(component(page, 'vq-dialog'), '工作区')
+  const name = () => byAria(component(page, 'vq-ws-new'), '名称')
+  await click('加入任务')
+  await page.act(() => choice().props.onChange({ target: { value: state.workspaces[0].path } }))
+  await click('新建工作区')
+  await setTaskField(page, 'vq-ws-path', 'd:/reports/')
+  await page.act(() => name().props.onInput({ target: { value: '本周' } }))
+  reply = Response.json({ error: 'workspace-create-failed', reason: 'missing', detail: 'secret host path' }, { status: 400 })
+  await click('创建并选用')
+  assert.match(page.text(), /这个目录不存在/)
+  assert.doesNotMatch(page.text(), /secret host path/)
+  assert.equal(name().props.value, '本周')
+  for (const [receipt, registry = [created]] of [
+    [{ ...valid, ok: false }], [{ ...valid, ok: 'true' }], [{ ok: true }], [{ ...valid, reused: 'false' }],
+    [{ ...valid, uncertain: true }],
+    [{ ok: true, workspace: { ...created, path: 'D:\\Unrelated' } }],
+    [{ ok: true, workspace: { ...created, id: ' ' } }],
+    [valid, []], [valid, [{ ...created, id: 'someone-else' }]],
+    [valid, [created, { ...created, id: 'same-folder' }]],
+    [valid, [{ ...created, path: 'D:\\Elsewhere' }]],
+  ]) {
+    reply = receipt
+    state.workspaces = [...PAYLOAD.workspaces, ...registry]
+    await click('创建并选用')
+    assert.match(page.text(), /未能确认工作区/)
+    assert.doesNotMatch(page.text(), /已新建工作区|已选用现有工作区/)
+    assert.equal(taskControl(page, 'vq-ws-path').props.value, 'd:/reports/')
+    assert.equal(name().props.value, '本周')
+    assert.equal(choice().props.value, PAYLOAD.workspaces[0].path)
+    assert.equal(component(page, 'vq-ws-new').props['data-failed'], 'true')
+  }
+  state.workspaces = [...PAYLOAD.workspaces, created]
+  reply = { ...valid, reused: true }
+  const before = page.calls.length
+  await page.act(() => {
+    clickable(page.tree, '创建并选用')
+    clickable(page.tree, '创建并选用')
+  })
+  assert.equal(page.calls.slice(before).filter(call => call.method === 'POST').length, 1)
+  assert.match(page.text(), /已选用现有工作区 报告/)
+  assert.equal(choice().props.value, 'workspace:ws-3')
+  assert.equal(nodes(page.tree).find(node => node.props['data-kind'] === 'workspace').props['data-confirmed'], 'true')
+})
+
+test('a legacy workspace without an id requires an exact, case-sensitive POSIX path', async () => {
+  const workspace = { id: '', title: 'New', path: '/new' }
+  const page = await mount({ respond: call => call.url.endsWith('/workspace')
+    ? { ok: true, workspace } : { ...PAYLOAD, workspaces: [workspace] } })
+  await page.act(() => clickable(page.tree, '加入任务'))
+  await page.act(() => clickable(page.tree, '新建工作区'))
+  await setTaskField(page, 'vq-ws-path', '/New')
+  await page.act(() => clickable(page.tree, '创建并选用'))
+  assert.match(page.text(), /未能确认工作区/)
+  await setTaskField(page, 'vq-ws-path', '/new')
+  await page.act(() => clickable(page.tree, '创建并选用'))
+  assert.equal(byAria(component(page, 'vq-dialog'), '工作区').props.value, '/new')
+  assert.match(page.text(), /已新建工作区 New/)
 })
 
 test('creating a workspace refuses an empty folder', async () => {
@@ -2443,6 +2511,7 @@ test('a clear sends the original revision without an unguarded fallback and refr
 // successful change, so every path must re-read the queue without retrying it.
 async function queueWriteNotice(action, reply) {
   const data = historySnapshot()
+  if (action === 'repair') data.window.nowUtc = '2026-11-19T00:10:00Z'
   if (action === 'clear' || action === 'repair') {
     data.queue.items.push({
       ...data.queue.items[0], id: 'schedule-3', title: '整理日志', removeRevision: 'b'.repeat(64),
@@ -2487,6 +2556,8 @@ test('deletion receipts must account for the intended task IDs without duplicate
     for (const reply of [
       { ok: false },
       { ok: false, result },
+      { ok: true, result, uncertain: true },
+      { ok: true, result: { ...result, error: 'host-error' } },
       { ok: true, result: { deleted: result.deleted } },
       { ok: true, result: { ...result, deleted: [...result.deleted.slice(1), 'wrong-id'] } },
       { ok: true, result: { ...result, deleted: [...result.deleted, result.deleted[0]] } },
@@ -2515,9 +2586,11 @@ test('confirmed complete and partial results retain their queue and history coun
   const skipped = id => ({ id, reason: 'history_changed' })
   for (const [action, ok, deleted, omitted, message] of [
     ['clear', true, ['schedule-3', 'schedule-1'], [], /已清空 2 个/],
-    ['clear', true, ['schedule-1'], [{ id: 'schedule-3', reason: 'edit_conflict' }], /清空 1 个，1 个没动/],
+    ['clear', true, ['schedule-1'], [{ id: 'schedule-3', reason: 'edit_conflict' }], /已完成 1 · 已跳过 1/],
+    ['clear', true, ['schedule-1'], [{ id: 'schedule-3', reason: 'schedule_conflict' }], /已完成 1 · 已跳过 1/],
+    ['clear', true, ['schedule-1'], [{ id: 'schedule-3', reason: 'not_deleted' }], /已完成 1 · 待核对 1/],
     ['history', true, ['failed', 'schedule-2'], [], /已删除 2 条历史记录/],
-    ['history', false, [], [skipped('schedule-2'), skipped('failed')], /已删除 0 条，另有 2 条/],
+    ['history', false, [], [skipped('schedule-2'), skipped('failed')], /已跳过 2/],
   ]) {
     const notice = await queueWriteNotice(action, { ok, result: { deleted, skipped: omitted, discarded: [] } })
     assert.match(notice.text, message)
@@ -2541,6 +2614,21 @@ test('re-seating checks the report before announcing moved, rejected or unchange
     { ok: true, result: { moved: [], rejected: [] } },
     { ok: true, result: { ...report, keptCount: -1 } },
     { ok: true, result: { ...report, keptCount: 1.5 } },
+    { ok: true, result: { ...report, moved: [{ id: moved.id }] } },
+    { ok: true, result: { ...report, moved: [moved], timeZone: 'UTC' } },
+    { ok: true, result: { ...report, moved: [moved], code: 'edit_unconfirmed' } },
+    { ok: true, result: { ...report, moved: [moved], uncertain: true } },
+    { ok: true, result: { ...report, moved: [moved] }, error: 'host-error' },
+    ...[
+      { reason: 'edit_unconfirmed' }, { code: 'edit_conflict' },
+      { to: '2026-11-19T00:10:00Z', toLocal: '2026-11-19 08:10' },
+      { to: null }, { toLocal: null }, { toLocal: '2026-11-19 13:01' },
+      { to: moved.from, toLocal: moved.fromLocal },
+      { to: '2026-11-31T05:00:00Z', toLocal: '2026-12-01 13:00' },
+      { toLocal: '2026-11-19 13:00 (UTC)' }, { toLocal: '2026-11-19 13:00 extra' },
+      { from: null }, { fromLocal: null }, { from: undefined, fromLocal: undefined },
+      { fromLocal: '2026-11-20 12:10' }, { from: 'invalid' },
+    ].map(change => ({ ok: true, result: { ...report, moved: [{ ...moved, ...change }] } })),
     { ok: true, result: { ...report, moved: [{ ...moved, id: '' }] } },
     { ok: true, result: { ...report, rejected: [{ id: 'schedule-3' }] } },
     { ok: true, result: { ...report, moved: [moved, moved] } },
@@ -2554,7 +2642,8 @@ test('re-seating checks the report before announcing moved, rejected or unchange
     [{}, 'ok', /没有需要挪动的任务/],
     [{ keptCount: 2 }, 'ok', /检查了 2 个任务/],
     [{ moved: [moved] }, 'ok', /已重排 1 个任务/],
-    [{ moved: [moved], rejected: [rejected] }, 'error', /改了 1 个，1 个没动/],
+    [{ moved: [moved], rejected: [rejected] }, 'error', /已完成 1 · 已跳过 1/],
+    [{ moved: [moved], rejected: [{ ...rejected, reason: 'edit_unconfirmed' }] }, 'error', /已完成 1 · 待核对 1/],
   ]) {
     const notice = await queueWriteNotice('repair', { ok: true, result: { ...report, ...changes } })
     assert.equal(notice.tone, tone)
@@ -4218,6 +4307,77 @@ test('the model picker follows route capabilities and saves only the model and e
   assert.equal(page.calls.filter(call => call.url.endsWith('/enqueue')).length, 0)
 })
 
+test('queue defaults verify the model and effort in both the write and a fresh state before clearing selections', async () => {
+  const state = thinkingPanel()
+  const expected = { model: state.choices.defaultModel, reasoningEffort: 'max' }
+  const valid = { ok: true, result: expected }
+  let next
+  const page = await mount({ respond: call => {
+    if (call.url.endsWith('/model-default')) {
+      state.taskDefaults = next[1]
+      return next[0]
+    }
+    return structuredClone(state)
+  } })
+  const click = label => page.act(() => clickable(page.tree, label))
+  const model = () => byAria(component(page, 'vq-dialog'), '模型')
+  await click('加入任务')
+  await click('执行身份')
+  const other = { ...expected, model: state.choices.models[1].value }
+  const wrongEffort = { ...expected, reasoningEffort: 'off' }
+  for (next of [
+    [{ ...valid, ok: 'true' }, expected], [{ ok: true }, expected],
+    [{ ok: true, result: { ...expected, uncertain: true } }, expected],
+    [{ ok: true, result: other }, expected], [{ ok: true, result: wrongEffort }, expected],
+    [valid, undefined], [valid, other], [valid, wrongEffort],
+  ]) {
+    state.taskDefaults = { model: '' }
+    await sendSnapshot(page)
+    await page.act(() => pickThinking(page, '最高').props.onClick())
+    await click('设为队列默认')
+    assert.match(page.text(), /保存结果暂时无法确认/)
+    assert.doesNotMatch(page.text(), /已保存模型和思考模式/)
+    assert.equal(component(page, 'vq-pin').props['data-failed'], 'true')
+    assert.equal(model().props.value, expected.model)
+    assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true')
+  }
+  const reset = { ok: true, result: { model: '', reasoningEffort: '' } }
+  next = [reset, wrongEffort]
+  await click('恢复跟随宿主')
+  assert.match(page.text(), /保存结果暂时无法确认/)
+  assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true')
+  next = [reset, { model: '' }]
+  await click('恢复跟随宿主')
+  assert.match(page.text(), /已恢复跟随宿主/)
+  assert.equal(model().props.value, '')
+})
+
+test('an unavailable state after a workspace or defaults write cannot reuse a stale confirmation', async () => {
+  for (const workspace of [true, false]) {
+    const state = thinkingPanel()
+    let finish
+    const page = await mount({ respond: call => {
+      if (call.method === 'POST') return new Promise(resolve => { finish = resolve })
+      if (finish) throw new Error('offline')
+      return structuredClone(state)
+    } })
+    const click = text => page.act(() => clickable(page.tree, text))
+    await click('加入任务')
+    await click(workspace ? '新建工作区' : '执行身份')
+    if (workspace) await setTaskField(page, 'vq-ws-path', state.workspaces[0].path)
+    else await page.act(() => pickThinking(page, '最高').props.onClick())
+    await click(workspace ? '创建并选用' : '设为队列默认')
+    assert.equal(component(page, 'vq-dialog').props['aria-busy'], true)
+    assert.equal(taskControl(page, 'vq-task-prompt').props.readOnly, true)
+    await page.act(() => finish(workspace ? { ok: true, workspace: state.workspaces[0], reused: true }
+      : { ok: true, result: { model: state.choices.defaultModel, reasoningEffort: 'max' } }))
+    assert.match(page.text(), workspace ? /未能确认工作区/ : /保存结果暂时无法确认/)
+    assert.doesNotMatch(page.text(), /已选用现有工作区|已保存模型和思考模式/)
+    if (workspace) assert.equal(taskControl(page, 'vq-ws-path').props.value, state.workspaces[0].path)
+    else assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true')
+  }
+})
+
 test('a browser-only default survives a reload, can be overridden once and never stores a task or permission', async () => {
   const state = thinkingPanel()
   state.canSaveDefaults = false
@@ -4421,6 +4581,54 @@ test('the timeline inspector queues an immediate follow-up once without an ident
   assert.deepEqual(body, { id: 'schedule-2', sessionId: 'session-xyz', mode: 'now',
     prompt: '继续', deliveredAt: data.queue.items[1].delivery.deliveredAt })
   assert.match(page.text(), /原会话已接收追加任务/)
+})
+
+test('malformed immediate and scheduled follow-up receipts lock the draft until the user checks it', async () => {
+  const data = followupPayload()
+  data.window.nowUtc = '2026-11-19T00:10:00.000Z'
+  const booking = {
+    mode: 'valley', id: 'new-id', scheduledAt: '2026-11-19T04:00:00.000Z',
+    scheduledAtLocal: '2026-11-19 12:00:00 (Asia/Shanghai)',
+  }
+  for (const mode of ['now', 'valley']) {
+    const valid = mode === 'now' ? { mode, accepted: true } : booking
+    let reply
+    const page = await mountList({ respond: call => call.method === 'POST' ? reply : data })
+    const click = text => page.act(() => clickable(component(page, 'vq-dialog'), text))
+    await page.act(() => clickable(page.tree, '历史'))
+    await page.act(() => clickable(rowOf(page.tree, '跑测试'), '追加任务'))
+    if (mode === 'now') await click('立即追加')
+    await setTaskField(page, 'vq-task-prompt', '等我核对')
+    const send = () => click(mode === 'now' ? '立即发送' : '排入队列')
+    const posts = () => page.calls.filter(call => call.method === 'POST')
+    const invalid = mode === 'now'
+      ? [{ mode, accepted: 'false' }, { mode, accepted: 1 }, { mode, accepted: false }]
+      : [{ ...booking, id: '  ' }, { ...booking, id: 'schedule-2' }, { ...booking, id: 'schedule-1' },
+        { ...booking, scheduledAt: '2026-11-19T00:00:00.000Z', scheduledAtLocal: '2026-11-19 08:00' },
+        { ...booking, accepted: false },
+        { mode, id: 'new-id', scheduledAtLocal: '2026-02-30 12:30' },
+        { mode, id: 'new-id', scheduledAtLocal: '2026-11-19 12:00oops' },
+        { ...booking, scheduledAtLocal: '2026-11-19 12:01' },
+        { ...booking, scheduledAtLocal: '2026-11-19 12:00 (Europe/Paris)' }]
+    for (reply of [{ ok: 'true', result: valid }, { ok: true, result: { ...valid, code: 'unknown' } },
+      ...invalid.map(result => ({ ok: true, result }))]) {
+      const before = posts().length
+      await send()
+      assert.match(page.text(), /未能确认提交结果/)
+      assert.doesNotMatch(page.text(), /原会话已接收追加任务|已安排在.*向原会话追加任务/)
+      const prompt = taskControl(page, 'vq-task-prompt').props
+      assert.equal(prompt.value, '等我核对')
+      assert.equal(prompt.readOnly, true)
+      assert.equal(prompt['data-failed'], 'true')
+      await send()
+      assert.equal(posts().length, before + 1)
+      await click('已核对，未提交')
+    }
+    reply = { ok: true, result: valid }
+    await send()
+    assert.match(page.text(), mode === 'now' ? /原会话已接收追加任务/ : /已安排在.*12:00.*向原会话追加任务/)
+    assert.equal(new Set(posts().map(call => call.body)).size, 1)
+  }
 })
 
 test('follow-ups require a live delivery and stop on a changed session or an uncertain send', async () => {
@@ -5587,7 +5795,7 @@ test('bulk history deletion requires a fresh selection and reports partial remov
   assert.deepEqual(Object.keys(body), ['history'])
   assert.deepEqual(body.history.map(entry => entry.id), ['schedule-2', 'failed'])
   assert.equal(body.history[0].updatedAt, 'v2')
-  assert.match(page.text(), /已删除 1 条，另有 1 条/)
+  assert.match(page.text(), /已完成 1 · 已跳过 1/)
   assert.ok(rowOf(page.tree, 'failed'))
   assert.doesNotMatch(page.text(), /跑测试/)
   const details = await expandBatch(page)
@@ -6014,27 +6222,34 @@ test('batch details retain the cleared title and locate only the surviving task 
   assert.doesNotMatch(JSON.stringify([...page.storage]), /写周报|整理日志/)
 })
 
-test('batch details distinguish rescheduled, skipped and failed tasks without exposing host error text', async () => {
+function mixedRepair() {
   const data = structuredClone(PAYLOAD)
-  for (const [id, title] of [['capacity', '查表'], ['save', '提交报告'], ['unknown', '整理日志']]) {
+  for (const [id, title] of [['capacity', '查表'], ['save', '提交报告'], ['review', '整理日志']]) {
     data.queue.items.push({ ...data.queue.items[0], id, title })
   }
   const result = {
-    keptCount: 0,
-    moved: [{ id: 'schedule-1', title: '写周报', from: '2026-11-19T04:10:00Z', fromLocal: '2026-11-19 12:10',
+    timeZone: data.window.timeZone, keptCount: 0,
+    moved: [{ id: 'schedule-1', title: 'UNTRUSTED_TITLE', from: '2026-11-19T04:10:00Z', fromLocal: '2026-11-19 12:10',
       to: '2026-11-19T05:00:00Z', toLocal: '2026-11-19 13:00' }],
     rejected: [
       { id: 'capacity', reason: 'capacity_exceeded' },
       { id: 'save', reason: 'schedule_failed' },
-      { id: 'unknown', reason: 'internal-host-message' },
+      { id: 'review', reason: 'edit_unconfirmed' },
     ],
   }
-  const page = await mountList({ respond: call => call.url.endsWith('/repair') ? { ok: true, result } : structuredClone(data) })
+  return { data, result, respond: call => call.url.endsWith('/repair') ? { ok: true, result } : structuredClone(data) }
+}
+
+test('batch details distinguish rescheduled, skipped and failed tasks without exposing host error text', async () => {
+  const { result, respond } = mixedRepair()
+  result.rejected.at(-1).reason = 'internal-host-message'
+  const page = await mountList({ respond })
   await page.act(() => clickable(page.tree, '重新排期'))
   const rows = await expandBatch(page)
   assert.equal(rows.length, 4)
   const entry = title => rows.find(n => textOf(n).includes(title))
   assert.equal(entry('写周报').props['data-status'], 'done')
+  assert.match(textOf(withClass(entry('写周报'), 'vq-reschedule')), /原排期 2026-11-19 12:10.*新排期 2026-11-19 13:00.*延后 50 分钟/)
   assert.equal(entry('查表').props['data-status'], 'skipped')
   assert.match(textOf(entry('查表')), /排不下|空位/)
   assert.equal(entry('提交报告').props['data-status'], 'failed')
@@ -6065,4 +6280,267 @@ test('batch details treat inconsistent receipts as unconfirmed, never crediting 
     assert.deepEqual(page.calls.map(call => call.method), ['GET', 'POST', 'GET'])
     page.close()
   }
+})
+
+test('global queue controls and pending confirmations stay out of scoped lists', async () => {
+  const data = historySnapshot()
+  data.queue.items.push({ ...data.queue.items[0], id: 'paused', title: '日报', status: 'paused' })
+  const page = await mountList({ respond: () => structuredClone(data) })
+  const click = label => page.act(() => clickable(page.tree, label))
+  const menu = () => withClass(page.tree, 'vq-manage')
+  const scope = () => withClass(page.tree, 'vq-scope-note')
+  const hidden = () => {
+    assert.equal(menu(), undefined)
+    assert.doesNotMatch(page.text(), /确认清空/)
+  }
+  await click('清空未执行')
+  assert.match(page.text(), /清空 2 个/)
+  await page.act(() => clickable(component(page, 'vq-activity'), '执行中'))
+  hidden()
+  await page.act(() => clickable(scope(), '查看完整队列'))
+  assert.ok(menu())
+  assert.doesNotMatch(page.text(), /确认清空/)
+  assert.match(textOf(nodes(component(page, 'vq-tabs')).find(n => n.props['aria-selected'] === 'true')), /未执行/)
+  assert.ok(rowOf(page.tree, '日报'))
+  assert.ok(rowOf(page.tree, '写周报'))
+  await click('清空未执行')
+  await searchTasks(page, '日报')
+  hidden()
+  assert.equal(scope(), undefined)
+  await click('清除搜索')
+  assert.ok(menu())
+  assert.doesNotMatch(page.text(), /确认清空/)
+  await click('清空未执行')
+  await click('历史')
+  hidden()
+  await archiveLocalHistory(page, '跑测试')
+  await click('已归档')
+  hidden()
+  await click('全部')
+  assert.ok(menu())
+  assert.doesNotMatch(page.text(), /确认清空/)
+  assert.ok(page.calls.every(call => call.method === 'GET'))
+})
+
+test('re-seating compares complete dates, uses elapsed time and represents a missing previous slot', async () => {
+  const moved = [
+    { id: 'schedule-1', from: '2026-11-19T04:10:00Z', fromLocal: '2026-11-19 12:10:00 (Asia/Shanghai)',
+      to: '2026-11-20T09:13:00Z', toLocal: '2026-11-20 17:13:00 (Asia/Shanghai)' },
+    { id: 'early', from: '2026-11-19T14:00:00Z', fromLocal: '2026-11-19 22:00',
+      to: '2026-11-19T13:30:00Z', toLocal: '2026-11-19 21:30' },
+    { id: 'first', from: null, fromLocal: null,
+      to: '2026-11-20T16:00:00Z', toLocal: '2026-11-21 00:00' },
+  ]
+  const result = { keptCount: 0, timeZone: 'Asia/Shanghai', moved, rejected: [] }
+  const data = structuredClone(PAYLOAD)
+  for (const { id } of moved.slice(1)) data.queue.items.push({ ...data.queue.items[0], id, title: id })
+  const page = await mountList({ respond: call => call.url.endsWith('/repair') ? { ok: true, result } : structuredClone(data) })
+  await page.act(() => clickable(page.tree, '重新排期'))
+  const rows = await expandBatch(page)
+  assert.equal(rows.length, 3)
+  const times = title => textOf(withClass(rows.find(row => textOf(row).includes(title)), 'vq-reschedule'))
+  assert.match(times('写周报'), /2026-11-19 12:10.*2026-11-20 17:13.*延后 1 天 5 小时 3 分钟/)
+  assert.match(times('early'), /提前 30 分钟/)
+  assert.match(times('first'), /首次排期/)
+  assert.match(times('first'), /2026-11-21 00:00/)
+  assert.doesNotMatch(times('first'), /提前|延后|1970|NaN/)
+  assert.ok(rows.every(row => row.props['data-status'] === 'done'))
+})
+
+test('re-seating keeps the real one-hour change during a repeated local hour', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.window.timeZone = 'America/New_York'
+  const result = { timeZone: data.window.timeZone, keptCount: 0, rejected: [], moved: [{
+    id: 'schedule-1', from: '2027-11-07T05:30:00Z', fromLocal: '2027-11-07 01:30',
+    to: '2027-11-07T06:30:00Z', toLocal: '2027-11-07 01:30',
+  }] }
+  const page = await mountList({ respond: call => call.url.endsWith('/repair') ? { ok: true, result } : structuredClone(data) })
+  await page.act(() => clickable(page.tree, '重新排期'))
+  const [row] = await expandBatch(page)
+  assert.match(textOf(withClass(row, 'vq-reschedule')), /延后 1 小时/)
+})
+
+test('batch filters agree with the toast in both languages and never repeat a write', async () => {
+  for (const [locale, action, summary] of [
+    ['zh-CN', '重新排期', '已完成 1 · 已跳过 1 · 失败 1 · 待核对 1'],
+    ['en-US', 'Re-seat', 'Completed 1 · Skipped 1 · Failed 1 · Unconfirmed 1'],
+  ]) {
+    const { respond, result } = mixedRepair()
+    const page = await mountList({ locale, respond })
+    const report = () => withClass(page.tree, 'vq-outcome')
+    const filter = key => nodes(withClass(report(), 'vq-outcome-filters')).find(n => n.props['data-filter'] === key)
+    const statuses = () => nodes(withClass(report(), 'vq-outcome-list')).filter(n => n.type === 'li').map(n => n.props['data-status'])
+    await page.act(() => clickable(page.tree, action))
+    const toast = component(page, 'vq-toast')
+    assert.equal(toast.props['data-tone'], 'error')
+    assert.ok(textOf(toast).includes(summary), textOf(toast))
+    assert.ok(textOf(report()).includes(summary), textOf(report()))
+    assert.doesNotMatch(textOf(toast), /没动|kept|edit_unconfirmed/)
+    const rows = await expandBatch(page)
+    assert.equal(rows.length, 4)
+    assert.doesNotMatch(textOf(rows), /UNTRUSTED_TITLE|edit_unconfirmed|session-abc|整理本周进展/)
+    const advice = status => textOf(withClass(rows.find(n => n.props['data-status'] === status), 'vq-outcome-advice'))
+    assert.match(advice('skipped'), /名额|available slots/i)
+    assert.match(advice('failed'), /连接|connection/i)
+    assert.match(advice('unknown'), /核对|对照|compare|check/i)
+    assert.equal(advice('done'), '')
+    assert.equal(String(filter('all').props['aria-pressed']), 'true')
+    assert.match(textOf(filter('all')), /4/)
+    for (const key of ['done', 'skipped', 'failed', 'unknown']) {
+      assert.match(textOf(filter(key)), /1/)
+      await page.act(() => filter(key).props.onClick({}))
+      assert.equal(String(filter(key).props['aria-pressed']), 'true')
+      assert.equal(String(filter('all').props['aria-pressed']), 'false')
+      assert.deepEqual(statuses(), [key])
+    }
+    await page.act(() => filter('all').props.onClick({}))
+    assert.equal(statuses().length, 4)
+    await page.act(() => filter('unknown').props.onClick({}))
+    assert.deepEqual(page.calls.map(call => call.method), ['GET', 'POST', 'GET'])
+    result.rejected = []
+    await page.act(() => clickable(withClass(page.tree, 'vq-manage'), action))
+    const next = await expandBatch(page)
+    assert.equal(next.length, 1)
+    assert.equal(next[0].props['data-status'], 'done')
+    assert.equal(String(filter('all').props['aria-pressed']), 'true')
+    assert.equal(filter('unknown').props.disabled, true)
+    assert.equal(page.calls.filter(call => call.method === 'POST').length, 2)
+    page.close()
+  }
+})
+
+test('one malformed target makes the whole host-selected batch unconfirmed', async () => {
+  const { respond, result } = mixedRepair()
+  const { id } = result.rejected.pop()
+  result.moved.push({ ...result.moved[0], id, toLocal: '2026-11-19 19:00' })
+  const page = await mountList({ respond })
+  await page.act(() => clickable(page.tree, '重新排期'))
+  assert.equal(component(page, 'vq-toast').props['data-tone'], 'error')
+  const rows = await expandBatch(page)
+  assert.deepEqual(rows.map(row => row.props['data-status']), ['unknown'])
+  assert.equal(withClass(rows, 'vq-locate'), undefined)
+  assert.equal(withClass(rows, 'vq-reschedule'), undefined)
+  assert.doesNotMatch(textOf(rows), /写周报|查表|提交报告|整理日志|19:00|UNTRUSTED_TITLE/)
+  assert.deepEqual(page.calls.map(call => call.method), ['GET', 'POST', 'GET'])
+})
+
+test('pending re-seating describes the action and disables both global writes until refreshed', async () => {
+  let answer
+  const reply = new Promise(resolve => { answer = resolve })
+  const page = await mountList({ respond: call => call.url.endsWith('/repair') ? reply : structuredClone(PAYLOAD) })
+  const controls = () => nodes(withClass(page.tree, 'vq-manage')).filter(n => n.type === 'button')
+  await page.act(() => clickable(page.tree, '清空未执行'))
+  assert.match(page.text(), /确认清空/)
+  await page.act(() => {
+    const repair = clickable(page.tree, '重新排期')
+    repair.props.onClick({}) // A second input before the busy state can render.
+  })
+  assert.equal(page.tree.props['aria-busy'], 'true')
+  assert.match(page.text(), /正在核对并调整排期/)
+  assert.equal(controls().length, 2)
+  assert.ok(controls().every(n => n.props.disabled))
+  for (const control of controls()) await page.act(() => control.props.onClick({}))
+  assert.doesNotMatch(page.text(), /确认清空/)
+  await page.act(() => answer({ ok: true, result: { keptCount: 1, moved: [], rejected: [] } }))
+  assert.equal(page.tree.props['aria-busy'], 'false')
+  assert.doesNotMatch(page.text(), /正在核对并调整排期/)
+  assert.ok(controls().every(n => !n.props.disabled))
+  assert.deepEqual(page.calls.map(call => call.method), ['GET', 'POST', 'GET'])
+})
+
+test('locating a batch exception focuses its task across filters and respects each motion preference', async () => {
+  const events = [], effects = []
+  const location = locationPanel(events)
+  const dataset = { motion: 'full' }
+  const { respond } = mixedRepair()
+  const page = await mountList({ respond, panel(tree) {
+    const root = location(tree)
+    const rows = root.querySelectorAll()
+    for (const row of rows) row.animate = (frames, { id, duration }) => {
+      effects.push({ id, duration, frames })
+      return { cancel() {} }
+    }
+    return { ...root, dataset, animate() {}, getClientRects: () => [{}],
+      querySelectorAll: selector => selector.includes('[data-id]') ? rows : [] }
+  } })
+  await page.act(() => clickable(page.tree, '重新排期'))
+  await expandBatch(page)
+  await page.act(() => clickable(component(page, 'vq-tabs'), '历史'))
+  await searchTasks(page, 'no-matching-row')
+  const locate = async (status, id) => {
+    const row = nodes(withClass(page.tree, 'vq-outcome-list')).find(n => n.props['data-status'] === status)
+    await page.act(() => withClass(row, 'vq-locate').props.onClick({}))
+    assert.deepEqual(events.splice(0), [['focus', id], ['scroll', id]])
+  }
+  await locate('unknown', 'review')
+  assert.equal(byAria(page.tree, '搜索任务').props.value, '')
+  assert.ok(rowOf(page.tree, '整理日志'))
+  assert.match(effects[0].frames[0].backgroundColor, /amber/)
+  await locate('done', 'schedule-1')
+  dataset.motion = 'simple'
+  await locate('failed', 'save')
+  assert.ok(effects[2].frames.every(frame => Object.keys(frame).join() === 'opacity'))
+  dataset.motion = 'off'
+  await locate('skipped', 'capacity')
+  dataset.motion = 'full'
+  window.matchMedia = () => ({ matches: true })
+  await locate('unknown', 'review')
+  assert.deepEqual(effects.map(effect => [effect.id, effect.duration]), [
+    ['vq-locate', 800], ['vq-locate', 600], ['vq-locate', 80],
+  ])
+  assert.deepEqual(page.calls.map(call => call.method), ['GET', 'POST', 'GET'])
+})
+
+test('batch keyboard filters animate the chosen rows once and lose stale locators on refresh', async () => {
+  const { data, respond } = mixedRepair()
+  const effects = []
+  const animate = (frames, { id, duration }) => {
+    effects.push([id, duration])
+    return { cancel() {} }
+  }
+  const pane = { animate, dataset: { motion: 'full' }, getClientRects: () => [{}] }
+  const page = await mountList({ respond, panel(tree) {
+    const list = withClass(tree, 'vq-outcome-list')
+    if (!list) return null
+    const children = nodes(list).filter(n => n.type === 'li').map((row, index) => ({
+      animate, getBoundingClientRect: () => ({ top: index * 40 }),
+      querySelector: () => withClass(row, 'vq-reschedule') ? { animate, dataset: { earlier: 'false' } } : null,
+    }))
+    list.props.ref.current = { children, animate, closest: () => pane, getBoundingClientRect: () => ({ top: 0, bottom: 250 }) }
+    return null
+  } })
+  await page.act(() => clickable(page.tree, '重新排期'))
+  await expandBatch(page)
+  assert.deepEqual(effects.splice(0), [['vq-reschedule', 240]])
+  const choose = async (key, status) => {
+    const strip = withClass(page.tree, 'vq-outcome-filters')
+    const options = nodes(strip).filter(n => n.type === 'button' && !n.props.disabled)
+    let focused
+    const buttons = options.map(n => ({
+      focus() { focused = n.props['data-filter'] },
+      click: () => n.props.onClick({}),
+    }))
+    await page.act(() => strip.props.onKeyDown({
+      key, target: buttons[options.findIndex(n => n.props['aria-pressed'] === 'true')],
+      currentTarget: { querySelectorAll: () => buttons }, preventDefault() {},
+    }))
+    assert.equal(focused, status)
+    const rows = nodes(withClass(page.tree, 'vq-outcome-list')).filter(n => n.type === 'li')
+    assert.deepEqual(rows.map(n => n.props['data-status']), [status])
+  }
+  await choose('End', 'unknown')
+  assert.deepEqual(effects.splice(0), [['vq-filter', 180]])
+  data.queue.items = data.queue.items.filter(item => item.id !== 'review')
+  await sendSnapshot(page)
+  const list = withClass(page.tree, 'vq-outcome-list')
+  assert.match(textOf(list), /整理日志/)
+  assert.equal(withClass(list, 'vq-locate'), undefined)
+  assert.deepEqual(effects, [])
+  pane.dataset.motion = 'simple'
+  await choose('ArrowLeft', 'failed')
+  assert.deepEqual(effects.splice(0), [['vq-filter', 80]])
+  pane.dataset.motion = 'off'
+  await choose('ArrowLeft', 'skipped')
+  assert.deepEqual(effects, [])
+  assert.equal(page.calls.filter(call => call.method === 'POST').length, 1)
 })

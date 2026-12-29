@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-29
+
+### Fixed
+
+- Check explicit acceptance for immediate follow-ups and validate reservation
+  IDs and times for off-peak follow-ups. Keep drafts on uncertain responses.
+- Verify workspace folders and IDs against the refreshed list before selecting
+  a workspace. Read back the saved model and thinking mode. Preserve the
+  user's input when a change cannot be confirmed.
+- Validate old and new appointment times in batch rescheduling. Use the same
+  counts in notifications and details, including unconfirmed changes.
+
+### Added
+
+- Compare full dates, times and elapsed differences in batch results.
+  Filter by outcome, review suggested next steps and locate affected tasks.
+
+### Changed
+
+- Limit global queue actions to unfiltered All and Pending views. Show the
+  scope and eligible count before clearing the queue.
+- Improve narrow layouts, keyboard focus and progress messages. Respect motion
+  preferences when showing schedule changes, filters, task highlights,
+  confirmations, workspace selections and input errors.
+- Scheduling, billing and the configuration format are unchanged.
+
 ## [1.1.3] - 2026-12-29
 
 ### Fixed
@@ -461,7 +487,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.4
 [1.1.3]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.3
 [1.1.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.2
 [1.1.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.1

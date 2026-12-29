@@ -1740,6 +1740,7 @@ test('off-peak follow-up books the existing Session once and permits only text c
   const [reservation] = h.created
   assert.deepEqual(reservation.target, { kind: 'session', sessionId: 'original' })
   assert.equal(reservation.timing.kind, 'at')
+  assert.equal(first.result.scheduledAt, reservation.timing.at)
   assert.ok(Date.parse(reservation.timing.at) > Date.now())
   assert.equal(reservation.prompt, h.request.prompt)
   const id = first.result.id

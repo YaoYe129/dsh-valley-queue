@@ -47,8 +47,9 @@ maintainer a reasonable window to ship a fix before publishing details.
 - Archived record identifiers and alert preferences are stored in the browser.
   Windows that share browser storage also share the archive. Undoing an
   archive changes only those local identifiers. It cannot undo a deletion.
-  The latest batch report can show task titles and short IDs. It stays in
-  the open panel's memory and is cleared on dismissal, replacement or reload.
+  The latest batch report can show task titles, short IDs and the original
+  and new appointment times. It stays in the open panel's memory and is
+  cleared on dismissal, replacement or reload.
   Desktop alerts are optional and contain only status labels and counts.
   Budget settings use the plugin configuration or the host profile directory.
 - Starting with 1.0.2, if the host profile's dispatch hold file is unreadable,
@@ -62,6 +63,10 @@ maintainer a reasonable window to ship a fix before publishing details.
 - If the panel cannot confirm a change to a task's model or permissions,
   check the target session's actual settings before retrying. The editor
   retains the requested values for review.
+- If a follow-up is unconfirmed, check the original session and schedule
+  before submitting again. The panel keeps the draft for review. When
+  creating a workspace, it checks the folder and ID against the refreshed
+  workspace list before selecting the destination.
 - The plugin holds no credentials and makes no outbound network calls of its own. Selecting
   **Report a bug** opens GitHub in your browser. The link contains a form name and plugin
   version. The panel does not attach logs, workspace paths, prompts or session data. Anything

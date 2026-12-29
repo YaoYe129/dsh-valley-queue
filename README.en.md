@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.1.3** adds per-task results for batch operations, search across views and an eight-second undo countdown. Changes to unrelated records in other windows preserve selections and undo. Scheduling and budget rules are unchanged.
+> **1.1.4** checks the results of follow-ups, workspace creation and default model changes. Filter batch results by status, compare appointment times and locate tasks that need review. Scheduling, billing and the configuration format stay the same.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install 1.1.3** by downloading [`dsh-valley-queue-1.1.3.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.3/dsh-valley-queue-1.1.3.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install 1.1.4** by downloading [`dsh-valley-queue-1.1.4.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.4/dsh-valley-queue-1.1.4.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
 Wait for active tasks to finish before upgrading. Reload the host and all open sidebars after installation. If you tested a build with the same version, install from a fresh directory to avoid reusing cached files.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.3.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.4.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.3.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.4.tgz"
 ```
 
 </details>
@@ -69,7 +69,9 @@ In either view, press Esc to close one layer at a time, starting with the open m
 
 Select a task for details or **Review** to inspect a delivery. If you opened **Review** from **Tasks**, you can return to your place in the list. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
-**Tasks** offers queue and session filters. With a list tab focused, use the left and right arrow keys to switch tabs, or Home and End to jump to the first and last tabs. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
+**Tasks** offers queue and session filters. With a list tab focused, use the left and right arrow keys to switch tabs, or Home and End to jump to the first and last tabs. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately.
+
+**Manage queue** applies to the entire pending queue. Select **All** or **Pending**, clear the search and any status filter, then expand **Manage queue** to check how many tasks you can clear. Choose **View full queue** to leave a status filter. History and Archived hide both global actions.
 
 **Clear and remove.** The panel checks the entire pending queue before a clear. If another window adds, removes, pauses or edits a task, review the updated list and confirm again. A clear already in progress skips tasks that change. If a single task is edited or delivered before removal, review the latest record first.
 
@@ -77,7 +79,13 @@ Select a task for details or **Review** to inspect a delivery. If you opened **R
 
 When you add a task, the panel checks the reservation ID, count and scheduled time. It checks the original and new times when you advance or re-seat a task. Review the latest queue before retrying an unconfirmed change. Saving a budget reads back the effective cap. If the amount or persistence cannot be confirmed, the editor keeps your input.
 
-**Batch results.** In **Tasks**, expand the latest result after clearing pending tasks, deleting history or rescheduling. Check each task’s status and reason. **Locate task** clears the current search and focuses a task that remains in the queue. You cannot locate or restore a deleted task. Results stay in the current panel until dismissed, replaced or reloaded.
+An immediate follow-up needs explicit acceptance. An off-peak follow-up needs a valid reservation ID and time. The panel keeps unconfirmed drafts so you can check the original session and queue. After creating a workspace, the panel checks its folder and ID against the refreshed workspace list. It keeps the entered name and path if it cannot confirm a unique match. Saving the queue defaults also checks the effective model and thinking mode and keeps your selection on an unconfirmed save.
+
+**Batch results.** In **Tasks**, expand the latest result after clearing pending tasks, deleting history or rescheduling. Choose **All**, **Completed**, **Skipped**, **Failed** or **Unconfirmed**. The left and right arrow keys, Home and End skip empty filters. Press Esc to collapse the details.
+
+- Compare the original and new dates and times in the host’s display time zone. The difference shows elapsed time, including across daylight saving changes. First assignments have no previous time. Unchanged reservations have a separate count.
+- Review the suggested next step for each exception. **Locate task** clears the search, switches views and focuses the task without repeating the action. You cannot locate or restore a deleted task.
+- If the host returns incomplete or inconsistent times for a batch, the panel marks the entire rescheduling result as unconfirmed. Refresh and check the host schedule. Results stay in this panel until dismissed, replaced or reloaded.
 
 **If a refresh fails**, the panel shows the last sync time and disables actions such as deleting, clearing and rescheduling. Choose **Retry** or wait for the next successful refresh. Retrying sync reads the queue without repeating your last action.
 
@@ -189,6 +197,8 @@ Open the palette menu to select **Full**, **Reduced** or **Off**. Reduced mode k
 In Full mode, animations last 150 ms for search results, 200 ms for archiving and 220 ms for undoing an archive. A checkmark confirms success. When sync resumes, the status at the bottom of the panel fades back to **Connected**.
 
 Switching search scope fades in results over 160 ms and highlights the target for 600 ms. Batch details expand and collapse over 200 ms. After a confirmed budget update, the balance change and checkmark animate for 220 ms. Error borders fade in over 180 ms. The countdown stays readable as digits with reduced motion or animations turned off.
+
+With full motion, a new appointment rolls into view over 240 ms. Filtering fades and repositions results over 180 ms. Locating an exception highlights it in amber for 800 ms. Confirmation panels expand over 200 ms. A confirmed workspace selection shows a 220 ms checkmark. Reduced mode keeps short fades. Off or a system request for reduced motion shows results immediately.
 
 In Full mode, opening **Today’s schedule** moves the queue down smoothly. Select it again partway through to reverse the movement. You can also open the spending chart while editing your budget without losing the amount you typed.
 

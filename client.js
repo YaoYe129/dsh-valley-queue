@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.3'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.4'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -269,12 +269,29 @@ window.__ModuleLoader__.load({
         archiveFailed: '无法保存本机归档。请检查浏览器存储权限。',
         historyChanged: '记录或会话状态已变化，请重新选择。',
         historyDeleted: n => '已删除 ' + n + ' 条历史记录，原会话已保留',
-        historyPartial: (n, kept) => '已删除 ' + n + ' 条，另有 ' + kept + ' 条未能核实或删除，请刷新核对。',
         historyUnconfirmed: '无法确认删除结果，请刷新核对历史记录。',
         outcomeTitle: { clear: '清空结果', history: '历史删除结果', repair: '重新排期结果' },
         outcomeState: { done: '已完成', skipped: '已跳过', failed: '失败', unknown: '待核对' },
         outcomeKept: n => '保留原排期 ' + n, dismissOutcome: '关闭操作结果', locateTask: '定位任务',
         outcomeUnknown: '回执不完整，请核对最新任务状态。', unnamedTask: '未命名任务',
+        outcomeFilters: '按操作结果筛选',
+        outcomeAdvice: {
+          unknown: '先刷新并核对宿主记录，避免重复操作。',
+          repair: '对照最新预约与宿主定时记录，确认是否已改期。',
+          delivery: '先检查原会话，确认是否已经投递。',
+          capacity: '查看后续谷价窗口和可用名额。',
+          budget: '查看今日余额和预算设置。',
+          changed: '核对任务的最新状态，再决定是否处理。',
+          history: '核对会话状态和历史记录，再重新选择。',
+          failed: '检查宿主连接和任务详情，确认未生效后再试。',
+        },
+        priorSlot: '原排期', newSlot: '新排期', firstSlot: '首次排期',
+        shiftUnits: ['天', '小时', '分钟', '秒'],
+        shiftedBy: (earlier, duration) => (earlier ? '提前 ' : '延后 ') + duration,
+        scopeNote: '重新排期和清空会影响整个队列。请先退出筛选。',
+        fullQueue: '查看完整队列',
+        manageScope: n => '操作范围为全部未执行任务，其中可清空 ' + n + ' 个。',
+        batchPending: { repair: '正在核对并调整排期…', clear: '正在清空未执行任务…', history: '正在删除所选历史记录…' },
 
         footConnected: '已连接 · 自动刷新',
         footChecking: '正在同步…',
@@ -320,6 +337,7 @@ window.__ModuleLoader__.load({
         workspaceCreate: '创建并选用',
         workspaceRequired: '请填写目录路径',
         workspaceCreateFailed: '没能新建工作区',
+        workspaceCheck: '未能确认工作区，已保留目录和名称。请先核对工作区列表，避免重复创建。',
         workspaceReasons: {
           missing: '这个目录不存在',
           'not-directory': '这个路径不是目录',
@@ -468,8 +486,6 @@ window.__ModuleLoader__.load({
         requeued: when => `已重新排期，预计${when}投递`,
         checkAtHost: '这条记录缺少可靠的版本或历史信息，请在宿主中核对。',
         repaired: n => `已重排 ${n} 个任务`,
-        repairedMany: n => `已重排 ${n} 个任务`,
-        repairedPartly: (moved, kept, why) => `改了 ${moved} 个，${kept} 个没动：${why}`,
         repairFailed: why => `没有重排：${why}`,
         repairNone: '没有重排：没有需要挪动的任务',
         repairKept: n => `检查了 ${n} 个任务，都还在有效的谷价时段里`,
@@ -483,7 +499,6 @@ window.__ModuleLoader__.load({
         resumed: '已恢复',
         resumedMoved: when => `已恢复，排在${when}`,
         cleared: n => `已清空 ${n} 个未执行的任务`,
-        clearedPartly: (done, skipped) => `清空 ${done} 个，${skipped} 个没动`,
         clearFailed: why => `清空失败：${why}`,
         clearEmpty: '没有可清空的未执行任务',
         removalUnavailable: '当前插件无法核对任务版本。请等任务结束后重启 DeepSeek Harness，再重新确认。',
@@ -559,7 +574,8 @@ window.__ModuleLoader__.load({
           already_active: '本来就在等待',
           capacity_exceeded: '窗口排不下',
           invalid_id: '编号不合法',
-          not_deleted: '没能删除',
+          not_deleted: '无法确认删除结果。',
+          schedule_conflict: '定时记录已变更。',
         },
       },
       en: {
@@ -778,12 +794,29 @@ window.__ModuleLoader__.load({
         archiveFailed: 'Cannot save this archive. Check browser storage permissions.',
         historyChanged: 'Records or session status changed. Select again.',
         historyDeleted: n => 'Deleted history records (' + n + '). Sessions kept.',
-        historyPartial: (n, kept) => 'Deleted ' + n + '. Could not verify or remove ' + kept + '. Refresh to check.',
         historyUnconfirmed: 'Removal could not be confirmed. Refresh and check History.',
         outcomeTitle: { clear: 'Clear results', history: 'History deletion results', repair: 'Rescheduling results' },
         outcomeState: { done: 'Completed', skipped: 'Skipped', failed: 'Failed', unknown: 'Unconfirmed' },
         outcomeKept: n => 'Unchanged ' + n, dismissOutcome: 'Dismiss results', locateTask: 'Locate task',
         outcomeUnknown: 'Incomplete response. Check the latest task status.', unnamedTask: 'Untitled task',
+        outcomeFilters: 'Filter by result',
+        outcomeAdvice: {
+          unknown: 'Refresh and check the host records before repeating the action.',
+          repair: 'Compare the latest reservation with the host schedule to see if it moved.',
+          delivery: 'Check the original session for delivery first.',
+          capacity: 'Check upcoming off-peak windows and available slots.',
+          budget: 'Check today’s balance and budget settings.',
+          changed: 'Review the current task status before acting.',
+          history: 'Check the session and its history before selecting again.',
+          failed: 'Check the host connection and task details before retrying.',
+        },
+        priorSlot: 'Before', newSlot: 'After', firstSlot: 'First assignment',
+        shiftUnits: ['d', 'h', 'min', 's'],
+        shiftedBy: (earlier, duration) => duration + (earlier ? ' earlier' : ' later'),
+        scopeNote: 'Re-seating and clearing affect the entire queue. Exit the filter first.',
+        fullQueue: 'View full queue',
+        manageScope: n => 'These actions cover all pending tasks. Eligible to clear: ' + n + '.',
+        batchPending: { repair: 'Checking and adjusting the schedule…', clear: 'Clearing pending tasks…', history: 'Deleting selected records…' },
 
         footConnected: 'Connected · Auto-refresh',
         footChecking: 'Syncing…',
@@ -827,6 +860,7 @@ window.__ModuleLoader__.load({
         workspaceCreate: 'Create and use',
         workspaceRequired: 'Name a folder path',
         workspaceCreateFailed: 'Could not create the workspace',
+        workspaceCheck: 'Could not verify the workspace. Your folder and name are saved here. Check the list before creating it again.',
         workspaceReasons: {
           missing: 'That folder does not exist',
           'not-directory': 'That path is not a folder',
@@ -969,8 +1003,6 @@ window.__ModuleLoader__.load({
         requeued: when => `Re-seated for ${when}`,
         checkAtHost: 'Reliable version or history information is missing. Check the record in the host.',
         repaired: n => `Re-seated ${n} tasks`,
-        repairedMany: n => `Re-seated ${n} tasks`,
-        repairedPartly: (moved, kept, why) => `moved ${moved}, kept ${kept}: ${why}`,
         repairFailed: why => `Nothing re-seated: ${why}`,
         repairNone: 'Nothing re-seated: no task needed moving',
         repairKept: n => `Checked ${n} tasks, all still in a valid off-peak window`,
@@ -984,7 +1016,6 @@ window.__ModuleLoader__.load({
         resumed: 'Resumed',
         resumedMoved: when => `Resumed, now ${when}`,
         cleared: n => `Cleared ${n} waiting tasks`,
-        clearedPartly: (done, skipped) => `Cleared ${done}, kept ${skipped}`,
         clearFailed: why => `Clear failed: ${why}`,
         clearEmpty: 'Nothing waiting to clear',
         removalUnavailable: 'Cannot verify task versions. Wait for active tasks to finish, restart DeepSeek Harness and confirm again.',
@@ -1060,7 +1091,8 @@ window.__ModuleLoader__.load({
           already_active: 'already waiting',
           capacity_exceeded: 'no seat in the window',
           invalid_id: 'invalid id',
-          not_deleted: 'could not delete',
+          not_deleted: 'Deletion could not be confirmed.',
+          schedule_conflict: 'The schedule has changed.',
         },
       },
     }
@@ -1723,7 +1755,9 @@ window.__ModuleLoader__.load({
 }
 .vq-confirm,.vq-sync-error{--near:var(--red);--far:var(--vq-e);--glyph:var(--red);
   border-color:color-mix(in srgb,var(--red) 33%,var(--line))}
-.vq-confirm{grid-column:1/-1}
+.vq-confirm{grid-column:1/-1;min-width:0;animation:none}
+.vq-confirm .vq-editor-actions{max-width:100%;flex-wrap:wrap}
+.vq-confirm .vq-editor-actions button{min-height:36px;height:auto;white-space:normal;overflow-wrap:anywhere}
 .vq-confirm .vq-editor-title{font-weight:500;flex-basis:250px}
 .vq-trow .vq-confirm{margin:0 0 4px}
 .vq-trow .vq-confirm.vq-timing,.vq-history-tools+.vq-confirm.vq-timing{--near:var(--vq-a);--far:var(--vq-c);--glyph:var(--link);
@@ -1783,7 +1817,7 @@ window.__ModuleLoader__.load({
   border:1px solid var(--control-edge);border-radius:14px;transition:border-color .17s,box-shadow .17s,background-color .17s}
 .vq-composer:focus-within{background:var(--panel);border-color:var(--field-focus);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--field-focus) 12%,transparent)}
-.vq-composer:has(.vq-invalid){border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
+.vq-composer:has(.vq-invalid,.vq-textarea[data-failed=true]){border-color:var(--red);box-shadow:0 0 0 3px var(--red-soft)}
 .vq-composer .vq-field{padding:11px 0 10px}
 .vq-composer .vq-field + .vq-field{border-top:1px solid var(--line)}
 .vq-composer .vq-field .vq-label{margin-bottom:5px;font-weight:600}
@@ -1876,6 +1910,10 @@ window.__ModuleLoader__.load({
 .vq-pin-toggle:hover .vq-glyph,.vq-choice:hover .vq-glyph{transform:translateY(-1px) scale(1.05)}
 .vq-choice:hover .vq-choice-chevron,.vq-pin-toggle:hover .vq-choice-chevron{color:var(--link)}
 .vq-choice:focus-within{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--panel-hover)}
+.vq-choice[data-confirmed=true]{--glyph:var(--link)}
+.vq-choice[data-confirmed=true] .vq-glyph{background:var(--selected)}
+.vq-choice[data-confirmed=true]:not(:focus-within){box-shadow:inset 0 0 0 1px var(--ring)}
+.vq-pin .vq-choice{border:1px solid transparent}
 .vq-choice .vq-select{position:absolute;inset:0;margin:0;padding:0;border:0;border-radius:inherit;
   width:100%;height:100%;min-width:0;background:transparent;color:transparent;outline:none;box-shadow:none;
   cursor:pointer;appearance:none;color-scheme:inherit;font:inherit;font-size:13px}
@@ -2015,7 +2053,7 @@ window.__ModuleLoader__.load({
 .vq-toast .vq-success{display:grid;place-items:center;flex:none;color:var(--mint);background:color-mix(in srgb,var(--mint) 14%,transparent);
   width:20px;height:20px;border-radius:50%}
 .vq-toast .vq-success path{stroke-width:2.4;stroke-dasharray:24}
-.vq-toast .vq-notices{display:grid;gap:4px;min-width:0}
+.vq-toast .vq-notices{display:grid;gap:4px;min-width:0;text-wrap:balance}
 .vq-toast .vq-notices small{font:inherit;color:var(--ink-2)}
 .vq-toast .vq-undo{display:inline-flex;gap:6px;align-items:center;flex:none;pointer-events:auto;cursor:pointer;
   background:var(--tint);color:var(--link);font:inherit;font-weight:650;padding:5px 9px;min-height:34px;
@@ -2637,13 +2675,24 @@ window.__ModuleLoader__.load({
   text-align:left;padding:11px 8px 11px 13px;border-radius:11px;line-height:1.5}
 .vq-outcome-toggle:hover{background:var(--panel-hover)}
 .vq-outcome-toggle strong{font-weight:600}
-.vq-outcome-toggle span{flex:1;color:var(--ink-2)}
+.vq-outcome-toggle span{flex:1;color:var(--ink-2);text-wrap:balance}
+.vq-outcome-toggle bdi{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .vq-outcome-toggle svg{flex:none;color:var(--signal)}
 .vq-outcome-toggle svg:last-child{color:var(--ink-3);transition:transform .2s var(--ease)}
 .vq-outcome-toggle[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
 .vq-page .vq-outcome .vq-outcome-close{display:grid;place-items:center;min-width:34px;height:34px;padding:0;color:var(--ink-3)}
+.vq-outcome-filters{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:0 13px 10px}
+.vq-outcome-filters button{display:inline-flex;align-items:baseline;justify-content:center;gap:6px;
+  background:none;border:1px solid transparent;border-radius:8px;font:inherit;font-size:12px;color:var(--ink-2);
+  padding:6px 10px;min-height:32px;line-height:1.45;cursor:pointer}
+.vq-outcome-filters button:enabled:hover{background:var(--panel-hover)}
+.vq-outcome-filters button:disabled{cursor:default;color:var(--ink-3);opacity:.72}
+.vq-outcome-filters button[aria-pressed=true]{background:var(--selected);color:var(--link);font-weight:600;
+  border-color:color-mix(in srgb,var(--link) 35%,transparent)}
+.vq-outcome-filters span{font-variant-numeric:tabular-nums}
 .vq-outcome-list{list-style:none;margin:0;padding:0 13px;max-height:min(42vh,320px);overflow:auto;
   scrollbar-width:thin;scrollbar-color:var(--ring) transparent}
+.vq-outcome-list:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .vq-outcome-list li{display:grid;align-items:start;grid-template-columns:auto minmax(0,1fr) auto;
   gap:6px 12px;padding:11px 0;border-top:1px solid var(--rule);line-height:1.55}
 .vq-outcome-state{color:var(--amber);font-size:12px;font-weight:600;line-height:1.7}
@@ -2651,16 +2700,38 @@ window.__ModuleLoader__.load({
 .vq-outcome-list li[data-status=failed] .vq-outcome-state{color:var(--red)}
 .vq-outcome-info{display:flex;align-items:baseline;flex-wrap:wrap;min-width:0;gap:2px 7px}
 .vq-outcome-info strong{font-weight:550;min-width:0;overflow-wrap:anywhere}
-.vq-outcome-info span{color:var(--ink-3);font:11px var(--font-mono)}
+.vq-outcome-info>span{color:var(--ink-3);font:11px var(--font-mono);overflow-wrap:anywhere}
 .vq-outcome-info small{width:100%;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.vq-outcome-info .vq-outcome-advice{color:var(--ink-3)}
+.vq-reschedule{display:flex;flex-wrap:wrap;align-items:center;gap:5px 16px;width:100%;
+  font-size:12px;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
+.vq-reschedule>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 7px;min-width:0;color:var(--ink-3)}
+.vq-reschedule time{display:block;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.vq-reschedule b{color:var(--mint);font-weight:550}
+.vq-slot-roll{overflow:clip;min-width:0}
+.vq-slot-roll time{position:relative;font-weight:550;color:var(--ink)}
+.vq-slot-roll time[data-before]::before{content:attr(data-before) / "";position:absolute;left:0;bottom:100%;pointer-events:none}
+.vq-slot-roll time[data-earlier=true]::before{bottom:auto;top:100%}
 .vq-page .vq-outcome .vq-locate{align-self:center;min-height:30px;color:var(--link);padding-inline:5px}
 @container vqapp (max-width:520px){
   .vq-outcome-toggle{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1px 7px;padding:9px 10px}
   .vq-outcome-toggle span{grid-column:2;grid-row:2;font-size:12px;overflow-wrap:anywhere}
   .vq-outcome-toggle svg:last-child{grid-column:3;grid-row:1/-1}
+  .vq-outcome-filters{padding-inline:9px;gap:4px}
+  .vq-outcome-filters button{padding:6px 8px}
   .vq-outcome-list{padding-inline:10px}
   .vq-outcome-list li{grid-template-columns:auto minmax(0,1fr);gap:4px 9px}
   .vq-page .vq-outcome .vq-locate{grid-column:2;justify-self:start;padding:0}
+}
+@container vqapp (max-width:380px){
+  .vq-outcome-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+  .vq-outcome-filters button{grid-column:span 2;padding-inline:2px;gap:4px;overflow-wrap:anywhere}
+  .vq-outcome-filters button:nth-last-child(-n+2){grid-column:span 3}
+  .vq-outcome-list li{grid-template-columns:minmax(0,1fr);gap:2px}
+  .vq-page .vq-outcome .vq-locate{grid-column:1}
+  .vq-outcome-list{max-height:min(48vh,360px)}
+  .vq-reschedule{gap:3px}
+  .vq-reschedule>div{width:100%}
 }
 .vq-name-stack{min-width:0;display:grid;gap:2px;text-align:left}
 .vq-name-stack small{color:var(--ink-3);font-size:12px}
@@ -2702,6 +2773,10 @@ window.__ModuleLoader__.load({
 .vq-manage>summary{padding:1em .2em;justify-content:flex-end;width:fit-content;margin-left:auto}
 .vq-manage .vq-foot-tools{justify-content:flex-end}
 .vq-manage .vq-link{font-size:max(13px,.9em)}
+.vq-manage-scope,.vq-scope-note{font-size:12px;color:var(--ink-2);line-height:1.55;overflow-wrap:anywhere}
+.vq-manage-scope{text-align:right;margin-bottom:5px;text-wrap:balance}
+.vq-scope-note{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;width:100%;padding-top:10px}
+.vq-page .vq-scope-note .vq-link{margin-left:auto;color:var(--link);min-height:32px}
 .vq-app>.vq-insights{border-top:1px solid var(--rule);padding-top:.48em;margin:var(--gap) 0 0;font-size:var(--unit)}
 .vq-app>.vq-insights>summary{font-size:14px;font-weight:600;color:var(--ink);gap:.55em}
 .vq-app>.vq-insights>summary>.vq-chev{width:1.05em;height:1.05em}
@@ -2942,14 +3017,22 @@ window.__ModuleLoader__.load({
 }
 @media (prefers-reduced-motion:no-preference){
   .vq-page[data-motion=full] :is(.vq-toast[data-show=true][data-tone=error],.vq-sync-error,
+    .vq-ws-new[data-failed=true] .vq-input,.vq-composer:has(.vq-textarea[data-failed=true]),
+    .vq-pin[data-failed=true] :is(.vq-choice[data-kind=model],.vq-effort-options),
     .vq-budget-edit:has(#vq-budget-error),.vq-input[aria-invalid=true],.vq-stepper:has(input[aria-invalid=true])){
     animation:vqErrorBorder 180ms ease-out}
   @keyframes vqErrorBorder{from{border-color:transparent}to{border-color:color-mix(in srgb,var(--red) 68%,var(--line))}}
+  .vq-page[data-motion=full] .vq-choice[data-confirmed=true]{animation:vqWorkspace 220ms var(--ease)}
+  .vq-page[data-motion=full] .vq-choice[data-confirmed=true] .vq-glyph{animation:vqWorkspaceTick 220ms var(--ease)}
+  @keyframes vqWorkspace{from{box-shadow:inset 0 0 0 1px var(--link),0 0 0 5px var(--selected)}}
+  @keyframes vqWorkspaceTick{from{opacity:0;scale:.8;clip-path:inset(0 100% 0 0)}to{opacity:1;scale:1;clip-path:inset(0)}}
   .vq-page[data-motion=full] .vq-line[data-selected="true"][data-kind="review"]::before{animation:vqSelect .18s var(--ease)}
   @keyframes vqSelect{from{opacity:0;clip-path:inset(0 95% 0 0)}to{opacity:1;clip-path:inset(0)}}
   @container vqapp (max-width:760px){.vq-inspector{--vq-enter:0 8px}}
 }
-.vq-page :is(.vq-toast[data-tone=error],.vq-sync-error,.vq-budget-edit:has(#vq-budget-error)){
+.vq-page :is(.vq-toast[data-tone=error],.vq-sync-error,.vq-budget-edit:has(#vq-budget-error),
+  .vq-ws-new[data-failed=true] .vq-input,.vq-composer:has(.vq-textarea[data-failed=true]),
+  .vq-pin[data-failed=true] :is(.vq-choice[data-kind=model],.vq-effort-options)){
   border-color:color-mix(in srgb,var(--red) 68%,var(--line))}
 @container vqapp (max-width:520px){
   .vq-page .vq-match-source{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
@@ -2968,7 +3051,8 @@ window.__ModuleLoader__.load({
 .vq-page[data-motion=simple] *,.vq-page[data-motion=simple] *::before,.vq-page[data-motion=simple] *::after{
   transition:none!important;animation:none!important;scroll-behavior:auto!important}
 @media (prefers-reduced-motion:no-preference){
-  .vq-page[data-motion=simple] :is(.vq-confirm,.vq-toast[data-show=true],.vq-ws-new,.vq-pin-fields,.vq-editor:not(.vq-budget-edit)){
+  .vq-page[data-motion=simple] :is(.vq-toast[data-show=true],.vq-ws-new,.vq-pin-fields,
+    .vq-choice[data-confirmed=true] .vq-glyph,.vq-editor:not(.vq-budget-edit,.vq-confirm)){
     animation:vqFade 80ms ease-out!important}
 }
 .vq-page[data-motion=simple] .vq-choice .vq-select::picker(select){animation:none!important}
@@ -2993,6 +3077,7 @@ window.__ModuleLoader__.load({
   .vq-dot{outline:1px solid CanvasText;outline-offset:-1px}
   .vq-view-line{border-bottom:3px solid Highlight}
   .vq-tab[aria-selected="true"]:not(:focus-visible),.vq-state[aria-pressed="true"]:not(:focus-visible),
+  .vq-outcome-filters button[aria-pressed=true]:not(:focus-visible),
   .vq-appearance button[aria-pressed="true"]:not(:focus-visible),.vq-line[data-selected="true"]::before{
     outline:1px solid Highlight;outline-offset:-2px}
   .vq-track ol::before{border-left:1px solid CanvasText;opacity:1}
@@ -3044,20 +3129,26 @@ window.__ModuleLoader__.load({
       return Date.UTC(parts.y, parts.mo - 1, parts.d, parts.h, parts.mi, parts.s ?? 0)
     }
 
-    // Write receipts carry both an absolute time and the wall clock displayed
-    // by the Host. Check them in the Host's zone, including daylight changes.
-    function matchesSlot(instant, local, timeZone) {
-      if (typeof instant !== 'string' || typeof local !== 'string' ||
-          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(instant)) return false
-      const at = Date.parse(instant)
-      if (!Number.isFinite(at) || new Date(clockMs(parseLocal(instant))).toISOString().slice(0, 19) !== instant.slice(0, 19)) return false
+    function slotWall(local, timeZone) {
+      if (typeof local !== 'string') return null
       const match = /^(\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?)(?: \(([^()]+)\))?$/.exec(local)
-      if (!match || (match[2] && timeZone && match[2] !== timeZone)) return false
+      if (!match || (match[2] && timeZone && match[2] !== timeZone)) return null
       const wall = match[1].replace('T', ' ')
       const localMs = clockMs(parseLocal(wall))
       const stamp = new Date(localMs).toISOString().replace('T', ' ').slice(0, wall.length)
-      if (stamp !== wall || Math.abs(localMs - at) > 14 * 3_600_000 + 60_000) return false
-      const zone = timeZone || match[2]
+      return stamp === wall ? { wall, localMs, zone: timeZone || match[2] } : null
+    }
+
+    // Write receipts carry both an absolute time and the wall clock displayed
+    // by the Host. Check them in the Host's zone, including daylight changes.
+    function matchesSlot(instant, local, timeZone) {
+      if (typeof instant !== 'string' ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(instant)) return false
+      const at = Date.parse(instant)
+      if (!Number.isFinite(at) || new Date(clockMs(parseLocal(instant))).toISOString().slice(0, 19) !== instant.slice(0, 19)) return false
+      const slot = slotWall(local, timeZone)
+      if (!slot || Math.abs(slot.localMs - at) > 14 * 3_600_000 + 60_000) return false
+      const { wall, zone } = slot
       if (!zone) return true
       try {
         const format = new Intl.DateTimeFormat('en-US', {
@@ -3367,16 +3458,11 @@ window.__ModuleLoader__.load({
           throw failure
         }
         if (!response.ok) {
-          // The Host names its refusals with a token the panel can translate; the
-          // raw English sentence stays on the error as a last resort.
-          const failure = new Error(payload?.error ?? `HTTP ${response.status}`)
+          // Keep codes and known reasons for translation, without exposing
+          // private paths or other Host diagnostics in the dialog.
+          const failure = new Error(`HTTP ${response.status}`)
           failure.code = typeof payload?.error === 'string' ? payload.error : 'http_error'
           failure.status = response.status
-          // Some refusals (a folder the Host will not register) carry the Host's
-          // own sentence; keep it so the toast can say why, not just that it failed.
-          if (typeof payload?.detail === 'string' && payload.detail !== '') failure.detail = payload.detail
-          // A machine-readable reason lets the panel phrase the refusal itself
-          // instead of pasting a raw ENOENT onto the screen.
           if (typeof payload?.reason === 'string' && payload.reason !== '') failure.reason = payload.reason
           throw failure
         }
@@ -3820,7 +3906,7 @@ window.__ModuleLoader__.load({
       const name = choice?.name || props.fallback || value
       const secondary = group?.label || choice?.detail
       const title = [name, secondary].filter(Boolean).join(' · ')
-      const glyph = kind === 'workspace' ? IconFolder : kind === 'model' ? IconModel : IconShield
+      const glyph = props.confirmed ? IconTick : kind === 'workspace' ? IconFolder : kind === 'model' ? IconModel : IconShield
       const option = entry => h('option', {
         key: entry.value,
         value: entry.value,
@@ -3828,7 +3914,10 @@ window.__ModuleLoader__.load({
         'data-detail': entry.detail && entry.detail !== entry.name ? entry.detail : undefined,
       }, entry.name)
 
-      return h('div', { className: 'vq-choice', 'data-kind': kind, 'data-default': value === '' ? 'true' : undefined },
+      return h('div', {
+        className: 'vq-choice', 'data-kind': kind, 'data-default': value === '' ? 'true' : undefined,
+        'data-confirmed': props.confirmed ? 'true' : undefined,
+      },
         h('div', { className: 'vq-choice-face', 'aria-hidden': 'true' },
           h('span', { className: 'vq-glyph' }, h(glyph, { size: 18 })),
           h('span', { className: 'vq-choice-copy' },
@@ -3839,6 +3928,7 @@ window.__ModuleLoader__.load({
           h(IconChevron, { size: 15, className: 'vq-choice-chevron' })),
         h('select', {
           className: 'vq-select', 'aria-label': label, title, disabled: props.disabled,
+          'aria-describedby': props.describedBy,
           'aria-description': secondary || undefined,
           value, onChange: event => onChange(event.target.value),
         },
@@ -3879,7 +3969,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'vq-effort' },
         h('div', { className: 'vq-effort-head' },
           h('span', null, h(IconThought, { size: 15 }), t.effortLabel),
-          props.onSaveDefault ? h('div', { className: 'vq-model-actions' },
+          props.savingDefault ? h('span', { role: 'status' }, h(IconRefresh, { size: 13, className: 'vq-spin' }), t.savingTask)
+            : props.onSaveDefault ? h('div', { className: 'vq-model-actions' },
             props.hasSavedDefault ? action(true, local ? t.clearLocalDefault : t.clearModelDefault) : null,
             !missing && route && changed ? action(false, local ? t.saveLocalDefault : t.saveModelDefault) : null) : null),
         options.length || missing ? h('div', {
@@ -3896,6 +3987,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'vq-identity-fields' },
         h(Select, {
           kind: 'model', label: t.modelLabel, value: model, onChange: onModel, disabled: props.busy,
+          describedBy: props.modelFailed ? 'vq-form-feedback' : undefined,
           options: [inherit(modelText(t, props.defaults?.model)), ...modelGroups(t, modelOptions)], fallback: modelText(t, model),
         }),
         h(Select, {
@@ -6732,6 +6824,20 @@ window.__ModuleLoader__.load({
       return root + parts.join('/')
     }
 
+    // This form submits a path, never a choice between multiple projects.
+    // Trust only a unique registry entry matching both the path and receipt.
+    function confirmedWorkspace(reply, target, workspaces) {
+      const entry = reply?.workspace
+      const key = folderKey(target)
+      if (reply?.ok !== true || reply.error !== undefined || reply.code !== undefined || reply.uncertain ||
+          (reply.reused !== undefined && typeof reply.reused !== 'boolean') ||
+          typeof entry?.id !== 'string' || entry.id.trim() !== entry.id || !key ||
+          folderKey(entry.path) !== key || !Array.isArray(workspaces)) return null
+      const matches = workspaces.filter(row => folderKey(row?.path) === key || (entry.id && row?.id === entry.id))
+      const live = matches[0]
+      return matches.length === 1 && live.id === entry.id && folderKey(live.path) === key ? live : null
+    }
+
     function workspaceGroups(items, defaultPath, workspaces) {
       const directories = new Map(workspaces.map(workspace => [workspace.id, workspace.directories]))
       const groups = new Map()
@@ -6847,6 +6953,31 @@ window.__ModuleLoader__.load({
       return entry
     }
 
+    function confirmedDefault(reply, snapshot, model, level) {
+      const result = reply?.result
+      const saved = snapshot?.taskDefaults
+      // /state omits an empty effort, but the write always echoes both.
+      return reply?.ok === true && reply.error === undefined && reply.code === undefined && !reply.uncertain &&
+        result?.code === undefined && result?.error === undefined && !result?.uncertain &&
+        result?.model === model && result.reasoningEffort === level && snapshot?.canSaveDefaults === true &&
+        saved?.model === model && (saved.reasoningEffort === undefined ? '' : saved.reasoningEffort) === level
+    }
+
+    function confirmedFollowup(reply, mode, items, info) {
+      const result = reply?.result
+      if (reply?.ok !== true || reply.error !== undefined || reply.code !== undefined || reply.uncertain ||
+          result?.mode !== mode || result.code !== undefined || result.error !== undefined || result.uncertain) return false
+      if (mode === 'now') return result.accepted === true
+      const { id, scheduledAt, scheduledAtLocal } = result
+      if (typeof id !== 'string' || !id || id.trim() !== id || items.some(item => item.id === id) ||
+          (result.accepted !== undefined && result.accepted !== true)) return false
+      // Until 1.1.4 this route returned only the Host's local clock.
+      if (scheduledAt === undefined) return Boolean(slotWall(scheduledAtLocal, info?.timeZone))
+      if (!matchesSlot(scheduledAt, scheduledAtLocal, info?.timeZone)) return false
+      const now = Date.parse(info?.nowUtc)
+      return !Number.isFinite(now) || Date.parse(scheduledAt) > now
+    }
+
     function advanceQuestion(t, plan, nowLocal, currency) {
       const limit = plan.dailyBudgetUsd > 0
         ? t.advanceRemaining(money(plan.remainingUsd, currency)) : t.advanceNoBudget
@@ -6913,6 +7044,10 @@ window.__ModuleLoader__.load({
         !item.executionActive && !item.lastDelivery && !item.delivery
     }
 
+    function canManageQueue(view, tab, query, filter) {
+      return view === 'list' && (tab === 'all' || tab === 'live') && !filter && !searchTerms(query).length
+    }
+
     // A receipt must account for each requested task once. A task cannot
     // be both completed and skipped. Repair computes its own list on the host.
     function validOutcomes(done, skipped, requested) {
@@ -6928,9 +7063,35 @@ window.__ModuleLoader__.load({
         (!requested || (seen.size === requested.length && requested.every(id => seen.has(id))))
     }
 
-    function deletionReceipt(reply, requested, kind) {
+    function batchResult(reply) {
       const result = reply?.result
-      if (result?.code !== undefined || !result) return null
+      if (!result || reply.code !== undefined || reply.error !== undefined || reply.uncertain ||
+          result.code !== undefined || result.error !== undefined || result.uncertain) return null
+      return result
+    }
+
+    function repairReceipt(reply, zone, nowUtc) {
+      const result = batchResult(reply)
+      if (reply?.ok !== true || !result ||
+          !Number.isSafeInteger(result.keptCount) || result.keptCount < 0 ||
+          !Array.isArray(result.moved) || !validOutcomes(result.moved.map(move => move?.id), result.rejected)) return null
+      const { timeZone } = result
+      if (timeZone !== undefined && (typeof timeZone !== 'string' || !timeZone.trim() || (zone && zone !== timeZone))) return null
+      const now = Date.parse(nowUtc)
+      for (const move of result.moved) {
+        const { from, fromLocal, to, toLocal } = move
+        if (move.reason !== undefined || move.code !== undefined || move.error !== undefined || move.uncertain ||
+            !matchesSlot(to, toLocal, zone || timeZone) || Date.parse(to) <= now) return null
+        // The host sends two explicit nulls when assigning the first slot.
+        if (from === null && fromLocal === null) continue
+        if (!matchesSlot(from, fromLocal, zone || timeZone) || Date.parse(from) === Date.parse(to)) return null
+      }
+      return result
+    }
+
+    function deletionReceipt(reply, requested, kind) {
+      const result = batchResult(reply)
+      if (!result) return null
       const { deleted, skipped } = result
       if (!validOutcomes(deleted, skipped, requested)) return null
       if (kind === 'clear' && requested.length === 0) return reply.ok === true ? result : null
@@ -7709,8 +7870,20 @@ window.__ModuleLoader__.load({
 
     function ConfirmAction({ t, question, label, icon, busy, onCancel, onConfirm }) {
       const message = Array.isArray(question) ? question.join(' ') : question
+      const confirm = useRef(null)
+      useLayoutEffect(() => {
+        const node = confirm.current
+        if (!node) return
+        const mode = motionMode(node.closest('.vq-page'))
+        if (mode === 'off') return
+        const animation = playMotion(node, 'confirm', mode === 'simple'
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [{ opacity: 0, height: '0px', paddingBlock: '0px', overflow: 'clip' },
+            { opacity: 1, height: node.offsetHeight + 'px', overflow: 'clip' }], mode === 'simple' ? 80 : 200)
+        return () => animation.cancel()
+      }, [])
       return h('div', {
-        className: 'vq-editor vq-confirm' + (icon ? ' vq-timing' : ''), role: 'group', 'aria-label': message,
+        ref: confirm, className: 'vq-editor vq-confirm' + (icon ? ' vq-timing' : ''), role: 'group', 'aria-label': message,
         onKeyDown: event => { if (!busy) onEscape(event, onCancel) },
       },
         h('div', { className: 'vq-editor-title' },
@@ -7817,7 +7990,7 @@ window.__ModuleLoader__.load({
     function navigateTabs(event) {
       if (event.defaultPrevented || isComposing(event) || event.ctrlKey || event.metaKey || event.altKey) return
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-      const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'))
+      const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"],button[data-filter]:enabled'))
       const current = tabs.indexOf(event.target)
       if (current < 0) return
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
@@ -7971,15 +8144,49 @@ window.__ModuleLoader__.load({
       next.focus()
     }
 
+    // Wall clocks can repeat or skip an hour. Use the actual instants for
+    // elapsed time, and preserve the host's calendar dates on both sides.
+    function scheduleChange(t, { from, fromLocal, to, toLocal }) {
+      const stamp = local => local.slice(0, 10) + ' ' + clockText(parseLocal(local))
+      const after = stamp(toLocal)
+      if (from === null) return { after, label: t.firstSlot }
+      const difference = Date.parse(to) - Date.parse(from)
+      const earlier = difference < 0
+      const parts = []
+      let rest = Math.abs(difference)
+      for (const [index, unit] of [DAY_MS, 3_600_000, 60_000, 1000].entries()) {
+        const n = unit === 1000 ? rest / unit : Math.floor(rest / unit)
+        if (n) parts.push(n + ' ' + t.shiftUnits[index])
+        rest %= unit
+      }
+      return { before: stamp(fromLocal), after, earlier, label: t.shiftedBy(earlier, parts.join(' ')) }
+    }
+
+    function outcomeAdvice(t, kind, status, reason) {
+      const advice = t.outcomeAdvice
+      if (status === 'unknown') return kind === 'repair' ? advice.repair : advice.unknown
+      if (reason === 'verify_delivery') return advice.delivery
+      if (reason === 'budget_exceeded') return advice.budget
+      if (reason === 'capacity_exceeded' || reason === 'no_valley_window') return advice.capacity
+      if (status === 'failed') return advice.failed
+      return kind === 'history' ? advice.history : advice.changed
+    }
+
     // Retain only the latest report in this panel. Derive titles from the
     // local snapshot, never the prompt or error text returned by the host.
     function batchReport(t, kind, targets, labelOf, receipt, code) {
       const repair = kind === 'repair'
       const titles = new Map(targets.map(item => [item.id, labelOf(item.editTitle) || labelOf(item.title)]))
       const rows = []
-      const add = (id, status, detail = '') => rows.push({
-        id, status, detail, title: id ? titles.get(id) || t.unnamedTask : t.outcomeTitle[kind],
-      })
+      const counts = { all: 0, done: 0, skipped: 0, failed: 0, unknown: 0 }
+      const add = (id, status, detail, reason, change) => {
+        counts.all++
+        counts[status]++
+        rows.push({
+          id, status, detail, change, title: id ? titles.get(id) || t.unnamedTask : t.outcomeTitle[kind],
+          advice: status === 'done' ? '' : outcomeAdvice(t, kind, status, reason),
+        })
+      }
       if (!receipt) {
         // The host decides which tasks need rescheduling. Without a valid
         // receipt there is no trustworthy per-task list for that operation.
@@ -7988,17 +8195,15 @@ window.__ModuleLoader__.load({
         else for (const id of titles.keys()) add(id, 'unknown', why)
       } else {
         for (const { id, reason } of repair ? receipt.rejected : receipt.skipped) {
-          const skipped = ['task_changed', 'history_changed', 'edit_conflict', 'capacity_exceeded',
+          const skipped = ['task_changed', 'history_changed', 'edit_conflict', 'schedule_conflict', 'capacity_exceeded',
             'verify_delivery', 'ended', 'not_found', 'not_queued', 'no_valley_window', 'budget_exceeded'].includes(reason)
-          const status = skipped ? 'skipped' : reason === 'edit_unconfirmed' ? 'unknown' : 'failed'
+          const uncertain = ['edit_unconfirmed', 'removal_unconfirmed', 'not_deleted'].includes(reason)
+          const status = skipped ? 'skipped' : uncertain ? 'unknown' : 'failed'
           const detail = Object.hasOwn(t.reasons, reason) ? t.reasons[reason] : describeFailure(t, reason)
-          add(id, status, detail)
+          add(id, status, detail, reason)
         }
         if (repair) {
-          for (const move of receipt.moved) {
-            const when = parseLocal(move.toLocal)
-            add(move.id, 'done', when ? clockText(when) : '')
-          }
+          for (const move of receipt.moved) add(move.id, 'done', '', null, scheduleChange(t, move))
         } else {
           for (const id of receipt.deleted) add(id, 'done')
         }
@@ -8006,29 +8211,95 @@ window.__ModuleLoader__.load({
       if (!rows.length) return null
       const summary = []
       for (const [state, label] of Object.entries(t.outcomeState)) {
-        const count = rows.filter(row => row.status === state).length
+        const count = counts[state]
         if (count) summary.push(!receipt && repair ? label : label + ' ' + count)
       }
       if (repair && receipt?.keptCount) summary.push(t.outcomeKept(receipt.keptCount))
-      return { kind, rows, summary: summary.join(' · '), attention: rows.some(row => row.status !== 'done') }
+      return { kind, rows, counts, summary, attention: counts.done !== counts.all }
+    }
+
+    function ScheduleChange({ t, change }) {
+      const { before, after, label, earlier } = change
+      return h('div', { className: 'vq-reschedule' },
+        before ? h('div', null, h('span', null, t.priorSlot), h('time', null, before)) : null,
+        h('div', null, h('span', null, t.newSlot),
+          h('span', { className: 'vq-slot-roll' },
+            h('time', { 'data-before': before, 'data-earlier': earlier }, after))),
+        h('b', null, label))
     }
 
     function BatchOutcome({ t, report, items, archive, states, onLocate, onDismiss }) {
       const [expanded, setExpanded] = useState(false)
+      const [filter, setFilter] = useState('all')
       const fold = useFold(expanded, report, 200)
       const latest = fold.content && new Map(items.map(item => [item.id, item]))
       const heading = t.outcomeTitle[report.kind]
+      const list = useRef(null)
+      const positions = useRef(null)
+      const choose = next => {
+        if (filter === next || !report.counts[next]) return
+        const node = list.current
+        if (node) {
+          positions.current = allowMotion(node.closest('.vq-page'))
+            ? new Map(Array.from(node.children, row => [row, row.getBoundingClientRect().top])) : new Map()
+        }
+        setFilter(next)
+      }
+      useLayoutEffect(() => {
+        const node = list.current
+        const previous = positions.current
+        positions.current = null
+        if (!expanded || !node) return
+        node.scrollTop = 0
+        const mode = motionMode(node.closest('.vq-page'))
+        if (mode === 'off') return
+        const animations = []
+        const viewport = node.getBoundingClientRect()
+        const fade = [{ opacity: 0 }, { opacity: 1 }]
+        if (mode === 'simple') {
+          animations.push(playMotion(node, previous ? 'filter' : 'reschedule', fade, 80))
+        } else {
+          for (const row of node.children) {
+            const top = row.getBoundingClientRect().top
+            if (top >= viewport.bottom) break
+            if (previous) {
+              const offset = (previous.get(row) ?? top + 6) - top
+              const dy = Math.max(-48, Math.min(offset, 48))
+              animations.push(playMotion(row, 'filter', [
+                { opacity: .15, translate: '0 ' + dy + 'px' }, { opacity: 1, translate: '0 0' },
+              ], 180))
+            }
+            const slot = row.querySelector('time[data-before]')
+            if (slot && (!previous || filter === 'done')) {
+              animations.push(playMotion(slot, 'reschedule', [
+                { translate: slot.dataset.earlier === 'true' ? '0 -100%' : '0 100%' }, { translate: '0 0' },
+              ], 240))
+            }
+          }
+        }
+        return () => animations.forEach(animation => animation.cancel())
+      }, [expanded, filter])
       return h('section', { className: 'vq-outcome', 'aria-label': heading, 'data-attention': report.attention,
         onKeyDown: event => { if (expanded) onEscape(event, () => setExpanded(false)) } },
         h('div', { className: 'vq-outcome-bar' },
           h('button', { className: 'vq-outcome-toggle', type: 'button', 'aria-expanded': expanded,
             'aria-controls': fold.content ? 'vq-outcome-details' : undefined, onClick: () => setExpanded(!expanded) },
             h(report.attention ? IconInfo : IconTick, { size: 16 }),
-            h('strong', null, heading), h('span', null, report.summary), h(IconChevron, { size: 15 })),
+            h('strong', null, heading),
+            h('span', null, report.summary.map((text, index) => [index ? ' · ' : '', h('bdi', { key: text }, text)])),
+            h(IconChevron, { size: 15 })),
           h(LinkButton, { className: 'vq-outcome-close', icon: IconClose, 'aria-label': t.dismissOutcome,
             title: t.dismissOutcome, onClick: onDismiss })),
-        fold.wrap(fold.content && h('ul', { className: 'vq-outcome-list', id: 'vq-outcome-details' },
-          fold.content.rows.map(({ id, title, status, detail }) => {
+        fold.wrap(fold.content && h('div', { id: 'vq-outcome-details' },
+          report.rows[0].id ? h('div', { className: 'vq-outcome-filters', role: 'group',
+            'aria-label': t.outcomeFilters, onKeyDown: navigateTabs },
+            Object.entries(report.counts).map(([key, count]) => h('button', {
+              key, type: 'button', 'data-filter': key, 'aria-pressed': String(filter === key),
+              'aria-controls': 'vq-outcome-list', disabled: !count, onClick: () => choose(key),
+            }, key === 'all' ? t.tabAll : t.outcomeState[key], h('span', null, String(count))))) : null,
+          h('ul', { className: 'vq-outcome-list', id: 'vq-outcome-list', ref: list,
+            'aria-label': heading + ' · ' + (filter === 'all' ? t.tabAll : t.outcomeState[filter]), tabIndex: 0 },
+          fold.content.rows.filter(row => filter === 'all' || row.status === filter).map(({ id, title, status, detail, change, advice }) => {
             const task = latest.get(id)
             const locate = task && (status !== 'done' || report.kind === 'repair')
             const archived = locate && closedActivity(states.get(id)?.kind) && archive.has(archiveKey(task))
@@ -8036,12 +8307,14 @@ window.__ModuleLoader__.load({
               h('span', { className: 'vq-outcome-state' }, t.outcomeState[status]),
               h('div', { className: 'vq-outcome-info' },
                 h('strong', { title }, title), id ? h('span', null, shortTaskId(id)) : null,
-                detail ? h('small', null, detail) : null),
+                detail ? h('small', null, detail) : null,
+                advice ? h('small', { className: 'vq-outcome-advice' }, advice) : null,
+                change ? h(ScheduleChange, { t, change }) : null),
               locate ? h(LinkButton, { className: 'vq-locate', icon: IconFindTask, title: t.locateTask,
                 'aria-label': t.locateTask + ' · ' + title, onClick: () => {
-                  onLocate(archived ? 'archive' : task.status === 'ended' ? 'ended' : 'live', id)
+                  onLocate(archived ? 'archive' : task.status === 'ended' ? 'ended' : 'live', id, status !== 'done')
                 } }, t.locateTask) : null)
-          }))))
+          })))))
     }
 
     function QueueTable(props) {
@@ -8131,6 +8404,7 @@ window.__ModuleLoader__.load({
       if (archived.length || inArchive) tabs.push({ key: 'archive', label: t.archivedTab, count: archived.length })
       const historical = props.view === 'list' && (tab === 'ended' || inArchive)
       const picking = historical && props.selection !== null
+      const manage = canManageQueue(props.view, tab, query, props.activityFilter)
       const eligible = new Map()
       if (historical) for (const item of shown) {
         const kind = states.get(item.id)?.kind
@@ -8289,18 +8563,22 @@ window.__ModuleLoader__.load({
               h('span', null, t.doneGroup(endedGroup.length)),
               h('span', { className: 'vq-spacer' }),
               h('span', { className: 'vq-more' }, endedOpen ? t.collapse : t.expand)) : null,
-          picking || inArchive || searching ? null : h('details', { className: 'vq-manage' },
+          filter && !historical && !searching ? h('div', { className: 'vq-scope-note' },
+            h('span', null, t.scopeNote),
+            h(LinkButton, { onClick: () => props.onList('live') }, t.fullQueue)) : null,
+          manage ? h('details', { className: 'vq-manage' },
             h('summary', null, t.manage, h(IconChevron, { size: 15 })),
+            h('div', { className: 'vq-manage-scope' }, t.manageScope(clearCount)),
             h('div', { className: 'vq-foot-tools' },
               h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy || props.stale }, t.repair),
               h(LinkButton, {
                 icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
                 disabled: props.busy || props.stale || clearCount === 0, 'aria-expanded': props.clearing,
-              }, t.clear)))),
+              }, t.clear))) : null),
         !filter && tab === 'all' && endedGroup.length > 0 && endedOpen
           ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, endedGroup.map(item => rowFor(item)))
           : null,
-        props.clearing && clearCount ? h(ConfirmAction, {
+        manage && props.clearing && clearCount ? h(ConfirmAction, {
           t, busy: props.busy || props.stale, label: t.confirmClear, question: t.clearQuestion(clearCount),
           onCancel: props.onDismiss, onConfirm: props.onConfirmClear,
         }) : null,
@@ -8551,6 +8829,8 @@ window.__ModuleLoader__.load({
 
     function TaskDialog(props) {
       const { t, editing, followup } = props
+      const workspaceFailed = props.failedField === 'workspace'
+      const modelFailed = props.failedField === 'model'
       const immediate = followup?.mode === 'now'
       const titleLimit = editing?.titleLimit ?? 80
       const readOnly = Boolean(props.busy || props.checkCreation || props.discarding)
@@ -8576,6 +8856,14 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (props.cwdInvalid) dialog.current?.querySelector('#vq-ws-path')?.focus()
       }, [props.cwdInvalid])
+      const savingDefault = useRef(false)
+      useLayoutEffect(() => {
+        const saved = savingDefault.current && !props.savingDefault
+        savingDefault.current = props.savingDefault
+        if (!dialog.current || !props.open || props.busy || document.activeElement !== document.body) return
+        if (workspaceFailed) dialog.current.querySelector('#vq-ws-path')?.focus()
+        else if (saved || modelFailed) dialog.current.querySelector('.vq-choice[data-kind=model] select')?.focus()
+      }, [props.open, props.busy, props.savingDefault, workspaceFailed, modelFailed])
       // Copied tasks and restored drafts can already have an expanded identity
       // section. Reveal it only when the user expands it from its own toggle.
       useEffect(() => {
@@ -8590,7 +8878,8 @@ window.__ModuleLoader__.load({
           form?.scrollIntoView({ block: 'nearest' })
           input?.scrollIntoView({ block: 'nearest' })
         } else {
-          dialog.current?.querySelector('.vq-ws-title button')?.focus()
+          const target = props.workspaceConfirmed ? '.vq-choice[data-kind=workspace] select' : '.vq-ws-title button'
+          dialog.current?.querySelector(target)?.focus()
         }
       }, [props.workspaceFormOpen])
       if (!props.open) return h(TaskOverlay, { trigger: props.trigger })
@@ -8726,6 +9015,8 @@ window.__ModuleLoader__.load({
                   autoFocus: true,
                   'aria-required': 'true',
                   'aria-invalid': props.promptInvalid ? 'true' : undefined,
+                  'data-failed': props.checkCreation ? 'true' : undefined,
+                  'aria-describedby': props.checkCreation ? 'vq-form-feedback' : undefined,
                   onInput: event => props.onPrompt(event.target.value),
                   onChange: event => props.onPrompt(event.target.value),
                   onKeyDown: event => {
@@ -8747,6 +9038,7 @@ window.__ModuleLoader__.load({
                 }, t.workspaceNew)),
               h(Select, {
                 kind: 'workspace', label: t.cwdLabel, value: selected, options: workspaceOptions, disabled: readOnly || props.workspaceFormOpen,
+                confirmed: props.workspaceConfirmed && selectedWorkspace,
                 hint: cwdHint, onChange: value => {
                   const entry = workspaceOptions.find(option => option.value === value)?.entry
                   if (entry || !value) props.onCwd(entry?.path || '', entry?.id || '')
@@ -8757,7 +9049,10 @@ window.__ModuleLoader__.load({
                 t, group: props.folderGroups.forSelection(props.cwd || defaultPath, selectedWorkspace?.id), labelOf: props.labelOf,
               }) : null,
               props.workspaceFormOpen
-                ? h('div', { className: 'vq-ws-new', role: 'group', 'aria-label': t.workspaceNew },
+                ? h('div', {
+                  className: 'vq-ws-new', role: 'group', 'aria-label': t.workspaceNew,
+                  'data-failed': workspaceFailed ? 'true' : undefined,
+                },
                   h('div', { className: 'vq-ws-heading' }, h(IconFolder, { size: 16 }), t.workspaceNew),
                   h('div', { className: 'vq-ws-inputs' },
                     h('div', { className: 'vq-field' },
@@ -8770,7 +9065,7 @@ window.__ModuleLoader__.load({
                           spellCheck: false,
                           'aria-label': t.workspacePathLabel,
                           'aria-invalid': props.cwdInvalid ? 'true' : undefined,
-                          'aria-describedby': props.cwdInvalid ? 'vq-ws-error' : undefined,
+                          'aria-describedby': props.cwdInvalid ? 'vq-ws-error' : workspaceFailed ? 'vq-form-feedback' : undefined,
                           onInput: event => props.onNewWorkspacePath(event.target.value),
                           onChange: event => props.onNewWorkspacePath(event.target.value),
                         }),
@@ -8785,15 +9080,19 @@ window.__ModuleLoader__.load({
                         placeholder: t.workspaceNamePlaceholder,
                         spellCheck: false,
                         'aria-label': t.workspaceNameLabel,
+                        'aria-describedby': workspaceFailed ? 'vq-form-feedback' : undefined,
                         onInput: event => props.onNewWorkspaceName(event.target.value),
                         onChange: event => props.onNewWorkspaceName(event.target.value),
                       }))),
                   h('div', { className: 'vq-editor-actions' },
                     h(FieldHint, null, t.workspaceNewHint),
                     h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: readOnly }, t.workspaceCancel),
-                    h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: readOnly }, t.workspaceCreate)))
+                    h(Button, {
+                      variant: 'primary', icon: props.creatingWorkspace ? IconRefresh : IconTick, spin: props.creatingWorkspace,
+                      onClick: props.onCreateWorkspace, disabled: readOnly,
+                    }, props.creatingWorkspace ? t.savingTask : t.workspaceCreate)))
                 : null),
-            editing || followup ? null : h('div', { className: 'vq-pin' },
+            editing || followup ? null : h('div', { className: 'vq-pin', 'data-failed': modelFailed ? 'true' : undefined },
               h('button', {
                 type: 'button', className: 'vq-pin-toggle',
                 disabled: readOnly || props.pendingChoices,
@@ -8810,6 +9109,7 @@ window.__ModuleLoader__.load({
                     t, defaults: props.defaults, model: props.model, permission: props.permission,
                     effort: props.effort, hostModel: props.hostModel, hostEffort: props.hostEffort, busy: readOnly,
                     onEffort: props.onEffort, onSaveDefault: props.onSaveDefault,
+                    modelFailed, savingDefault: props.savingDefault,
                     hasSavedDefault: props.hasSavedDefault, localOnly: props.localOnly,
                     modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
                     onModel: props.onModel, onPermission: props.onPermission,
@@ -8831,12 +9131,12 @@ window.__ModuleLoader__.load({
           role: 'dialog',
           'aria-modal': 'true',
           'aria-labelledby': 'vq-dialog-title',
-          'aria-busy': props.submitting,
+          'aria-busy': props.submitting || props.creatingWorkspace || props.savingDefault,
           'aria-describedby': 'vq-dialog-sub',
         },
           content,
           feedback ? h('div', {
-            className: 'vq-form-feedback', 'data-tone': feedback.tone,
+            className: 'vq-form-feedback', id: 'vq-form-feedback', 'data-tone': feedback.tone,
             role: feedback.tone === 'error' ? 'alert' : 'status',
           }, h(feedback.tone === 'ok' ? IconTick : IconInfo, { size: 16 }),
             h('div', null, feedback.text, props.checkCreation ? h('div', { className: 'vq-form-decisions' },
@@ -9673,6 +9973,7 @@ window.__ModuleLoader__.load({
       const [workspaceId, setWorkspaceId] = useState('')
       const [cwdInvalid, setCwdInvalid] = useState(false)
       const [workspaceFormOpen, setWorkspaceFormOpen] = useState(false)
+      const creatingWorkspace = useRef(false)
       const [newWorkspacePath, setNewWorkspacePath] = useState('')
       const [newWorkspaceName, setNewWorkspaceName] = useState('')
       const [pinOpen, setPinOpen] = useState(false)
@@ -9699,7 +10000,9 @@ window.__ModuleLoader__.load({
       const recordBatch = (kind, targets, receipt, code) => {
         const report = batchReport(t, kind, targets, labelOf, receipt, code)
         setOutcome(report && { ...report, serial: ++outcomeSerial.current })
+        return report
       }
+      const showPartial = report => showToast(t.outcomeTitle[report.kind] + ' · ' + report.summary.join(' · '), 'error')
       const recordIssue = (id, code) => {
         setLastIssue(previous => code
           ? { id, code: REPORT_CODES.has(code) ? code : 'request_failed' }
@@ -10171,8 +10474,18 @@ window.__ModuleLoader__.load({
         const route = reset ? '' : model || taskDefaults.model || choices?.defaultModel || ''
         const level = reset ? '' : effectiveEffort
         if (!reset && !route) return
+        const fail = text => {
+          // A conflicting refresh can change the implicit defaults. Keep
+          // the attempted selection available to review, even in that case.
+          if (!reset) {
+            setModel(route)
+            setEffort(level)
+          }
+          setFormError({ field: 'model', text })
+        }
         savingModel.current = true
         setBusy('defaults')
+        setNotice(null)
         setFormError('')
         try {
           if (localOnly) {
@@ -10184,27 +10497,24 @@ window.__ModuleLoader__.load({
             showToast(reset ? t.localReset : t.localSaved)
           } else {
             const response = await requestJson('/model-default', {
-              method: 'POST', body: JSON.stringify({
+              method: 'POST', timeoutMs: 60_000, body: JSON.stringify({
                 model: route, reasoningEffort: level,
                 expectedModel: taskDefaults.model || '', expectedReasoningEffort: taskDefaults.reasoningEffort || '',
               }),
             })
-            if (!response?.ok || response.result?.code) {
-              setFormError(t.errors[response?.result?.code] || t.errors.defaults_save_failed)
-              await refresh({ manual: true })
-              return
-            }
             const updated = await refresh({ manual: true })
-            if (!updated) {
-              setFormError(t.errors.defaults_check)
-              return
+            const receipt = response?.result
+            if (response?.ok === false && typeof receipt?.code === 'string' && receipt.code.trim()) {
+              return fail(describeFailure(t, receipt.code, t.errors.defaults_save_failed))
             }
+            if (!updated || !confirmedDefault(response, payloadRef.current, route, level)) return fail(t.errors.defaults_check)
             showToast(reset ? t.modelReset : t.modelSaved)
           }
           setModel('')
           setEffort(null)
         } catch {
-          setFormError(localOnly ? t.errors.defaults_save_failed : t.errors.defaults_check)
+          if (!localOnly) await refresh({ manual: true })
+          fail(localOnly ? t.errors.defaults_save_failed : t.errors.defaults_check)
         } finally {
           savingModel.current = false
           setBusy('')
@@ -10259,7 +10569,7 @@ window.__ModuleLoader__.load({
             await verifyCreation(true)
             return
           }
-          if (result?.code) {
+          if (response?.ok === false && typeof result?.code === 'string' && result.code.trim()) {
             setFormError(describeFailure(t, result.code))
             if (result.code === 'pricing_changed') {
               await refresh({ manual: true })
@@ -10267,9 +10577,9 @@ window.__ModuleLoader__.load({
             }
             return
           }
-          if (!response?.ok || result?.mode !== mode ||
-              (mode === 'now' ? !result.accepted : !result.id || !result.scheduledAtLocal)) {
-            throw new Error('Unconfirmed follow-up')
+          if (!confirmedFollowup(response, mode, items, info)) {
+            await verifyCreation()
+            return
           }
           setNotice({ tone: 'ok', text: mode === 'now' ? t.followupSent
             : t.followupScheduled(slotText(t, result.scheduledAtLocal, info?.nowLocal)) })
@@ -10375,6 +10685,8 @@ window.__ModuleLoader__.load({
       const workspaceLocked = !formOpen || busy || checkCreation || discarding
       const openWorkspaceForm = () => {
         if (workspaceLocked) return
+        setNotice(null)
+        setFormError('')
         setWorkspaceFormOpen(true)
         setCwdInvalid(false)
       }
@@ -10409,41 +10721,43 @@ window.__ModuleLoader__.load({
       }
 
       const createWorkspace = async () => {
-        if (workspaceLocked || !workspaceFormOpen) return
+        if (workspaceLocked || !workspaceFormOpen || creatingWorkspace.current) return
         const target = newWorkspacePath.trim()
         if (target === '') {
           setCwdInvalid(true)
           return
         }
+        creatingWorkspace.current = true
         setFormError('')
         setBusy('workspace')
+        const unconfirmed = () => setFormError({ field: 'workspace', text: t.workspaceCheck })
         try {
           const result = await requestJson('/workspace', {
-            method: 'POST',
+            method: 'POST', timeoutMs: 60_000,
             body: JSON.stringify({ path: target, title: newWorkspaceName.trim() }),
           })
-          const created = result?.workspace ?? null
-          const path = typeof created?.path === 'string' && created.path !== '' ? created.path : target
-          const name = typeof created?.title === 'string' && created.title !== '' ? created.title : path
-          setCwd(path)
-          setWorkspaceId(created?.id || '')
+          const updated = await refresh({ manual: true })
+          const created = updated && confirmedWorkspace(result, target, payloadRef.current?.workspaces)
+          if (!created) return unconfirmed()
+          const name = typeof created.title === 'string' && created.title.trim() ? created.title : created.path
+          setCwd(created.path)
+          setWorkspaceId(created.id)
           setMustChooseWorkspace(false)
           setCwdInvalid(false)
           setWorkspaceFormOpen(false)
           setNewWorkspacePath('')
           setNewWorkspaceName('')
-          showToast(result?.reused ? t.workspaceReused(name) : t.workspaceCreated(name))
-          // The picker's option list comes from /state, so re-poll before the
-          // new workspace can be selected by name.
-          await refresh({ manual: true })
+          setNotice({ tone: 'ok', workspace: true, text: result.reused ? t.workspaceReused(name) : t.workspaceCreated(name) })
         } catch (failure) {
-          const base = typeof t.errors?.[failure?.code] === 'string' ? t.errors[failure.code] : t.workspaceCreateFailed
-          // Prefer the panel's own phrasing of a known reason; fall back to the
-          // Host's sentence only when the panel has nothing better to say.
-          const reason = typeof failure?.reason === 'string' ? t.workspaceReasons?.[failure.reason] : undefined
-          const text = reason ? `${base}：${reason}` : failure?.detail ? `${base}：${failure.detail}` : base
-          setFormError(text)
+          if (failure?.code !== 'workspace-create-failed' && failure?.code !== 'workspace-unavailable') {
+            await refresh({ manual: true })
+            return unconfirmed()
+          }
+          const base = describeFailure(t, failure.code, t.workspaceCreateFailed)
+          const reason = Object.hasOwn(t.workspaceReasons, failure.reason) && t.workspaceReasons[failure.reason]
+          setFormError({ field: 'workspace', text: reason ? base + ' · ' + reason : base })
         } finally {
+          creatingWorkspace.current = false
           setBusy('')
         }
       }
@@ -10574,13 +10888,13 @@ window.__ModuleLoader__.load({
           })
           const response = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify({ history }) })
           const receipt = deletionReceipt(response, history.map(entry => entry.id), 'history')
-          recordBatch('history', selected, receipt, response?.result?.code)
+          const report = recordBatch('history', selected, receipt, response?.result?.code)
           if (!receipt) return showToast(t.historyUnconfirmed, 'error')
           const deleted = receipt.deleted
           const removed = selected.filter(item => deleted.includes(item.id))
           if (tab === 'archive' && removed.length) await writeArchive(current => storeArchive(current, removed, false))
           if (removed.length === selected.length) showToast(t.historyDeleted(removed.length))
-          else showToast(t.historyPartial(removed.length, selected.length - removed.length), 'error')
+          else showPartial(report)
         } catch {
           recordBatch('history', selected, null)
           showToast(t.historyUnconfirmed, 'error')
@@ -10594,7 +10908,7 @@ window.__ModuleLoader__.load({
       }
 
       const askRemoval = (event, item) => {
-        if (staleQueue || busy) return
+        if (staleQueue || busy || (!item && !canManageQueue(view, tab, query, activityFilter))) return
         const revision = item ? item.removeRevision : payload?.queue?.clearRevision
         if (!revision) return setNotice({ tone: 'error', text: t.removalUnavailable })
         openAction(event, item ? 'remove' : 'clear', item?.id, {
@@ -10662,7 +10976,8 @@ window.__ModuleLoader__.load({
       }
 
       const clearPending = async () => {
-        if (removing.current || busy || staleQueue || queueAction?.kind !== 'clear') return
+        if (removing.current || busy || staleQueue || queueAction?.kind !== 'clear' ||
+            !canManageQueue(view, tab, query, activityFilter)) return
         removing.current = true
         setQueueAction(null)
         setBusy('clear')
@@ -10671,10 +10986,10 @@ window.__ModuleLoader__.load({
           const body = JSON.stringify({ clearRevision: queueAction.revision })
           const result = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body })
           const receipt = deletionReceipt(result, queueAction.ids, 'clear')
-          recordBatch('clear', targets, receipt, result?.result?.code)
+          const report = recordBatch('clear', targets, receipt, result?.result?.code)
           if (!receipt) return showToast(describeFailure(t, result?.result?.code, t.clearUnconfirmed), 'error')
           const { deleted, skipped } = receipt
-          if (skipped.length) showToast(t.clearedPartly(deleted.length, skipped.length), 'error')
+          if (skipped.length) showPartial(report)
           else showToast(deleted.length ? t.cleared(deleted.length) : t.clearEmpty)
         } catch (failure) {
           recordBatch('clear', targets, null, failure?.code)
@@ -10752,29 +11067,27 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const repairing = useRef(false)
       const repair = async () => {
-        if (busy || staleQueue) return
+        if (repairing.current || busy || staleQueue || !canManageQueue(view, tab, query, activityFilter)) return
+        repairing.current = true
+        setQueueAction(null)
         setBusy('repair')
         try {
           const reply = await requestJson('/repair', { method: 'POST', body: JSON.stringify({}) })
-          const { moved, rejected, keptCount, code } = reply?.result ?? {}
-          if (reply?.ok !== true || code !== undefined || !Number.isSafeInteger(keptCount) || keptCount < 0 ||
-              !Array.isArray(moved) || !validOutcomes(moved.map(entry => entry?.id), rejected)) {
-            recordBatch('repair', items, null, code)
-            return showToast(describeFailure(t, code, t.repairUnconfirmed), 'error')
-          }
-          recordBatch('repair', items, reply.result)
-          if (rejected.length) {
-            const why = rejected[0].reason
-            const message = Object.hasOwn(t.reasons, why) ? t.reasons[why] : describeFailure(t, why)
-            showToast(t.repairedPartly(moved.length, rejected.length, message), 'error')
-          } else if (moved.length) showToast(t.repaired(moved.length))
+          const receipt = repairReceipt(reply, info?.timeZone, info?.nowUtc)
+          const report = recordBatch('repair', items, receipt, reply?.result?.code)
+          if (!receipt) return showToast(describeFailure(t, reply?.result?.code, t.repairUnconfirmed), 'error')
+          const { moved, keptCount } = receipt
+          if (report?.attention) showPartial(report)
+          else if (moved.length) showToast(t.repaired(moved.length))
           else showToast(keptCount ? t.repairKept(keptCount) : t.repairNone)
         } catch (failure) {
           recordBatch('repair', items, null, failure?.code)
           fail(failure, t.repairUnconfirmed)
         } finally {
           await refresh({ manual: true })
+          repairing.current = false
           setBusy('')
         }
       }
@@ -10958,10 +11271,13 @@ window.__ModuleLoader__.load({
         const fade = [{ opacity: .25 }, { opacity: 1 }]
         const scope = destination.search && playMotion(row.closest('.vq-tbody'), 'scope', simple ? fade :
           [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], simple ? 80 : 160)
-        const marker = playMotion(row, 'locate', simple ? fade : [
+        const marker = playMotion(row, 'locate', simple ? fade : destination.attention ? [
+          { backgroundColor: 'color-mix(in srgb,var(--amber-dot) 27%,transparent)' },
+          { backgroundColor: 'var(--notice)', offset: .45 }, { backgroundColor: 'transparent' },
+        ] : [
           { backgroundColor: 'var(--selected)' }, { backgroundColor: 'var(--tint)', offset: .45 },
           { backgroundColor: 'transparent' },
-        ], simple ? 80 : 600)
+        ], simple ? 80 : destination.attention ? 800 : 600)
         return () => {
           if (scope) scope.cancel()
           marker.cancel()
@@ -11010,13 +11326,13 @@ window.__ModuleLoader__.load({
         setQuery(origin.query)
         switchView('list', origin.expandedId, origin.tab, origin.filter)
       }
-      const locateTask = (scope, id, search = false) => {
+      const locateTask = (scope, id, search = false, attention = false) => {
         listOrigin.current = null
         listJump.current = false
         resultMotion.current = null
         if (!search) setQuery('')
         switchView('list', '', scope)
-        setDestination({ id, search })
+        setDestination({ id, search, attention })
       }
       const backdrop = { kind: palette, theme, obscured: formOpen, motionLevel }
       const header = h('header', { className: 'vq-topbar' },
@@ -11054,7 +11370,7 @@ window.__ModuleLoader__.load({
       const message = error
         ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, error)
         : loading ? h(QueueSkeleton, { t }) : (busy && !formOpen)
-          ? h('p', { className: 'vq-msg', role: 'status' }, t.working)
+          ? h('p', { className: 'vq-msg', role: 'status' }, t.batchPending[busy] || t.working)
           : null
 
       return h('div', {
@@ -11082,7 +11398,8 @@ window.__ModuleLoader__.load({
             dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
             items, folderGroups, view, selectedTitle, fromList: Boolean(listOrigin.current),
             onScope: (scope, id) => locateTask(scope, id, true),
-            outcome, onLocate: locateTask, onDismissOutcome: () => setOutcome(null),
+            outcome, onLocate: (scope, id, attention) => locateTask(scope, id, false, attention),
+            onDismissOutcome: () => setOutcome(null),
             // Only a real view change resets filters, selection and open editors.
             // Explicit jumps to history or a task still use switchView directly.
             onView: next => {
@@ -11198,6 +11515,8 @@ window.__ModuleLoader__.load({
           discarding, onKeep: () => setDiscarding(false), onDiscard: dismissDialog,
           checkCreation, onResolve: resolveSubmission,
           submitting: busy === 'edit' || busy === 'followup' || busy === 'enqueue',
+          savingDefault: busy === 'defaults', creatingWorkspace: busy === 'workspace',
+          failedField: formError?.field, workspaceConfirmed: notice?.workspace,
           editing: followup ? null : textDraft,
           followup,
           onFollowupMode: mode => {
@@ -11238,7 +11557,7 @@ window.__ModuleLoader__.load({
           feedback: checkCreation ? { tone: 'error', text: followup ? t.errors.followup_uncertain : t.errors.create_unconfirmed }
             : followupChanged ? { tone: 'error', text: fetchError ? t.syncFailed : t.errors.followup_changed }
             : editChanged ? { tone: 'error', text: t.editChanged } : formError || ((!textDraft || followup) && budgetUnavailable)
-            ? { tone: 'error', text: formError || t.errors.budget_unavailable }
+            ? { tone: 'error', text: formError?.text || formError || t.errors.budget_unavailable }
             : notice,
           onEdit: () => { if (formError) setFormError('') },
           nextSlotText: textDraft && !followup ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
@@ -11265,6 +11584,7 @@ window.__ModuleLoader__.load({
           },
           onPermission: setPermission,
           onCwd: (path, id) => {
+            if (notice?.workspace) setNotice(null)
             setCwd(path)
             setWorkspaceId(id)
             setMustChooseWorkspace(false)

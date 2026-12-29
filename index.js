@@ -1727,7 +1727,7 @@ async function followupTask(ctx, config, input) {
       })
       if (entry?.code) return { code: 'schedule_failed' }
       result = entry
-        ? { mode, id: entry.id, scheduledAtLocal: formatLocal(slot.at, config.displayZone) }
+        ? { mode, id: entry.id, scheduledAt: at, scheduledAtLocal: formatLocal(slot.at, config.displayZone) }
         : { code: 'followup_uncertain' }
     } catch {
       // The Host may have committed before the channel failed. Do not
