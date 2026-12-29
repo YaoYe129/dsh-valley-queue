@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
+### Fixed
+
+- Keep filters, selected history records and open details when the user
+  selects the current Tasks or Timeline view again.
+- Check the host’s response and task ID before reporting a successful pause,
+  resume, model or permission change. Keep an unconfirmed model or permission
+  edit open for review.
+- Keep selections when reselecting the current History or Archived tab or
+  changing only the case, spacing or order of search terms.
+- Point to Archived in the timeline when all records are archived.
+
+### Changed
+
+- Return focus to the task immediately when closing timeline details.
+  In Full mode the panel exits over 160 ms.
+- Open the task’s More actions menu above or below its button according to
+  available space. In Full mode it opens in 150 ms and closes in 100 ms.
+- Let Esc close nested controls before collapsing a task in the list.
+  Return keyboard focus to the task when its details close.
+- Explain unavailable or failed session opens in the panel’s language.
+  Keep errors visible for six seconds and use a 180 ms transition for
+  ordinary notices in Full mode. Respect Reduced, Off and system motion settings.
+
+### Added
+
+- Match all space-separated terms across a task’s title, instructions,
+  workspace name, path, model and ID (including short IDs like `#0007`).
+  Highlight title matches. When nothing matches, clear the search and
+  return focus to the search box in one click.
+- Press Enter or ↓ in search to focus the first visible task. Move between
+  titles with ↑ and ↓, press Enter to open details or press ↑ on the first
+  title to return to search.
+
 ## [1.1.0] - 2026-12-29
 
 ### Changed
@@ -375,7 +410,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.1
 [1.1.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.0
 [1.0.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.2
 [1.0.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.1

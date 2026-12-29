@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.0'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.1'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
     const STATE_TIMEOUT_MS = 10_000
     const TICK_MS = 1_000
     const NOTICE_MS = 2_600
+    const ERROR_NOTICE_MS = 6_000
     // The refresh icon turns once per SPIN_TURN_MS for as long as a read is in
     // flight. The spinner is stopped on a whole turn — otherwise the arrow is cut
     // mid-rotation and snaps back — and the toast never waits for it: the answer is
@@ -241,7 +242,8 @@ window.__ModuleLoader__.load({
         emptyLiveCta: '加入任务',
         emptyEndedTitle: '还没有历史任务',
         emptyEndedBody: '定时任务结束后，可以在这里核对会话状态与已知花费。',
-        searchTasks: '搜索任务', findTask: '搜索标题、内容或工作区', clearSearch: '清除搜索', noMatch: '没有匹配的任务',
+        searchTasks: '搜索任务', findTask: '搜索任务，空格分隔关键词', clearSearch: '清除搜索', noMatch: '没有匹配的任务',
+        searchHint: '可按标题、内容、工作区、模型或任务编号组合搜索。按 Enter 定位首项，用上下键浏览。',
         confirmArchive: '确认归档', confirmRestore: '确认恢复',
         noMatchHint: '换个关键词，或清除搜索查看当前范围的任务。',
         matches: n => n + ' 项匹配', archivedTab: '已归档',
@@ -279,6 +281,8 @@ window.__ModuleLoader__.load({
         confirmRemove: '确认移除',
         confirmDelete: '确认删除',
         openSession: '打开会话',
+        sessionUnavailable: '当前宿主不支持直接打开会话，请从会话列表打开。',
+        sessionOpenFailed: '打开会话失败，请重试或从会话列表打开。',
         retask: '改模型／权限',
 
         promptLine: '任务说明',
@@ -733,7 +737,8 @@ window.__ModuleLoader__.load({
         emptyLiveCta: 'Add task',
         emptyEndedTitle: 'No task history yet',
         emptyEndedBody: 'Once a schedule ends, check the session status and available costs here.',
-        searchTasks: 'Search tasks', findTask: 'Search titles, instructions or workspaces', clearSearch: 'Clear search', noMatch: 'No matching tasks',
+        searchTasks: 'Search tasks', findTask: 'Search tasks by keyword', clearSearch: 'Clear search', noMatch: 'No matching tasks',
+        searchHint: 'Combine words from titles, instructions, workspaces, models or task IDs. Press Enter for the first result and use the arrow keys to browse.',
         confirmArchive: 'Confirm archive', confirmRestore: 'Confirm restore',
         noMatchHint: 'Try another keyword or clear the search to see all tasks in this view.',
         matches: n => n === 1 ? '1 match' : n + ' matches', archivedTab: 'Archived',
@@ -771,6 +776,8 @@ window.__ModuleLoader__.load({
         confirmRemove: 'Confirm remove',
         confirmDelete: 'Confirm delete',
         openSession: 'Open session',
+        sessionUnavailable: 'This host cannot open sessions directly. Open it from the session list.',
+        sessionOpenFailed: 'Could not open the session. Try again or open it from the session list.',
         retask: 'Model / permission',
 
         promptLine: 'Prompt',
@@ -1964,7 +1971,7 @@ window.__ModuleLoader__.load({
   display:flex;align-items:center;gap:9px;padding:11px 15px;border-radius:11px;
   background:var(--panel);border:1px solid var(--line-2);box-shadow:var(--shadow-pop);
   font-size:12.5px;color:var(--ink);opacity:0;pointer-events:none;
-  transition:opacity .2s var(--ease),transform .2s var(--ease)}
+  transition:opacity .18s var(--ease),transform .18s var(--ease)}
 .vq-page .vq-toast{width:max-content;max-width:min(460px,calc(100% - 24px));overflow-wrap:anywhere;line-height:1.55}
 .vq-toast[data-show="true"]{opacity:1;transform:translate(-50%,0)}
 .vq-toast .vq-dot{width:6px;height:6px;background:var(--mint)}
@@ -2171,7 +2178,7 @@ window.__ModuleLoader__.load({
 .vq-appearance>summary svg,.vq-manage>summary svg,.vq-day-title svg{width:1.05em;height:1.05em;transform:rotate(90deg)}
 .vq-appearance[open]>summary svg,.vq-manage[open]>summary svg,.vq-window-toggle[aria-expanded="true"] .vq-day-title svg{transform:rotate(-90deg)}
 .vq-picker{position:absolute;z-index:4;top:calc(100% + 4px);right:0;display:grid;gap:3px;min-width:156px;padding:7px;border:1px solid var(--line);
-  background:var(--menu);box-shadow:0 2px 6px #0001,var(--shadow-pop);border-radius:14px;animation:vqFade .14s var(--ease)}
+  background:var(--menu);box-shadow:0 2px 6px #0001,var(--shadow-pop);border-radius:14px;transform-origin:top right}
 .vq-appearance .vq-picker{width:222px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 86px);
   overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .vq-motion-options,.vq-alert-settings{border-top:1px solid var(--line);padding:7px 9px;font-size:13px}
@@ -2318,6 +2325,8 @@ window.__ModuleLoader__.load({
   appearance:none;background:none;color:var(--ink-2);border-radius:5px}
 .vq-find button:hover{color:var(--link);background:var(--selected)}
 .vq-find span{white-space:nowrap;color:var(--link)}
+.vq-page :is(.vq-line-title,.vq-tname) mark{color:var(--ink);background:color-mix(in srgb,var(--accent) 26%,var(--panel));
+  font:inherit;border-radius:3px;padding:0}
 .vq-findbar,.vq-dispatch-toggle,.vq-dispatch-limit,.vq-stepper,.vq-dispatch-warning{
   display:flex;align-items:center;gap:10px}
 .vq-findbar{container:vqtools/inline-size;margin:0 0 12px auto;min-width:0;flex:1 1 16em;font-size:max(12px,.92em)}
@@ -2505,6 +2514,7 @@ window.__ModuleLoader__.load({
 
 /* Task details open alongside the timeline or below it on narrow panels. */
 .vq-inspector{grid-area:inspector;border-left:1px solid var(--rule);padding:0 0 var(--gap) 24px;overflow-wrap:anywhere;color:var(--ink-2);font-size:var(--unit)}
+.vq-inspector[aria-hidden=true]{pointer-events:none}
 .vq-inspector>section{position:sticky;top:12px;padding-top:2px;scroll-margin-top:12px}
 .vq-inspector h2[tabindex="-1"]:focus{outline:none}
 .vq-inspector h2{margin:0;color:var(--ink);font-size:17px;font-weight:700;line-height:1.4;text-wrap:balance}
@@ -2585,7 +2595,7 @@ window.__ModuleLoader__.load({
 .vq-row-menu .vq-link{font-size:13px;border-radius:8px}
 .vq-row-menu .vq-link:not(:has(svg)){padding-inline-start:37px}
 .vq-row-menu .vq-link--danger{color:var(--red)}
-.vq-page [data-above]>.vq-picker{top:auto;bottom:calc(100% + 4px)}
+.vq-page [data-above]>.vq-picker{top:auto;bottom:calc(100% + 4px);transform-origin:bottom right}
 .vq-queue .vq-row-actions{justify-content:space-between;gap:.3em;flex-wrap:nowrap}
 .vq-queue .vq-row-menu{margin-left:auto}
 .vq-queue .vq-group-head{font-size:var(--unit);padding:1em .42em;border-color:var(--rule)}
@@ -2843,7 +2853,7 @@ window.__ModuleLoader__.load({
 .vq-page[data-motion=simple] *,.vq-page[data-motion=simple] *::before,.vq-page[data-motion=simple] *::after{
   transition:none!important;animation:none!important;scroll-behavior:auto!important}
 @media (prefers-reduced-motion:no-preference){
-  .vq-page[data-motion=simple] :is(.vq-confirm,.vq-picker,.vq-toast[data-show=true],.vq-ws-new,.vq-pin-fields,.vq-editor:not(.vq-budget-edit)){
+  .vq-page[data-motion=simple] :is(.vq-confirm,.vq-toast[data-show=true],.vq-ws-new,.vq-pin-fields,.vq-editor:not(.vq-budget-edit)){
     animation:vqFade 80ms ease-out!important}
 }
 .vq-page[data-motion=simple] .vq-choice .vq-select::picker(select){animation:none!important}
@@ -3091,7 +3101,7 @@ window.__ModuleLoader__.load({
     }
 
     function describeFailure(t, code, message) {
-      if (code && t.errors[code]) return t.errors[code]
+      if (typeof code === 'string' && Object.hasOwn(t.errors, code)) return t.errors[code]
       return message || t.requestFailed
     }
 
@@ -6834,7 +6844,7 @@ window.__ModuleLoader__.load({
       return line
     }
 
-    function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches, settings }) {
+    function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, onClearSearch, matches, settings }) {
       const timeline = view === 'timeline'
       const line = useViewLine(view)
       const [draft, setDraft] = useState(null)
@@ -6851,16 +6861,14 @@ window.__ModuleLoader__.load({
       const search = h('div', { className: 'vq-find' },
         h(IconFindTask, { size: 16 }),
         h('input', {
-          type: 'search', value: query, placeholder: t.findTask, title: t.findTask, 'aria-label': t.searchTasks,
+          type: 'search', value: query, placeholder: t.findTask, title: t.searchHint, 'aria-label': t.searchTasks,
+          'aria-description': t.searchHint, 'aria-keyshortcuts': 'Enter ArrowDown',
           autoComplete: 'off', onChange: event => onQuery(event.target.value),
           onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
         }),
         query.trim() ? h('span', { role: 'status' }, t.matches(matches)) : null,
         query ? h('button', { type: 'button', 'aria-label': t.clearSearch, title: t.clearSearch,
-          onClick: event => {
-            event.currentTarget?.parentElement?.querySelector('input')?.focus()
-            onQuery('')
-          } }, h(IconClose, { size: 15 })) : null)
+          onClick: onClearSearch }, h(IconClose, { size: 15 })) : null)
       return h('div', { className: 'vq-viewbar' },
         h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
           ['list', 'timeline'].map(key => h('button', {
@@ -6943,7 +6951,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button', className: 'vq-line-title', onClick: select, title, 'aria-pressed': selected,
           ref: selected ? props.selectedTitle : null, 'aria-controls': selected ? 'vq-inspector' : undefined,
-        }, h('strong', null, title),
+        }, h('strong', null, highlightTitle(title, props.terms)),
         h('span', { className: 'vq-line-caption', title: state?.reason ? t.receiptNote[state.reason] : caption },
           state?.kind === 'running' ? h('i', { className: 'vq-running' }) : null,
           context ? h('span', null, context) : null, context ? ' · ' : null, status)),
@@ -6951,7 +6959,10 @@ window.__ModuleLoader__.load({
         state?.kind === 'running' ? h('span', { className: 'vq-sweep', 'aria-hidden': true }) : null)
       }
       return h('section', { className: 'vq-track', 'aria-label': t.timeline },
-        visible.length ? null : h(EmptyState, { t, kind: props.query.trim() ? 'search' : props.items.length ? 'live' : 'all', onAdd: props.onAdd }),
+        visible.length ? null : h(EmptyState, {
+          t, kind: props.terms.length ? 'search' : props.items.length ? 'live' : props.hasArchive ? 'archivedOnly' : 'all',
+          onAdd: props.onAdd, onClearSearch: props.onClearSearch,
+        }),
         events.length ? h('ol', null, events.map(nodeFor)) : null)
     }
 
@@ -7039,8 +7050,62 @@ window.__ModuleLoader__.load({
         row.showDiagnostic ? h(DiagnosticPanel, { t, text: diagnosticText(item, activity, row.info, row.failure) }) : null)
     }
 
+    const closingMenus = new WeakMap()
+
+    function moveMenu(menu, picker, closing) {
+      const mode = motionMode(menu.closest?.('.vq-page'))
+      if (mode === 'off' || !picker?.animate) return
+      if (mode === 'simple') {
+        if (!closing) playMotion(picker, 'menu', [{ opacity: 0 }, { opacity: 1 }], 80)
+        return
+      }
+      const hidden = { opacity: 0, scale: '.97', translate: menu.hasAttribute('data-above') ? '0 4px' : '0 -4px' }
+      const shown = { opacity: 1, scale: '1', translate: '0 0' }
+      return closing
+        ? playMotion(picker, 'menu-exit', [shown, hidden], 100, 0, { fill: 'both' })
+        : playMotion(picker, 'menu', [hidden, shown], 150)
+    }
+
+    function closeMenu(menu) {
+      if (!menu.open || closingMenus.has(menu)) return
+      const picker = menu.querySelector('.vq-picker')
+      const exit = moveMenu(menu, picker, true)
+      if (!exit) {
+        menu.open = false
+        return
+      }
+      closingMenus.set(menu, exit)
+      picker.inert = true
+      exit.onfinish = exit.oncancel = () => {
+        menu.open = false
+        cancelMenuExit(menu)
+      }
+    }
+
+    function cancelMenuExit(menu) {
+      const exit = closingMenus.get(menu)
+      if (!exit) return
+      closingMenus.delete(menu)
+      exit.onfinish = exit.oncancel = null
+      exit.cancel()
+      menu.querySelector('.vq-picker').inert = false
+    }
+
+    // Let details handle native opening. Delay its close just long enough to
+    // animate the picker and allow a second click to reverse the dismissal.
+    function toggleSummary(event) {
+      const menu = event.currentTarget.parentElement
+      if (!menu.open) return
+      event.preventDefault()
+      if (closingMenus.has(menu)) {
+        cancelMenuExit(menu)
+        positionMenu(menu)
+        if (menu.open) moveMenu(menu, menu.querySelector('.vq-picker'), false)
+      } else closeMenu(menu)
+    }
+
     function closeOutside(event) {
-      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+      if (!event.currentTarget.contains(event.relatedTarget)) closeMenu(event.currentTarget)
     }
 
     // Use the visible host pane, which can end well above the window edge.
@@ -7063,9 +7128,12 @@ window.__ModuleLoader__.load({
     }
 
     function onMenuToggle({ target, currentTarget }) {
-      if (target !== currentTarget || !target.open) return
+      if (target !== currentTarget || !target.open || closingMenus.has(target)) return
       positionMenu(target)
-      target.querySelector('.vq-picker').scrollTop = 0
+      if (!target.open) return
+      const picker = target.querySelector('.vq-picker')
+      picker.scrollTop = 0
+      moveMenu(target, picker, false)
     }
 
     // A closed details element hides its buttons. Return focus to its visible summary.
@@ -7073,7 +7141,7 @@ window.__ModuleLoader__.load({
       const button = event?.currentTarget
       const menu = button?.closest?.('.vq-row-menu')
       if (!menu) return button
-      menu.open = false
+      closeMenu(menu)
       return menu.querySelector('summary')
     }
 
@@ -7086,16 +7154,17 @@ window.__ModuleLoader__.load({
 
     function closeOptions(event) {
       const menu = event.currentTarget
+      if (!menu.open || closingMenus.has(menu)) return
       onEscape(event, () => {
-        menu.open = false
-        menu.querySelector('summary')?.focus()
+        menu.querySelector('summary')?.focus({ preventScroll: true })
+        closeMenu(menu)
       })
     }
 
     function Appearance({ t, palette, theme, currency, choosePalette, toggleTheme, toggleCurrency,
       motionLevel, chooseMotion, alerts, setAlert, denied }) {
       return h('details', { className: 'vq-appearance', onToggle: onMenuToggle, onBlur: closeOutside, onKeyDown: closeOptions },
-        h('summary', { title: t.appearance, 'aria-label': t.appearance + ' · ' + t.colors[palette] },
+        h('summary', { title: t.appearance, 'aria-label': t.appearance + ' · ' + t.colors[palette], onClick: toggleSummary },
           h('span', { className: 'vq-swatch' }), t.colors[palette], h(IconChevron, { size: 14 })),
         // Keep focus inside while a label click is passed on to its switch.
         h('div', { className: 'vq-picker', tabIndex: -1 },
@@ -7140,6 +7209,9 @@ window.__ModuleLoader__.load({
 
     function TaskRow(props) {
       const { t, item, nowLocal, currency, activity } = props
+      // History selection locks individual actions, but still allows Escape
+      // to close a diagnostic or detail without dropping the selection.
+      const actionsDisabled = props.busy || Boolean(props.selection)
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
@@ -7169,7 +7241,7 @@ window.__ModuleLoader__.load({
         && /(?:…|\.\.\.)$/.test(title) && content.prompt.startsWith(title.replace(/(?:…|\.\.\.)$/, ''))
       const heading = unfold ? content.prompt : title
       const duplicate = item.prompt?.trim() ? {
-        icon: IconDuplicate, disabled: props.busy || props.stale, onClick: props.onDuplicate,
+        icon: IconDuplicate, disabled: actionsDisabled || props.stale, onClick: props.onDuplicate,
       } : null
 
       let when = ''
@@ -7218,7 +7290,7 @@ window.__ModuleLoader__.load({
       const flip = paused ? props.onResume : props.onPause
       const actions = [
         canFlip ? h(LinkButton, {
-          key: 'flip', disabled: props.busy,
+          key: 'flip', disabled: actionsDisabled,
           icon: paused ? IconPlay : IconPause,
           className: paused ? 'vq-resume' : 'vq-pause',
           'aria-label': paused ? t.resume : t.pause,
@@ -7227,12 +7299,12 @@ window.__ModuleLoader__.load({
         h(LinkButton, {
           key: 'cancel', tone: 'danger', icon: IconTrash,
           'aria-label': ended ? t.del : t.remove, 'aria-expanded': confirming,
-          onClick: confirming ? props.onAskCancelBack : props.onAskCancel, disabled: props.busy,
+          onClick: confirming ? props.onAskCancelBack : props.onAskCancel, disabled: actionsDisabled,
         }, ended ? t.del : t.remove),
       ]
 
       const confirm = confirming ? h(ConfirmAction, {
-          t, busy: props.busy, question: ended ? t.deleteQuestion(title) : t.removeQuestion(title),
+          t, busy: actionsDisabled, question: ended ? t.deleteQuestion(title) : t.removeQuestion(title),
           label: ended ? t.confirmDelete : t.confirmRemove,
           onCancel: props.onAskCancelBack, onConfirm: props.onConfirmCancel,
         }) : null
@@ -7254,29 +7326,29 @@ window.__ModuleLoader__.load({
             h('div', { className: 'vq-detail-actions' },
               duplicate ? h(Button, { ...duplicate, variant: 'ghost' }, t.copyTask) : null,
               followupTarget(item) ? h(Button, {
-                variant: 'ghost', icon: IconPlus, disabled: props.busy || props.stale, onClick: props.onFollowup,
+                variant: 'ghost', icon: IconPlus, disabled: actionsDisabled || props.stale, onClick: props.onFollowup,
               }, t.followup) : null,
               sessionId && !session && !(props.inspector && reviewing)
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
               canAdvance
                 ? h(Button, {
-                  variant: 'ghost', icon: IconPlay, disabled: props.busy || props.stale,
+                  variant: 'ghost', icon: IconPlay, disabled: actionsDisabled || props.stale,
                   'aria-expanded': Boolean(advancing),
                   onClick: advancing ? props.onDismiss : event => props.onTiming(event, 'advance'),
                 }, t.advance) : null,
               canRequeue && !props.inspector
                 ? h(Button, {
-                  variant: 'ghost', icon: IconRepair, disabled: props.busy || props.stale,
+                  variant: 'ghost', icon: IconRepair, disabled: actionsDisabled || props.stale,
                   'aria-expanded': Boolean(requeuing),
                   onClick: requeuing ? props.onDismiss : event => props.onTiming(event, 'requeue'),
                 }, t.requeue) : null,
               editable
-                ? h(Button, { variant: 'ghost', icon: IconEdit, disabled: props.busy, onClick: props.onEditText }, t.editText)
+                ? h(Button, { variant: 'ghost', icon: IconEdit, disabled: actionsDisabled, onClick: props.onEditText }, t.editText)
                 : null,
               editable && !item.followup
                 ? h(Button, { variant: 'ghost', icon: IconSliders, className: 'vq-retask-toggle',
-                  disabled: props.pendingChoices || props.busy, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
+                  disabled: props.pendingChoices || actionsDisabled, 'aria-expanded': props.retaskOpen ? 'true' : 'false', onClick: props.onRetask }, t.retask)
                 : null,
               props.inspector ? null : h(Button, {
                 icon: session ? IconChevron : IconInfo, variant: 'ghost', 'aria-expanded': props.showDiagnostic,
@@ -7287,7 +7359,7 @@ window.__ModuleLoader__.load({
             }) : null,
             advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
             (!props.inspector && requeuing) || plan ? h(ConfirmAction, {
-              t, busy: props.busy || props.stale,
+              t, busy: actionsDisabled || props.stale,
               question: plan ? advanceQuestion(t, plan, nowLocal, currency) : t.requeueQuestion,
               label: plan ? t.advanceAccept : t.requeueAccept, icon: plan ? IconPlay : IconRepair,
               onCancel: props.onDismiss, onConfirm: props.onConfirmTiming,
@@ -7296,7 +7368,7 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'vq-retask', ref: revealSection },
                 h(IdentityFields, {
                   t, model: props.draftModel, permission: props.draftPermission,
-                  hostModel: props.hostModel, hostEffort: props.hostEffort, busy: props.busy,
+                  hostModel: props.hostModel, hostEffort: props.hostEffort, busy: actionsDisabled,
                   effort: props.draftEffort, onEffort: props.onDraftEffort,
                   modelOptions: props.modelOptions, permissionOptions: props.permissionOptions,
                   onModel: props.onDraftModel, onPermission: props.onDraftPermission,
@@ -7323,7 +7395,10 @@ window.__ModuleLoader__.load({
         'data-session-detail': session || undefined,
         'data-id': item?.id ?? '', 'data-review': reviewing,
         'data-selecting': props.selection ? true : undefined,
-        onKeyDown: event => dismissSection(event, props),
+        onKeyDown: event => dismissSection(event, props, expanded ? () => {
+          event.currentTarget?.querySelector?.('.vq-task')?.focus({ preventScroll: true })
+          props.onToggle()
+        } : undefined),
       },
         props.selection ? h('label', { className: 'vq-select-record' },
           h('input', { type: 'checkbox', disabled: props.selection.disabled,
@@ -7334,7 +7409,7 @@ window.__ModuleLoader__.load({
           title: heading, onClick: props.onToggle,
         }, h(IconChevron, { className: 'vq-chev' }),
         h('span', { className: 'vq-name-stack' },
-          h('span', { className: 'vq-tname' }, heading),
+          h('span', { className: 'vq-tname' }, highlightTitle(heading, props.terms)),
           showWorkspace ? h('span', { className: 'vq-task-context' },
             folder, h('small', { title: workspace }, workspace), taskId) : null),
         showWorkspace ? null : folder, showWorkspace ? null : taskId),
@@ -7344,12 +7419,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'vq-cell vq-mono vq-right vq-k-cost', title: session ? t.costLabel : undefined }, cost || '—'),
         h('div', { className: 'vq-row-actions' }, primary,
           h('details', { className: 'vq-row-menu', onToggle: onMenuToggle, onBlur: closeOutside, onKeyDown: closeOptions },
-            h('summary', { 'aria-label': t.more + ' · ' + title, title: t.more }, '•••'),
+            h('summary', { 'aria-label': t.more + ' · ' + title, title: t.more, onClick: toggleSummary }, '•••'),
             h('div', { className: 'vq-picker' },
               h(LinkButton, { onClick: menuAction(props.onToggle) }, expanded ? t.detailHide : t.detail),
               duplicate ? h(LinkButton, duplicate, t.copyTask) : null,
               followupTarget(item) ? h(LinkButton, {
-                icon: IconPlus, disabled: props.busy || props.stale, onClick: props.onFollowup,
+                icon: IconPlus, disabled: actionsDisabled || props.stale, onClick: props.onFollowup,
               }, t.followup) : null,
               reviewing ? actions[0] : null, actions[1]))),
         confirm,
@@ -7433,6 +7508,7 @@ window.__ModuleLoader__.load({
         h(EmptyLandscape),
         h('h3', null, body.title),
         h('p', null, body.text),
+        kind === 'search' ? h(Button, { variant: 'ghost', icon: IconClose, onClick: props.onClearSearch }, t.clearSearch) : null,
         body.cta ? h(Button, { variant: 'primary', disabled: !props.onAdd, onClick: props.onAdd }, body.cta) : null)
     }
 
@@ -7505,36 +7581,125 @@ window.__ModuleLoader__.load({
 
     // The inspector frame survives a change of task. Keep transitions tied to
     // navigation, never to a refreshed task object, filter or clock update.
-    function useQueueNavigation(view, inspectedId) {
+    function useQueueNavigation(view, inspectedId, detail) {
       const root = useRef(null)
       const previous = useRef({ view })
+      const lastDetail = useRef(null)
+      const [retained, retain] = useState(false)
+      // Keep the last committed row in place while the inspector leaves. Its
+      // controls must stop accepting focus as soon as selection is cleared.
+      useLayoutEffect(() => {
+        if (detail) lastDetail.current = detail
+      }, [detail])
       useLayoutEffect(() => {
         const prior = previous.current
         previous.current = { view, inspectedId }
         const queue = root.current
-        if (!queue || (view === prior.view && !inspectedId)) return
+        if (!queue) return
         const mode = motionMode(queue.closest('.vq-page'))
-        if (mode === 'off') return
         const fade = (node, name) => playMotion(node, name,
           [{ opacity: 0 }, { opacity: 1 }], mode === 'simple' ? 80 : 120)
-        if (view !== prior.view) {
+        if (view !== prior.view && mode !== 'off') {
           queue.querySelectorAll(':scope > .vq-viewbar ~ :not(.vq-inspector)').forEach(node => fade(node, 'view'))
         }
-        if (!inspectedId) return
         const side = queue.querySelector('.vq-inspector')
+        const hidden = { opacity: 0, translate: 'var(--vq-enter, 10px 0)' }
+        const shown = { opacity: 1, translate: '0 0' }
+        if (!inspectedId) {
+          const release = () => {
+            lastDetail.current = null
+            retain(false)
+          }
+          if (!prior.inspectedId || !side || view !== 'timeline' || mode !== 'full') return release()
+          side.inert = true
+          const exit = playMotion(side, 'inspect-exit', [shown, hidden], 160, 0, { fill: 'both' })
+          exit.onfinish = exit.oncancel = release
+          return () => {
+            exit.onfinish = exit.oncancel = null
+            exit.cancel()
+          }
+        }
+        retain(true)
+        if (side.inert) {
+          side.inert = false
+          focusPanel(side.querySelector('.vq-inspect h2'))
+        }
+        if (mode === 'off') return
         if (prior.inspectedId || mode === 'simple') {
           fade(side.querySelector('.vq-inspect'), 'inspect-content')
           return
         }
-        const entering = playMotion(side, 'inspect', [
-          { opacity: 0, translate: 'var(--vq-enter, 10px 0)' }, { opacity: 1, translate: '0 0' },
-        ], 220)
+        const entering = playMotion(side, 'inspect', [hidden, shown], 220)
         const reason = playMotion(side.querySelector('.vq-review-card'), 'reason', [
           { opacity: .4, translate: '0 3px' }, { opacity: 1, translate: '0 0' },
         ], 130, 90)
         return () => { entering?.cancel(); reason?.cancel() }
       }, [view, inspectedId])
-      return root
+      const closing = view === 'timeline' && !inspectedId && retained
+      return { root, closing, content: closing ? lastDetail.current : detail }
+    }
+
+    // The order, case and repetition of words do not change the result set.
+    function searchTerms(query) {
+      return [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))].sort()
+    }
+
+    function highlightTitle(title, terms) {
+      if (!terms.length) return title
+      // Merge literal matches before rendering so overlapping terms and runs
+      // of the same character produce a single mark. Never parse user HTML.
+      const lower = title.toLowerCase()
+      let hits
+      for (const term of terms) {
+        for (let i = lower.indexOf(term); i >= 0; i = lower.indexOf(term, i + 1)) {
+          hits ??= new Uint8Array(lower.length)
+          hits.fill(1, i, i + term.length)
+        }
+      }
+      if (!hits) return title
+      const parts = []
+      // A character such as İ can expand when lowercased. Slice the original
+      // title at its own character boundaries, including after such a match.
+      let index = 0, start = 0, offset = 0, marked = false
+      for (const char of title) {
+        const width = lower.length === title.length ? char.length : char.toLowerCase().length
+        const hit = Boolean(hits[offset] || hits[offset + width - 1])
+        if (hit !== marked) {
+          const text = title.slice(start, index)
+          if (text) parts.push(marked ? h('mark', { key: start }, text) : text)
+          start = index
+          marked = hit
+        }
+        index += char.length
+        offset += width
+      }
+      parts.push(marked ? h('mark', { key: start }, title.slice(start)) : title.slice(start))
+      return parts
+    }
+
+    // Follow the actual display order (including the time-sorted timeline).
+    // Never move focus out of an editor or activate a task on the user's behalf.
+    function navigateTasks(event) {
+      const { key, target, currentTarget } = event
+      if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(key) || event.defaultPrevented || isComposing(event) ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const titles = '.vq-task,.vq-line-title'
+      let next
+      if (target.matches?.('.vq-find input')) {
+        if (key === 'ArrowUp') return
+        next = currentTarget.querySelector(titles)
+      } else {
+        if (key === 'Enter' || !target.matches?.(titles)) return
+        const tasks = Array.from(currentTarget.querySelectorAll(titles))
+        const index = tasks.indexOf(target)
+        if (index < 0) return
+        next = key === 'ArrowUp' && index === 0 ? currentTarget.querySelector('.vq-find input')
+          : tasks[index + (key === 'ArrowDown' ? 1 : -1)]
+      }
+      if (!next) return
+      event.preventDefault()
+      event.stopPropagation()
+      next.focus()
     }
 
     function QueueTable(props) {
@@ -7559,16 +7724,24 @@ window.__ModuleLoader__.load({
       const counts = { all: items.length, live: live.length, ended: ended.length, archived: archived.length }
       const clearCount = live.filter(item => (item.status === 'active' || item.status === 'paused') &&
         !item.executionActive && !item.lastDelivery && !item.delivery).length
-      const needle = query.trim().toLowerCase()
-      const matches = item => !needle || [titleFor(item, props.labelOf), item.prompt, item.workspaceTitle, item.cwd]
-        .some(field => typeof field === 'string' && field.toLowerCase().includes(needle))
+      const terms = searchTerms(query)
+      const searching = terms.length > 0
+      const models = searching && new Map(props.modelOptions.filter(model => model?.value).map(model => [model.value, model]))
+      const matches = item => {
+        if (!searching) return true
+        const model = models.get(item.model)
+        const fields = [titleFor(item, props.labelOf), item.prompt, item.workspaceTitle, item.cwd,
+          item.id, shortTaskId(item.id), item.model, modelText(t, item.model), model?.name, model?.providerName]
+          .filter(field => typeof field === 'string' && field).map(field => field.toLowerCase())
+        return terms.every(term => fields.some(field => field.includes(term)))
+      }
       // Group by the displayed activity after the delivery grace period.
       // Keep the original receipt for status filters, details and costs.
       const endedGroup = []
       const visible = live.filter(matches)
       for (const item of ended) {
         const kind = states.get(item.id)?.kind
-        if (!needle && closedActivity(kind)) endedGroup.push(item)
+        if (!searching && closedActivity(kind)) endedGroup.push(item)
         else if (matches(item)) visible.push(item)
       }
       visible.sort((a, b) => Number(states.get(b.id)?.kind === 'review') - Number(states.get(a.id)?.kind === 'review'))
@@ -7577,7 +7750,7 @@ window.__ModuleLoader__.load({
       const filter = totals[props.activityFilter] ? props.activityFilter : ''
       const shown = filter ? items.filter(item => states.get(item.id)?.kind === filter && matches(item))
         : inArchive ? archived.filter(matches) : tab === 'ended' ? ended.filter(matches) : tab === 'live' ? live.filter(matches) : visible
-      const emptyKind = needle ? 'search' : inArchive ? 'archive' : tab === 'live' ? 'live'
+      const emptyKind = searching ? 'search' : inArchive ? 'archive' : tab === 'live' ? 'live'
         : archived.length ? 'archivedOnly' : tab === 'ended' ? 'ended' : 'all'
       const showEmpty = !shown.length && (tab !== 'all' || filter || !endedGroup.length)
       const tabs = [
@@ -7604,7 +7777,7 @@ window.__ModuleLoader__.load({
       const restoring = operation === 'restore'
 
       const rowFor = (item, inspector = false) => h(TaskRow, {
-        inspector, onInspect: props.onInspect,
+        inspector, terms, onInspect: props.onInspect,
         selection: picking ? {
           checked: checked(item), disabled: locked || !eligible.has(item.id),
           toggle: () => {
@@ -7646,7 +7819,7 @@ window.__ModuleLoader__.load({
         onToggle: () => props.onToggleDetail(item.id),
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
-        busy: props.busy || picking,
+        busy: props.busy,
         onAskCancel: event => props.onAskCancel(item, event),
         onAskCancelBack: props.onAskCancelBack,
         onConfirmCancel: () => props.onCancel(item.id),
@@ -7659,19 +7832,26 @@ window.__ModuleLoader__.load({
         onCancelRetask: props.onCancelRetask,
       })
 
-      const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review, settings: props.dispatchSettings,
-        query, onQuery: props.onQuery, matches: props.view === 'timeline' ? visible.length : shown.length,
-        onView: props.onView, onList: props.onList })
       const selected = props.view === 'timeline' && visible.find(item => item.id === props.expandedId)
-      const navigation = useQueueNavigation(props.view, selected?.id)
+      const navigation = useQueueNavigation(props.view, selected?.id, selected ? rowFor(selected, true) : null)
+      const onClearSearch = () => {
+        navigation.root.current?.querySelector('.vq-find input')?.focus()
+        props.onQuery('')
+      }
+      const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review, settings: props.dispatchSettings,
+        query, onQuery: props.onQuery, onClearSearch, matches: props.view === 'timeline' ? visible.length : shown.length,
+        onView: props.onView, onList: props.onList })
+      const section = { ref: navigation.root, onKeyDown: navigateTasks }
       if (props.view === 'timeline') {
-        return h('section', { ref: navigation, className: 'vq-layout', 'data-inspecting': Boolean(selected) },
+        return h('section', { ...section, className: 'vq-layout', 'data-inspecting': Boolean(navigation.content) },
           viewBar,
-          h(Timeline, { ...props, items, visible, states }),
-          selected ? h('aside', { className: 'vq-inspector', id: 'vq-inspector' }, rowFor(selected, true)) : null)
+          h(Timeline, { ...props, items, visible, states, terms, hasArchive: archived.length > 0, onClearSearch }),
+          navigation.content ? h('aside', {
+            className: 'vq-inspector', id: 'vq-inspector', 'aria-hidden': navigation.closing || undefined,
+          }, navigation.content) : null)
       }
 
-      return h('section', { ref: navigation, className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
+      return h('section', { ...section, className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
         viewBar,
         h('div', { className: 'vq-queue-head' },
           h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
@@ -7718,7 +7898,7 @@ window.__ModuleLoader__.load({
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colCost),
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colActions)),
           showEmpty
-            ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd })
+            ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd, onClearSearch })
             : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(item => rowFor(item)))),
         h('div', { className: 'vq-queue-foot' },
           !filter && tab === 'all' && endedGroup.length > 0 ?
@@ -7733,7 +7913,7 @@ window.__ModuleLoader__.load({
               h('span', null, t.doneGroup(endedGroup.length)),
               h('span', { className: 'vq-spacer' }),
               h('span', { className: 'vq-more' }, endedOpen ? t.collapse : t.expand)) : null,
-          picking || inArchive || needle ? null : h('details', { className: 'vq-manage' },
+          picking || inArchive || searching ? null : h('details', { className: 'vq-manage' },
             h('summary', null, t.manage, h(IconChevron, { size: 15 })),
             h('div', { className: 'vq-foot-tools' },
               h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
@@ -9186,7 +9366,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!notice) return undefined
-        const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+        const timer = setTimeout(() => setNotice(null), notice.tone === 'error' ? ERROR_NOTICE_MS : NOTICE_MS)
         return () => clearTimeout(timer)
       }, [notice])
 
@@ -9780,20 +9960,30 @@ window.__ModuleLoader__.load({
       const flip = async (id, action) => {
         setBusy(action)
         try {
-          const result = await requestJson(`/${action}`, { method: 'POST', body: JSON.stringify({ ids: [id] }) })
-          recordIssue(id, result?.result?.code)
-          if (result?.result?.code) {
-            setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
-          } else if (action === 'resume' && result?.result?.moved?.[0]?.toLocal) {
-            setNotice({ tone: 'ok', text: t.resumedMoved(slotText(t, result.result.moved[0].toLocal, info?.nowLocal)) })
-          } else {
-            setNotice({ tone: 'ok', text: action === 'resume' ? t.resumed : t.paused })
+          const reply = await requestJson(`/${action}`, { method: 'POST', body: JSON.stringify({ ids: [id] }) })
+          const result = reply?.result
+          // This control changes exactly one task. An empty HTTP 200 or another
+          // task's receipt does not acknowledge the requested transition.
+          const confirmed = reply?.ok === true && result?.code === undefined &&
+            Array.isArray(result?.changed) && result.changed.length === 1 && result.changed[0] === id &&
+            (result.skipped === undefined || (Array.isArray(result.skipped) && !result.skipped.length))
+          if (!confirmed) {
+            const code = result?.code || 'edit_unconfirmed'
+            recordIssue(id, code)
+            showToast(describeFailure(t, code), 'error')
+            return
           }
-          await refresh({ manual: true })
+          recordIssue(id, null)
+          const moved = action === 'resume' && Array.isArray(result.moved)
+            ? result.moved.find(entry => entry?.id === id)?.toLocal : null
+          showToast(typeof moved === 'string' && parseLocal(moved)
+            ? t.resumedMoved(slotText(t, moved, info?.nowLocal))
+            : action === 'resume' ? t.resumed : t.paused)
         } catch (failure) {
           recordIssue(id, 'request_failed')
-          fail(failure, t.actionFailed)
+          fail(failure, t.errors.edit_unconfirmed)
         } finally {
+          await refresh({ manual: true })
           setBusy('')
         }
       }
@@ -9912,33 +10102,44 @@ window.__ModuleLoader__.load({
       const saveRetask = async id => {
         setBusy('retask')
         try {
-          const result = await requestJson('/retask', {
+          const reply = await requestJson('/retask', {
             method: 'POST',
             body: JSON.stringify({
               id, model: draftModel, permission: draftPermission, expectedUpdatedAt: identityVersion.current,
               ...(draftEffort || items.find(item => item.id === id)?.reasoningEffort ? { reasoningEffort: draftEffort } : {}),
             }),
           })
-          recordIssue(id, result?.result?.code)
-          if (result?.result?.code) setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
-          else if (result?.result?.changed === false) setNotice({ tone: 'ok', text: t.retaskSame })
-          else setNotice({ tone: 'ok', text: t.retaskSaved })
-          if (!result?.result?.code) setRetaskId('')
-          await refresh({ manual: true })
+          const result = reply?.result
+          if (reply?.ok !== true || result?.code !== undefined || result?.id !== id || typeof result.changed !== 'boolean') {
+            const code = result?.code || 'identity_unconfirmed'
+            recordIssue(id, code)
+            showToast(describeFailure(t, code), 'error')
+            return
+          }
+          recordIssue(id, null)
+          showToast(result.changed ? t.retaskSaved : t.retaskSame)
+          setRetaskId('')
         } catch (failure) {
           recordIssue(id, 'request_failed')
-          fail(failure, t.actionFailed)
+          fail(failure, t.errors.identity_unconfirmed)
         } finally {
+          await refresh({ manual: true })
           setBusy('')
         }
       }
 
-      const openSession = id => {
+      const openSession = async id => {
         if (!id) return
         try {
-          ctx?.get?.('uiWorkspace')?.openSession?.(id)
-        } catch (failure) {
-          setNotice({ tone: 'error', text: failureText(t, failure) || t.actionFailed })
+          const workspace = ctx?.get?.('uiWorkspace')
+          if (typeof workspace?.openSession !== 'function') {
+            showToast(t.sessionUnavailable, 'error')
+            return
+          }
+          const result = await workspace.openSession(id)
+          if (result === false || result?.ok === false) showToast(t.sessionOpenFailed, 'error')
+        } catch {
+          showToast(t.sessionOpenFailed, 'error')
         }
       }
 
@@ -10130,7 +10331,9 @@ window.__ModuleLoader__.load({
             t,
             dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
             items, folderGroups, view, selectedTitle,
-            onView: next => switchView(next),
+            // Only a real view change resets filters, selection and open editors.
+            // Explicit jumps to history or a task still use switchView directly.
+            onView: next => { if (next !== view) switchView(next) },
             onList: (key, filter) => {
               listJump.current = true
               setQuery('')
@@ -10144,7 +10347,10 @@ window.__ModuleLoader__.load({
             hostNow: Date.parse(info?.nowUtc), pendingCosts: payload.pendingCosts, activityFilter,
             onFilter: value => { selectHistory(null); setTab('all'); setActivityFilter(value) },
             query, archive, selection: historySelection,
-            onQuery: value => { selectHistory(null); setQuery(value) },
+            onQuery: value => {
+              if (searchTerms(value).join(' ') !== searchTerms(query).join(' ')) selectHistory(null)
+              setQuery(value)
+            },
             onSelectHistory: selectHistory, onConfirmHistory: confirmHistory,
             historyAction: queueAction?.kind === 'history' ? queueAction.operation : '',
             onAskHistory: (event, operation) => openAction(event, 'history', '', { operation, selection: historySelection }),
@@ -10171,7 +10377,12 @@ window.__ModuleLoader__.load({
             currency,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
-            onTab: key => { selectHistory(null); setActivityFilter(''); setTab(key) },
+            onTab: key => {
+              if (key === tab && !activityFilter) return
+              selectHistory(null)
+              setActivityFilter('')
+              setTab(key)
+            },
             onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
             onToggleDetail: id => { setQueueAction(null); setExpandedId(expandedId === id ? '' : id) },
             onFlip: flip,

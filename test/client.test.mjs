@@ -323,7 +323,8 @@ async function mount(options = {}) {
     locale: { getLocale: () => options.locale ?? 'zh-CN' },
     effect: effect => { disposers.push(effect()); return () => {} },
     get: name => {
-      if (name === 'uiWorkspace') return { openSession: id => opened.push(id) }
+      if (name === 'uiWorkspace') return Object.hasOwn(options, 'uiWorkspace')
+        ? options.uiWorkspace : { openSession: id => opened.push(id) }
       /* The model catalog is read through the same service lookup the panel uses,
          so a test can hand over provider names exactly as a real Host does. */
       if (name === 'remote') return options.remote
@@ -530,7 +531,7 @@ test('a pending write invalidates the snapshot, including reads made before it s
   await page.act(() => finishRead(PAYLOAD))
   await page.reopen()
   assert.match(page.text(), /正在读取队列/)
-  await page.act(() => finishWrite({ ok: true }))
+  await page.act(() => finishWrite({ ok: true, result: { changed: ['schedule-1'], skipped: [] } }))
   assert.equal(reads, 3, 'the closed panel does not poll after its write completes')
   await page.act(() => finishRead(PAYLOAD))
   await page.reopen()
@@ -2195,11 +2196,75 @@ test('menus use the visible part of the host pane and ignore nested toggles', as
   assert.equal(picker.scrollTop, 42, 'expanding alert settings keeps the menu scroll position')
 })
 
+test('the menu animates from its anchor, allows reopening during exit and releases on cancellation', async () => {
+  const page = await mountList()
+  const { onToggle, onKeyDown, onBlur } = component(page, 'vq-row-menu').props
+  const motions = []
+  const animate = (frames, options) => {
+    const animation = { frames, ...options, cancel() { this.cancelled = true } }
+    motions.push(animation)
+    return animation
+  }
+  const pane = { animate, getClientRects: () => [{}], getBoundingClientRect: () => ({ top: 0, bottom: 600 }) }
+  const picker = { animate, style: {}, scrollHeight: 160, offsetHeight: 162, clientHeight: 160 }
+  let focused = 0
+  const summary = { focus() { focused++ } }
+  const menu = {
+    open: true, closest: () => pane, contains: () => false,
+    getBoundingClientRect: () => ({ top: 510, bottom: 540 }),
+    querySelector: key => key === 'summary' ? summary : picker,
+    toggleAttribute(key, enabled) { this[key] = enabled },
+    hasAttribute(key) { return this[key] },
+  }
+  window.innerHeight = 600
+  onToggle({ currentTarget: menu, target: menu })
+  assert.equal(motions[0].duration, 150)
+  assert.equal(motions[0].frames[0].translate, '0 4px')
+  onKeyDown({ key: 'Escape', currentTarget: menu })
+  assert.equal(focused, 1)
+  assert.equal(menu.open, true)
+  assert.equal(picker.inert, true)
+  assert.equal(motions[1].duration, 100)
+  const trigger = nodes(component(page, 'vq-row-menu')).find(n => n.type === 'summary')
+  trigger.props.onClick({ currentTarget: { parentElement: menu }, preventDefault() {} })
+  assert.ok(motions[1].cancelled)
+  assert.equal(motions[1].onfinish, null)
+  assert.equal(picker.inert, false)
+  assert.equal(menu.open, true)
+  onBlur({ currentTarget: menu })
+  motions.at(-1).oncancel()
+  assert.equal(menu.open, false)
+  assert.equal(picker.inert, false)
+})
+
+test('pause and resume only confirm a change to the requested task and never repeat a write', async () => {
+  for (const [action, reply, success] of [
+    ['pause', {}],
+    ['pause', { ok: false, result: { changed: ['schedule-1'] } }],
+    ['resume', { ok: true, result: { changed: ['schedule-2'], moved: [{ id: 'schedule-2', toLocal: '2026-11-20 01:00' }] } }],
+    ['resume', { ok: true, result: { changed: ['schedule-1'], skipped: [], moved: [] } }, true],
+  ]) {
+    const data = structuredClone(PAYLOAD)
+    if (action === 'resume') data.queue.items[0].status = 'paused'
+    const page = await mountList({ respond: call => call.url.endsWith('/' + action) ? reply : data })
+    await page.act(() => clickable(rowOf(page.tree, '写周报'), action === 'pause' ? '暂停' : '恢复'))
+    const toast = component(page, 'vq-toast')
+    assert.equal(toast.props['data-tone'], success ? 'ok' : 'error')
+    assert.match(textOf(toast), success ? /已恢复/ : /未能确认修改结果/)
+    const writes = page.calls.filter(c => c.method === 'POST')
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0].url.endsWith('/' + action))
+    assert.deepEqual(JSON.parse(writes[0].body).ids, ['schedule-1'])
+    assert.ok(page.calls.at(-1).url.endsWith('/state'))
+  }
+})
+
 test('row actions close the menu and return focus to its visible summary', async () => {
   const data = structuredClone(PAYLOAD)
   data.window.nowUtc = '2026-11-19T04:15:00Z'
   data.queue.items[0].scheduledAt = '2026-11-19T04:10:00Z'
-  const page = await mountList({ respond: call => call.url.endsWith('/pause') ? { result: { moved: [] } } : data })
+  const page = await mountList({ respond: call => call.url.endsWith('/pause')
+    ? { ok: true, result: { changed: ['schedule-1'], skipped: [] } } : data })
   let focused = 0
   const summary = { focus() { focused++ } }
   const menu = { open: true, querySelector: key => key === 'summary' ? summary : null }
@@ -2222,6 +2287,7 @@ test('row actions close the menu and return focus to its visible summary', async
   await choose('暂停')
   assert.equal(focused, 3)
   assert.equal(page.calls.filter(call => call.url.endsWith('/pause')).length, 1)
+  assert.match(textOf(component(page, 'vq-toast')), /已暂停/)
 })
 
 test('only one queue action opens at once and Escape restores focus without cancelling a task', async () => {
@@ -2304,8 +2370,34 @@ test('an unconfirmed identity directs the user to verify the target session', as
   assert.doesNotMatch(page.text(), /已更新执行身份/)
 })
 
+test('the retask editor keeps both draft values on incomplete or mismatched acknowledgements', async () => {
+  for (const reply of [
+    {},
+    { ok: true, result: { id: 'schedule-2', changed: true } },
+    { ok: true, result: { id: 'schedule-1' } },
+    { ok: false, result: { id: 'schedule-1', changed: false } },
+  ]) {
+    const page = await mountList({ respond: call => call.url.endsWith('/retask') ? reply : PAYLOAD })
+    const click = label => page.act(() => clickable(rowOf(page.tree, '写周报'), label))
+    await click('详情')
+    await click('改模型／权限')
+    const field = label => byAria(component(page, 'vq-retask'), label).props
+    await page.act(() => field('模型').onChange({ target: { value: 'workbuddy/hy4std' } }))
+    await page.act(() => field('权限').onChange({ target: { value: 'workspace-write' } }))
+    await click('保存')
+    const toast = component(page, 'vq-toast')
+    assert.equal(toast.props['data-tone'], 'error')
+    assert.match(textOf(toast), /请先核对目标会话中的模型和权限/)
+    assert.equal(field('模型').value, 'workbuddy/hy4std')
+    assert.equal(field('权限').value, 'workspace-write')
+    assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+    assert.ok(page.calls.at(-1).url.endsWith('/state'))
+  }
+})
+
 test('the retask editor saves model and permission', async () => {
-  const page = await mountList()
+  const page = await mountList({ respond: call => call.url.endsWith('/retask')
+    ? { ok: true, result: { id: 'schedule-1', changed: true } } : PAYLOAD })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
 
@@ -2323,6 +2415,8 @@ test('the retask editor saves model and permission', async () => {
   const sent = page.calls.find(call => call.url.endsWith('/retask'))
   assert.ok(sent, 'saving posts to /retask')
   assert.deepEqual(JSON.parse(sent.body), { id: 'schedule-1', model: 'workbuddy/hy4std', permission: '' })
+  assert.match(textOf(component(page, 'vq-toast')), /已更新执行身份/)
+  assert.equal(component(page, 'vq-retask'), undefined)
 })
 
 test('the pin pickers group models by provider and name permissions in Chinese', async () => {
@@ -2543,6 +2637,24 @@ test('the session button hands the host the bare session id', async () => {
   assert.deepEqual(page.opened, ['session-abc'])
 })
 
+test('opening a session reports missing host support, throws and rejected promises in the panel language', async () => {
+  for (const [locale, uiWorkspace, message] of [
+    ['zh-CN', undefined, /当前宿主不支持直接打开会话/],
+    ['en-US', {}, /cannot open sessions directly/],
+    ['zh-CN', { openSession() { throw new Error('private host path') } }, /打开会话失败/],
+    ['en-US', { openSession: async () => { throw new Error('private host path') } }, /Could not open the session/],
+    ['zh-CN', { openSession: async () => false }, /打开会话失败/],
+  ]) {
+    const page = await mount({ locale, uiWorkspace, respond: () => timelinePayload() })
+    await page.act(() => clickable(track(page), locale === 'zh-CN' ? '打开会话' : 'Open session'))
+    const toast = component(page, 'vq-toast')
+    assert.equal(toast.props['data-tone'], 'error')
+    assert.match(textOf(toast), message)
+    assert.doesNotMatch(page.text(), /private host path/)
+    assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  }
+})
+
 function assertPalette(page, selected, locale = 'zh') {
   const labels = locale === 'en'
     ? { island: 'Island', aurora: 'Aurora', sunset: 'Sunset' }
@@ -2644,7 +2756,8 @@ test('workspace and identity keep their values across all three palettes in both
   }
   const requests = page.calls.length
   for (const [value, name] of [['island', '海岛'], ['aurora', '极光'], ['sunset', '晚霞']]) {
-    await page.act(() => clickable(page.tree, name))
+    // The summary also displays the selected palette's name.
+    await page.act(() => clickable(component(page, 'vq-palettes'), name))
     for (const theme of ['dark', 'light']) {
       if (page.tree.props['data-theme'] !== theme) {
         await page.act(() => byAria(page.tree, theme === 'dark' ? '切换到深色主题' : '切换到浅色主题').props.onClick({}))
@@ -3809,7 +3922,8 @@ test('a browser-only default survives a reload, can be overridden once and never
 test('the identity editor reads and clears a saved thinking level without moving a task', async () => {
   const state = thinkingPanel()
   Object.assign(state.queue.items[0], { model: state.choices.defaultModel, reasoningEffort: 'max', updatedAt: 'original-v1' })
-  const page = await mountList({ respond: () => structuredClone(state) })
+  const page = await mountList({ respond: call => call.url.endsWith('/retask')
+    ? { ok: true, result: { id: 'schedule-1', changed: true } } : structuredClone(state) })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   assert.match(textOf(rowOf(page.tree, '写周报')), /思考模式 最高/)
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
@@ -4265,6 +4379,24 @@ test('an empty timeline keeps the next estimate in the add dialog without creati
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
 })
 
+test('an archived-only timeline points to archived tasks and still distinguishes a search with no hits', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.queue.items.shift()
+  const page = await mountList({ respond: () => structuredClone(data) })
+  for (const label of ['历史', '多选', '全选可选项', '归档', '确认归档', '时间线']) {
+    await page.act(() => clickable(page.tree, label))
+  }
+  assert.match(textOf(track(page)), /历史记录已归档/)
+  assert.doesNotMatch(textOf(track(page)), /加入第一个任务|跑测试/)
+  await searchTasks(page, '跑测试')
+  assert.match(textOf(track(page)), /没有匹配的任务/)
+  await page.act(() => clickable(track(page), '清除搜索'))
+  assert.match(textOf(track(page)), /历史记录已归档/)
+  await page.act(() => clickable(page.tree, '已归档'))
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
 test('the inspector opens from a review and returns to the timeline in both locales', async () => {
   for (const [locale, review, reason, back] of [
     ['zh-CN', '查看原因', /未收到投递回执/, '返回时间线'],
@@ -4283,6 +4415,16 @@ test('the inspector opens from a review and returns to the timeline in both loca
   }
 })
 
+test('reselecting the active timeline preserves the inspected task and the task remains toggleable', async () => {
+  const page = await mount()
+  const select = () => page.act(() => clickable(track(page), '写周报'))
+  await select()
+  await page.act(() => clickable(component(page, 'vq-views'), '时间线'))
+  assert.match(textOf(inspect(page)), /整理本周进展/)
+  await select()
+  assert.equal(sidebar(page), undefined)
+})
+
 test('selecting a task twice or pressing Escape closes its details', async () => {
   const page = await mount()
   const select = () => page.act(() => clickable(track(page), '写周报'))
@@ -4294,6 +4436,36 @@ test('selecting a task twice or pressing Escape closes its details', async () =>
   await page.act(() => inspect(page).props.onKeyDown({ key: 'Escape' }))
   assert.equal(sidebar(page), undefined)
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('timeline details stay inert until exit finishes or a motion setting cancels it', async () => {
+  const effects = []
+  const animate = (frames, options) => {
+    const animation = { ...options, frames, cancel() {} }
+    effects.push(animation)
+    return animation
+  }
+  const pane = { animate, getClientRects: () => [{}] }
+  const side = { animate, querySelector: () => null }
+  const queue = { closest: () => pane, querySelector: () => side }
+  const page = await mount({ panel(tree) {
+    const layout = nodes(tree).find(n => n.props.className === 'vq-layout')
+    if (layout) layout.props.ref.current = queue
+    return null
+  } })
+  for (const end of ['onfinish', 'oncancel']) {
+    await page.act(() => clickable(track(page), '写周报'))
+    assert.equal(sidebar(page).props['aria-hidden'], undefined)
+    await page.act(() => inspect(page).props.onKeyDown({ key: 'Escape' }))
+    const exit = effects.at(-1)
+    assert.equal(exit.id, 'vq-inspect-exit')
+    assert.equal(exit.duration, 160)
+    assert.equal(side.inert, true)
+    assert.equal(sidebar(page).props['aria-hidden'], true)
+    assert.match(textOf(inspect(page)), /整理本周进展/)
+    await page.act(() => exit[end]())
+    assert.equal(sidebar(page), undefined)
+  }
 })
 
 test('one diagnostic summary opens per task and Escape closes only the active disclosure', async () => {
@@ -4324,6 +4496,15 @@ test('one diagnostic summary opens per task and Escape closes only the active di
   assert.equal(component(page, 'vq-diagnostic'), undefined)
   assert.deepEqual(restored, ['focus', 'nearest'])
   assert.match(row().props.className, /is-open/)
+  const currentTarget = { querySelector: selector => selector === '.vq-task' ? { focus() { restored.push('title') } } : null }
+  for (const detail of [{ nativeEvent: { isComposing: true } }, { keyCode: 229 }, { defaultPrevented: true },
+    { target: { closest: () => ({}) } }]) {
+    await page.act(() => row().props.onKeyDown({ key: 'Escape', currentTarget, ...detail }))
+    assert.match(row().props.className, /is-open/)
+  }
+  await page.act(() => row().props.onKeyDown({ key: 'Escape', currentTarget }))
+  assert.doesNotMatch(row().props.className, /is-open/)
+  assert.deepEqual(restored, ['focus', 'nearest', 'title'])
   assert.equal(page.calls.some(c => c.method === 'POST'), false)
 })
 
@@ -4748,6 +4929,143 @@ test('task search reveals folded history, matches content and workspaces, and fo
   assert.doesNotMatch(JSON.stringify([...page.storage]), /delta|全部测试/i)
 })
 
+const searchTasks = (page, value) => page.act(() =>
+  byAria(page.tree, '搜索任务').props.onChange({ target: { value } }))
+
+test('task search keyboard navigation follows displayed titles without activating tasks or intercepting editors', async () => {
+  const page = await mount()
+  for (const view of ['vq-layout', 'vq-card vq-queue']) {
+    if (view !== 'vq-layout') await page.act(() => clickable(page.tree, '任务列表'))
+    const keyDown = component(page, view).props.onKeyDown
+    let focused
+    const entry = selector => ({ matches: value => value.includes(selector), focus() { focused = this } })
+    const input = entry('.vq-find input')
+    const field = entry('textarea')
+    const task = () => entry(view === 'vq-layout' ? '.vq-line-title' : '.vq-task')
+    const tasks = [task(), task()]
+    const currentTarget = { querySelector: selector => selector === '.vq-find input' ? input : tasks[0], querySelectorAll: () => tasks }
+    const press = (target, key, expected, modifiers = {}) => {
+      focused = null
+      let prevented = false, stopped = false
+      keyDown({ key, target, currentTarget, preventDefault() { prevented = true }, stopPropagation() { stopped = true }, ...modifiers })
+      assert.equal(focused, expected)
+      assert.equal(prevented, Boolean(expected))
+      assert.equal(stopped, Boolean(expected))
+    }
+    for (const modifier of [{ isComposing: true }, { nativeEvent: { isComposing: true } }, { keyCode: 229 },
+      { defaultPrevented: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
+      press(input, 'Enter', null, modifier)
+      press(tasks[0], 'ArrowDown', null, modifier)
+    }
+    press(field, 'ArrowUp', null)
+    press(input, 'ArrowUp', null)
+    press(input, 'Enter', tasks[0])
+    press(input, 'ArrowDown', tasks[0])
+    press(tasks[0], 'Enter', null)
+    press(tasks[0], 'ArrowDown', tasks[1])
+    press(tasks[1], 'ArrowDown', null)
+    press(tasks[1], 'ArrowUp', tasks[0])
+    press(tasks[0], 'ArrowUp', input)
+    tasks.length = 0
+    press(input, 'Enter', null)
+    assert.equal(page.calls.some(call => call.method === 'POST'), false)
+  }
+})
+
+test('equivalent search terms keep selection and details until the scope changes', async () => {
+  const data = historySnapshot()
+  data.queue.items[1].workspaceTitle = 'Project Delta'
+  const page = await mountList({ respond: () => structuredClone(data) })
+  await page.act(() => clickable(page.tree, '历史'))
+  await searchTasks(page, 'project delta')
+  await page.act(() => clickable(page.tree, '多选'))
+  await page.act(() => clickable(page.tree, '全选可选项'))
+  const title = () => nodes(rowOf(page.tree, '跑测试')).find(n => n.props.className === 'vq-task')
+  await page.act(() => title().props.onClick())
+  await searchTasks(page, '  Delta   PROJECT   delta ')
+  assert.equal(byAria(page.tree, '搜索任务').props.value, '  Delta   PROJECT   delta ')
+  assert.equal(title().props['aria-expanded'], true)
+  assert.equal(byAria(page.tree, '选择记录 · 跑测试').props.checked, true)
+  await searchTasks(page, '跑测试')
+  assert.equal(title().props['aria-expanded'], false)
+  assert.equal(component(page, 'vq-select-record'), undefined)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('task search requires every keyword on one task across its fields and identifiers', async () => {
+  const data = structuredClone(PAYLOAD)
+  Object.assign(data.queue.items[0], { id: 'schedule-123456', workspaceTitle: 'Project Delta' })
+  const page = await mount({ respond: () => structuredClone(data) })
+  await searchTasks(page, '  写周报   进展  DELTA Work DeepSeek/DeepSeek-Reasoner  SCHEDULE-123456 ')
+  assert.match(textOf(track(page)), /写周报/)
+  assert.doesNotMatch(textOf(track(page)), /跑测试/)
+  await searchTasks(page, 'delta 全部测试')
+  const empty = component(page, 'vq-empty')
+  assert.match(textOf(empty), /没有匹配的任务/)
+  await page.act(() => clickable(empty, '清除搜索'))
+  assert.equal(byAria(page.tree, '搜索任务').props.value, '')
+  assert.match(textOf(track(page)), /写周报/)
+  await page.act(() => clickable(page.tree, '任务列表'))
+  await searchTasks(page, '#3456')
+  assert.match(textOf(rowOf(page.tree, '写周报')), /#3456/)
+  assert.doesNotMatch(page.text(), /跑测试/)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('task search marks literal title matches in both views without interpreting HTML', async () => {
+  const data = structuredClone(PAYLOAD)
+  const title = '检查 <img> 和 A+B 的输出'
+  data.queue.items[0].title = '【谷价】' + title
+  const page = await mount({ respond: () => structuredClone(data) })
+  await searchTasks(page, 'a+b <IMG> 进展')
+  const checkTitle = node => {
+    assert.equal(flat(node).filter(entry => typeof entry === 'string').join(''), title)
+    assert.deepEqual(nodes(node).filter(n => n.type === 'mark').map(textOf), ['<img>', 'A+B'])
+    assert.equal(nodes(node).some(n => n.type === 'img' || n.props.dangerouslySetInnerHTML), false)
+  }
+  checkTitle(nodes(component(page, 'vq-line-title')).find(n => n.type === 'strong'))
+  await page.act(() => clickable(page.tree, '任务列表'))
+  checkTitle(component(page, 'vq-tname'))
+  await searchTasks(page, '')
+  assert.equal(nodes(component(page, 'vq-tname')).some(n => n.type === 'mark'), false)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('task search merges overlapping marks without shifting Unicode title boundaries', async () => {
+  const data = structuredClone(PAYLOAD)
+  data.queue.items[0].title = 'İstanbul 🌙 ababa'
+  const page = await mountList({ respond: () => data })
+  await searchTasks(page, '🌙 aba STAN')
+  const title = component(page, 'vq-tname')
+  assert.deepEqual(nodes(title).filter(n => n.type === 'mark').map(textOf), ['stan', '🌙', 'ababa'])
+  assert.equal(flat(title).filter(item => typeof item === 'string').join(''), data.queue.items[0].title)
+})
+
+test('task search respects the archive and clearing an empty result stays in that tab', async () => {
+  const page = await mountList({ respond: () => historySnapshot() })
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  await click('多选')
+  await click('全选可选项')
+  await click('归档')
+  await click('确认归档')
+  await click('全部')
+  await searchTasks(page, '跑测试 全部测试')
+  assert.match(textOf(component(page, 'vq-empty')), /没有匹配的任务/)
+  await click('已归档')
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.doesNotMatch(page.text(), /failed/)
+  await searchTasks(page, '写周报')
+  const empty = component(page, 'vq-empty')
+  assert.match(textOf(empty), /没有匹配的任务/)
+  await page.act(() => clickable(empty, '清除搜索'))
+  assert.equal(byAria(page.tree, '搜索任务').props.value, '')
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.ok(rowOf(page.tree, 'failed'))
+  assert.doesNotMatch(page.text(), /写周报/)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
 function historySnapshot() {
   const data = structuredClone(PAYLOAD)
   const item = data.queue.items[1]
@@ -4760,6 +5078,50 @@ function historySnapshot() {
   }
   return data
 }
+
+test('reselecting the active list preserves its history filter, selection and expanded task', async () => {
+  const page = await mountList({ respond: () => historySnapshot() })
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  await click('多选')
+  await click('全选可选项')
+  await click('任务列表')
+  assert.doesNotMatch(page.text(), /写周报/)
+  assert.match(page.text(), /已选 2 项/)
+  for (const name of ['跑测试', 'failed']) {
+    assert.equal(byAria(page.tree, '选择记录 · ' + name).props.checked, true)
+  }
+  const oldRow = () => rowOf(page.tree, '跑测试')
+  await page.act(() => nodes(oldRow()).find(n => n.props.className === 'vq-task').props.onClick())
+  assert.match(oldRow().props.className, /is-open/)
+  await page.act(() => oldRow().props.onKeyDown({ key: 'Escape' }))
+  assert.doesNotMatch(oldRow().props.className, /is-open/)
+  assert.match(page.text(), /已选 2 项/)
+  await click('时间线')
+  await click('任务列表')
+  const task = () => nodes(rowOf(page.tree, '写周报')).find(n => n.props.className === 'vq-task')
+  await page.act(() => task().props.onClick())
+  await click('任务列表')
+  assert.equal(task().props['aria-expanded'], true)
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+})
+
+test('reselecting the history tab preserves selected and expanded records', async () => {
+  const page = await mountList({ respond: () => historySnapshot() })
+  const history = () => page.act(() => clickable(component(page, 'vq-tabs'), '历史'))
+  await history()
+  await page.act(() => clickable(page.tree, '多选'))
+  await page.act(() => clickable(page.tree, '全选可选项'))
+  const task = () => nodes(rowOf(page.tree, '跑测试')).find(n => n.props.className === 'vq-task')
+  await page.act(() => task().props.onClick())
+  await history()
+  assert.equal(task().props['aria-expanded'], true)
+  assert.match(page.text(), /已选 2 项/)
+  for (const name of ['跑测试', 'failed']) {
+    assert.equal(byAria(page.tree, '选择记录 · ' + name).props.checked, true)
+  }
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
 
 test('history archive is local, reversible and never conceals running or unverified sessions', async () => {
   const data = historySnapshot()

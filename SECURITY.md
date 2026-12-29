@@ -55,6 +55,9 @@ maintainer a reasonable window to ship a fix before publishing details.
 - The sidebar panel talks to the Host over same-origin, loopback-only endpoints under
   `/api/valley-queue/*`. Requests from a remote address or marked cross-site are rejected
   with `403`.
+- If the panel cannot confirm a change to a task's model or permissions,
+  check the target session's actual settings before retrying. The editor
+  retains the requested values for review.
 - The plugin holds no credentials and makes no outbound network calls of its own. Selecting
   **Report a bug** opens GitHub in your browser. The link contains a form name and plugin
   version. The panel does not attach logs, workspace paths, prompts or session data. Anything
