@@ -6,6 +6,7 @@ Fixes land on `main`. Use the latest release available for your DSH version.
 
 | Version | Supported |
 | --- | --- |
+| 1.1.x | Yes |
 | 1.0.x | Yes |
 | 0.15.x | Yes |
 | 0.14.x | Yes |

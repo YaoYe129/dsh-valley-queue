@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.2'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.0'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -1297,9 +1297,15 @@ window.__ModuleLoader__.load({
 .vq-page[data-theme="light"][data-palette="island"]{--scene-sky:#d6ecff}
 .vq-page[data-theme="light"][data-palette="aurora"]{--scene-sky:#d7e5fd}
 .vq-page[data-theme="light"][data-palette="sunset"]{--scene-sky:#f0ebff}
-.vq-hero{display:grid;grid-template-columns:1fr 1fr 1.1fr;grid-column:1/-1;order:1;
+.vq-fold{display:grid;grid-template-rows:1fr;grid-column:1/-1;min-width:0}
+.vq-fold[hidden]{display:none}
+.vq-fold[data-closing]{grid-template-rows:0fr;opacity:0}
+.vq-fold-body{display:flow-root;min-width:0;min-height:0}
+.vq-fold:is([data-folding],[data-closing])>.vq-fold-body{overflow:clip}
+.vq-window>.vq-fold{order:1}
+.vq-hero{display:grid;grid-template-columns:1fr 1fr 1.1fr;margin-top:var(--card-gap);
   --stat-ink:color-mix(in srgb,var(--ink) 45%,var(--ink-2));padding:14px 0;background:var(--panel);border:1px solid var(--line);
-  border-radius:var(--r-card);animation:vqRowIn .24s var(--ease)}
+  border-radius:var(--r-card)}
 .vq-overview [hidden]{display:none}
 .vq-stat{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0;padding:0 clamp(13px,2.5cqw,27px);
   font-size:12px;line-height:1.5;color:var(--stat-ink);overflow-wrap:anywhere}
@@ -1325,7 +1331,7 @@ window.__ModuleLoader__.load({
 @keyframes vqFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 .vq-budget-head .vq-btn[aria-expanded="true"]{background:var(--selected);color:var(--link)}
 .vq-amount{display:grid;gap:5px;flex:0 1 170px;min-width:0}
-.vq-budget-edit{margin-top:clamp(10px,1.05cqw,16px)}
+.vq-editor.vq-budget-edit{margin-top:clamp(10px,1.05cqw,16px);animation:none}
 
 /* Price schedule and recent spend */
 .vq-price-changes{background:color-mix(in srgb,var(--link) 5%,var(--panel));padding:4px 13px;border:1px solid var(--line);border-radius:12px}
@@ -1345,7 +1351,7 @@ window.__ModuleLoader__.load({
 .vq-warning{color:var(--amber);flex:1}
 .vq-hero-date{margin-left:auto;color:var(--ink-3);font-weight:400}
 .vq-charts,.vq-overview{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(305px,1fr);gap:clamp(10px,1.05cqw,16px)}
-.vq-insights:not([hidden]) .vq-charts,.vq-dates[open] > div{animation:vqRowIn .3s var(--ease)}
+.vq-dates[open] > div{animation:vqRowIn .3s var(--ease)}
 .vq-chart{display:flex;flex-direction:column;min-width:0;padding:16px clamp(14px,2cqw,22px) 14px;
   border:1px solid var(--line);border-radius:var(--r-card);color:var(--ink-2);
   background:linear-gradient(130deg,color-mix(in srgb,var(--vq-b) 4%,transparent),transparent 65%),var(--panel)}
@@ -1511,7 +1517,6 @@ window.__ModuleLoader__.load({
   transition:opacity .19s,transform .24s var(--ease);
   background:linear-gradient(180deg,var(--vq-a),var(--vq-b) 30%,var(--vq-c) 60%,var(--vq-d) 88%,var(--vq-e))}
 .vq-tbody .vq-trow.is-open::before{transform:none;opacity:1}
-.vq-detail{animation:vqRowIn .25s var(--ease)}
 @keyframes vqRowIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
 .vq-task{display:flex;align-items:center;gap:9px;min-width:0;border:0;padding:4px 0;min-height:33px;text-align:left;
   background:transparent;color:var(--ink);font:inherit;cursor:pointer}
@@ -1519,7 +1524,7 @@ window.__ModuleLoader__.load({
 .vq-task[aria-expanded="true"] .vq-chev{transform:rotate(90deg);color:var(--link)}
 .vq-task:hover{color:var(--link)}
 .vq-tname,.vq-tid{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vq-task[aria-expanded="true"] .vq-tname{white-space:normal;overflow-wrap:anywhere;text-wrap:balance;line-height:1.55}
+.vq-trow.is-open .vq-tname{white-space:normal;overflow-wrap:anywhere;text-wrap:balance;line-height:1.55}
 .vq-compact-cost{display:none}
 .vq-tname{font-size:14px;font-weight:550}
 .vq-tid{color:var(--ink-3);font-size:11px;flex:none;max-width:24%}
@@ -1696,15 +1701,13 @@ window.__ModuleLoader__.load({
 
 /* ---- dialog (§4.5) ---- */
 .vq-overlay{position:fixed;inset:0;z-index:50;background:var(--veil);backdrop-filter:blur(6px);
-  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px;
-  animation:vqFade .19s var(--ease)}
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:16px}
+.vq-overlay[inert]{pointer-events:none}
 @keyframes vqFade{from{opacity:0}to{opacity:1}}
 .vq-dialog{--pad:22px;--field-focus:color-mix(in srgb,var(--link) 50%,var(--vq-a));
   width:100%;max-width:552px;max-height:100%;display:flex;flex-direction:column;overflow:hidden;
-  background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:0 1px 4px #0002,var(--shadow-pop);
-  animation:vqPop .26s var(--ease)}
+  background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:0 1px 4px #0002,var(--shadow-pop)}
 .vq-dialog-main{display:contents}
-@keyframes vqPop{from{opacity:0;transform:translateY(14px) scale(.976)}to{opacity:1;transform:none}}
 .vq-dialog-head{position:relative;isolation:isolate;overflow:hidden;flex:none;padding:18px var(--pad) 19px;
   border-bottom:1px solid var(--line)}
 .vq-dialog-head:has(>.vq-scene)::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
@@ -2214,7 +2217,8 @@ window.__ModuleLoader__.load({
 .vq-page .vq-topbar+.vq-msg,.vq-topbar+.vq-sync-error{margin:0 0 14px}
 
 /* Keep scenery below the controls even when a translated heading needs an extra line. */
-.vq-overview{--inset:clamp(16px,2.25cqw,30px);--card-top:clamp(16px,1.55cqw,22px);
+.vq-overview{--card-gap:clamp(10px,1.05cqw,16px);row-gap:0;
+  --inset:clamp(16px,2.25cqw,30px);--card-top:clamp(16px,1.55cqw,22px);
   --figure:clamp(19px,1.96cqw,28px);--height:clamp(144px,14cqw,200px)}
 .vq-window{display:contents}
 .vq-grid .vq-scene{--art:clamp(42px,3.8cqw,54px);--moon-x:76%}
@@ -2251,7 +2255,7 @@ window.__ModuleLoader__.load({
 .vq-day-title,.vq-balance strong,.vq-spent strong{display:block;color:var(--ink);font-size:var(--figure);
   font-weight:650;line-height:1.3;letter-spacing:-.012em}
 .vq-day-title{display:inline-flex;align-items:center;gap:.22em;min-width:0;text-wrap:balance}
-.vq-day-title svg{width:.52em;height:.52em;flex:none;color:var(--ink-3)}
+.vq-day-title svg{width:.52em;height:.52em;flex:none;color:var(--ink-3);transition:transform .18s var(--ease)}
 .vq-window-toggle:hover .vq-day-title,.vq-appearance>summary:hover,.vq-balance:hover>span,.vq-manage>summary:hover,
 .vq-usage-toggle:hover .vq-spent strong{color:var(--link)}
 .vq-wallet{--wallet-bottom:14px;display:grid;isolation:isolate;min-width:0;min-height:var(--height);border-radius:var(--r-card);
@@ -2441,11 +2445,11 @@ window.__ModuleLoader__.load({
 @container vqviews (max-width:750px){
   .vq-find{order:3;flex:1 1 100%;margin:0 0 8px}
 }
-.vq-views{gap:24px}
+.vq-views{position:relative;gap:24px}
 .vq-views button{position:relative;cursor:pointer;appearance:none;background:none;font:inherit;font-size:var(--title);font-weight:500;
   line-height:34px;color:var(--ink-3);border:0;padding:0 0 var(--tab-space,12px);transition:color .16s}
 .vq-views button[aria-pressed="true"]{color:var(--ink);font-weight:700}
-.vq-views button[aria-pressed="true"]::after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:var(--accent);border-radius:3px}
+.vq-view-line{position:absolute;bottom:-1px;height:3px;background:var(--accent);border-radius:3px;transform-origin:left;pointer-events:none}
 .vq-views button:hover{color:var(--link)}
 .vq-layout .vq-link,.vq-viewbar .vq-link,.vq-queue .vq-row-actions>.vq-link{
   min-height:2em;height:auto;font-size:var(--unit);padding:.16em .32em;gap:.4em;color:var(--link);font-weight:500}
@@ -2526,7 +2530,7 @@ window.__ModuleLoader__.load({
 .vq-verify .vq-btn:disabled{opacity:1;color:var(--ink-3);background:color-mix(in srgb,var(--ink) 9%,var(--bg));box-shadow:none}
 .vq-inspector .vq-diag-trigger,.vq-inspect-more>summary{font-size:.94em;justify-content:flex-start;gap:.5em;padding:.4em 0;height:auto}
 .vq-diag-trigger[aria-expanded="true"] svg,.vq-inspect-more[open] summary svg{transform:rotate(90deg)}
-.vq-inspector .vq-detail{padding:0;margin-top:1em}
+.vq-inspector .vq-detail{padding:0;margin-top:1em;animation:none}
 .vq-inspector .vq-detail-prompt{font-size:max(13px,.92em)}
 .vq-inspector .vq-meta-grid{grid-template-columns:1fr;gap:9px}
 .vq-inspector .vq-meta-item{font-size:max(12px,.85em)}
@@ -2634,7 +2638,7 @@ window.__ModuleLoader__.load({
   .vq-layout .vq-inspector{border-left:0;border-top:1px solid var(--rule);padding:var(--gap) 0 0}
   .vq-inspector>section{position:relative;top:auto}
   .vq-overview{grid-template-columns:minmax(0,1fr);--height:128px;--figure:20px;--card-top:14px}
-  .vq-wallet{--wallet-bottom:10px;min-height:112px;grid-template-rows:auto minmax(36px,1fr) auto}
+  .vq-wallet{--wallet-bottom:10px;margin-top:var(--card-gap);min-height:112px;grid-template-rows:auto minmax(36px,1fr) auto}
   .vq-verify .vq-btn{max-width:360px}
   .vq-queue .vq-row-actions{justify-content:flex-end}
   .vq-window .vq-hero{grid-template-columns:1fr 1fr;gap:12px 0}
@@ -2745,13 +2749,18 @@ window.__ModuleLoader__.load({
 .vq-trow[data-session-detail]>.vq-k-status{grid-area:status;min-width:0}
 .vq-trow[data-session-detail]>.vq-cell.vq-k-cost{grid-area:cost;display:block;font-weight:600;color:var(--ink)}
 .vq-trow[data-session-detail]>.vq-row-actions{grid-area:actions;justify-self:end;gap:.65em}
-.vq-trow[data-session-detail]>.vq-detail{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:0 8px 0 1.73em}
-.vq-trow[data-session-detail]>.vq-detail>*{flex:1 1 100%;min-width:0;margin:0}
-.vq-trow[data-session-detail]>.vq-detail>.vq-receipt-note{flex:1 1 220px;color:var(--ink-3)}
-.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions{flex:0 1 auto;margin-left:auto;justify-content:flex-end}
-.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions .vq-btn{gap:4px;padding-inline:5px;font-size:12px}
-.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions svg{transition:transform .2s var(--ease)}
-.vq-trow[data-session-detail]>.vq-detail>.vq-detail-actions [aria-expanded="true"] svg{transform:rotate(90deg)}
+.vq-trow[data-session-detail] .vq-detail{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:0 8px 0 1.73em}
+.vq-trow[data-session-detail] .vq-detail>*{flex:1 1 100%;min-width:0;margin:0}
+.vq-trow[data-session-detail] .vq-detail>.vq-receipt-note{flex:1 1 220px;color:var(--ink-3)}
+.vq-trow[data-session-detail] .vq-detail>.vq-detail-actions{flex:0 1 auto;margin-left:auto;justify-content:flex-end}
+.vq-trow[data-session-detail] .vq-detail>.vq-detail-actions .vq-btn{gap:4px;padding-inline:5px;font-size:12px}
+.vq-trow[data-session-detail] .vq-detail>.vq-detail-actions svg{transition:transform .2s var(--ease)}
+.vq-trow[data-session-detail] .vq-detail>.vq-detail-actions [aria-expanded="true"] svg{transform:rotate(90deg)}
+@container vqapp (min-width:761px){
+  .vq-queue .vq-trow.is-open:not(:has(>.vq-confirm)){row-gap:0}
+  .vq-trow .vq-fold-body>.vq-detail{margin-top:10px}
+  .vq-trow[data-session-detail] .vq-fold-body>.vq-detail{margin-top:5px}
+}
 .vq-session-facts{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(180px,1fr);
   gap:8px clamp(18px,3cqw,48px);border-block:1px solid var(--line);padding:13px 0;line-height:1.55}
 .vq-session-facts dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;align-content:start;margin:0}
@@ -2762,7 +2771,7 @@ window.__ModuleLoader__.load({
 @container vqapp (max-width:760px){
   .vq-queue .vq-trow[data-session-detail]{grid-template-columns:auto auto minmax(0,1fr);
     grid-template-areas:"task task task" "status cost actions";gap:4px 12px}
-  .vq-trow[data-session-detail]>.vq-detail{padding:0 3px}
+  .vq-trow[data-session-detail] .vq-detail{padding:0 3px}
 }
 @container vqapp (max-width:620px){
   .vq-session-facts{grid-template-columns:minmax(0,1fr);gap:7px}
@@ -2771,7 +2780,7 @@ window.__ModuleLoader__.load({
 @container vqapp (max-width:375px){
   .vq-queue .vq-trow[data-session-detail]{grid-template-columns:minmax(0,1fr) auto;
     grid-template-areas:"task task" "status actions" "cost actions";padding:10px 12px;gap:3px 6px}
-  .vq-trow[data-session-detail]>.vq-detail{padding:6px 0 0;gap:7px}
+  .vq-trow[data-session-detail] .vq-detail{padding:6px 0 0;gap:7px}
   .vq-session-facts dl{grid-template-columns:fit-content(40%) minmax(0,1fr);overflow-wrap:anywhere}
 }
 @container vqapp (max-width:300px){
@@ -2826,20 +2835,18 @@ window.__ModuleLoader__.load({
     }
   }
 }
-/* Mount the inspector once. Changing the selection only replaces its contents. */
 @media (prefers-reduced-motion:no-preference){
-  .vq-line[data-selected="true"][data-kind="review"]::before{animation:vqSelect .18s var(--ease)}
-  .vq-inspector:has(.vq-review-card){animation:vqInspect .21s .04s var(--ease) backwards}
-  .vq-inspector .vq-review-card{animation:vqReason .19s .13s var(--ease) backwards}
+  .vq-page[data-motion=full] .vq-line[data-selected="true"][data-kind="review"]::before{animation:vqSelect .18s var(--ease)}
   @keyframes vqSelect{from{opacity:0;clip-path:inset(0 95% 0 0)}to{opacity:1;clip-path:inset(0)}}
-  @keyframes vqInspect{from{opacity:0;translate:var(--vq-enter,10px 0)}to{opacity:1;translate:0 0}}
-  @keyframes vqReason{from{opacity:.4;translate:0 3px}to{opacity:1;translate:0 0}}
   @container vqapp (max-width:760px){.vq-inspector{--vq-enter:0 8px}}
 }
-.vq-page[data-motion=simple] :is(.vq-sweep,.vq-running,.vq-dialog-head .vq-land,.vq-range-tag b,.vq-sb),
-.vq-page[data-motion=simple] .vq-detail{animation:none!important}
-.vq-page[data-motion=simple] *{transition-duration:.1s!important;animation-duration:.13s!important}
-.vq-page[data-motion=simple] .vq-spin{animation-duration:.8s!important}
+.vq-page[data-motion=simple] *,.vq-page[data-motion=simple] *::before,.vq-page[data-motion=simple] *::after{
+  transition:none!important;animation:none!important;scroll-behavior:auto!important}
+@media (prefers-reduced-motion:no-preference){
+  .vq-page[data-motion=simple] :is(.vq-confirm,.vq-picker,.vq-toast[data-show=true],.vq-ws-new,.vq-pin-fields,.vq-editor:not(.vq-budget-edit)){
+    animation:vqFade 80ms ease-out!important}
+}
+.vq-page[data-motion=simple] .vq-choice .vq-select::picker(select){animation:none!important}
 .vq-page[data-motion=off],.vq-page[data-motion=off] *,.vq-page[data-motion=off] *::before,.vq-page[data-motion=off] *::after{
   transition:none!important;animation:none!important;scroll-behavior:auto!important}
 .vq-page[data-motion=off] .vq-choice .vq-select::picker(select){animation:none!important}
@@ -2859,7 +2866,7 @@ window.__ModuleLoader__.load({
   .vq-appearance .vq-swatch,.vq-palette span{forced-color-adjust:none;outline:1px solid ButtonText}
   .vq-btn--primary{border:1px solid ButtonText}
   .vq-dot{outline:1px solid CanvasText;outline-offset:-1px}
-  .vq-views button[aria-pressed="true"]::after{border-bottom:3px solid Highlight}
+  .vq-view-line{border-bottom:3px solid Highlight}
   .vq-tab[aria-selected="true"]:not(:focus-visible),.vq-state[aria-pressed="true"]:not(:focus-visible),
   .vq-appearance button[aria-pressed="true"]:not(:focus-visible),.vq-line[data-selected="true"]::before{
     outline:1px solid Highlight;outline-offset:-2px}
@@ -6039,6 +6046,89 @@ window.__ModuleLoader__.load({
       return start && end && msOfDay(start) === 0 && clockMs(end) - clockMs(start) === DAY_MS
     }
 
+    // The inner flow root includes the panel's spacing. A fractional track follows
+    // its natural height even when a chart arrives or text wraps mid-transition.
+    function useFold(open, value = true) {
+      const ref = useRef(null)
+      const progress = useRef(0)
+      const last = useRef(null)
+      const [retained, retain] = useState(false)
+      const content = open ? value : retained && last.current
+      useLayoutEffect(() => {
+        // Updating the budget slider must not trigger another render per input.
+        if (open) last.current = value
+      }, [open, value])
+      useLayoutEffect(() => {
+        const node = ref.current
+        if (!node || node.hidden) return
+        const panel = node.closest('.vq-page')
+        const row = node.closest('.vq-trow')
+        if (!open && node.contains(document.activeElement)) {
+          const trigger = row?.querySelector('.vq-task') ||
+            panel?.querySelector('[aria-controls="' + node.querySelector('[id]')?.id + '"]')
+          trigger?.focus({ preventScroll: true })
+        }
+        node.inert = !open
+        if (open) retain(true)
+        const mode = motionMode(panel)
+        const start = progress.current
+        const end = open ? 1 : 0
+        const settle = () => {
+          progress.current = end
+          node.removeAttribute('data-folding')
+          if (!open) {
+            last.current = null
+            retain(false)
+          } else if (row) {
+            // Another task above this one may have just finished collapsing.
+            revealSection(node, true)
+          }
+        }
+        if (start === end || mode === 'off' || (!open && mode === 'simple')) {
+          settle()
+          return
+        }
+        const frame = fraction => ({ gridTemplateRows: fraction + 'fr', opacity: fraction })
+        const simple = mode === 'simple'
+        const duration = simple ? 80 : (open ? 220 : 160) * Math.abs(end - start)
+        if (!simple) node.setAttribute('data-folding', '')
+        const animation = playMotion(node, 'fold', simple
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [frame(start), frame(end)], duration, 0, { fill: 'both' })
+        const title = !simple && row?.querySelector('.vq-tname')
+        let wrap
+        if (title) {
+          const line = parseFloat(getComputedStyle(title).lineHeight)
+          const extra = title.scrollHeight - line
+          const limit = n => ({ maxHeight: line + extra * n + 'px' })
+          if (extra > 1) wrap = playMotion(title, 'title', [limit(start), limit(end)], duration, 0, { fill: 'both' })
+        }
+        const done = () => {
+          animation.onfinish = animation.oncancel = null
+          settle()
+          animation.cancel()
+          if (open) wrap?.cancel()
+        }
+        animation.onfinish = animation.oncancel = done
+        return () => {
+          // Reverse from the interpolated position, never the previous endpoint.
+          if (animation.onfinish) {
+            const at = animation.effect.getComputedTiming().progress ?? 1
+            progress.current = start + (end - start) * at
+            animation.onfinish = animation.oncancel = null
+            animation.cancel()
+          }
+          wrap?.cancel()
+          node.removeAttribute('data-folding')
+        }
+      }, [open, Boolean(content)])
+      return {
+        content,
+        wrap: child => h('div', { className: 'vq-fold', hidden: !content, 'data-closing': !open && content ? '' : undefined, ref },
+          h('div', { className: 'vq-fold-body' }, child)),
+      }
+    }
+
     function WindowHero(props) {
       const { t, info, nextSlotText, deferredStart, nowMs, syncedMs } = props
       const now = parseLocal(info?.nowLocal)
@@ -6094,6 +6184,7 @@ window.__ModuleLoader__.load({
         ? t.secondsLeft(Math.ceil(remainMs / 1000))
         : t.hoursLeft(Math.floor(minutes / 60), minutes % 60)
       const [open, setOpen] = useState(false)
+      const schedule = useFold(open)
       return h('div', { className: 'vq-window' },
         h('div', { className: 'vq-grid' },
           h(Landscape, { ...props.backdrop, inside }),
@@ -6108,7 +6199,7 @@ window.__ModuleLoader__.load({
                 zone && zone.length <= 12 ? h('span', { className: 'vq-zone' }, ' · ', zone) : null)),
             timeLeft && h('span', { className: 'vq-window-clock', title: countdown },
               inside ? t.valleyEnds : t.valleyStarts, h('strong', null, timeLeft)))),
-        h('section', { className: 'vq-hero', id: 'vq-window-detail', hidden: !open, 'aria-label': inside ? t.opened : t.nextWindow },
+        schedule.wrap(h('section', { className: 'vq-hero', id: 'vq-window-detail', hidden: !schedule.content, 'aria-label': inside ? t.opened : t.nextWindow },
           h('div', { className: 'vq-stat' },
             h(Pill, { tone: inside ? 'mint' : 'amber' }, inside ? t.inside : t.outside),
             h('strong', { className: 'vq-stat-value' }, range),
@@ -6118,7 +6209,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'vq-stat-title' }, t.slotLabel),
             h('strong', { className: 'vq-stat-value' }, h(IconClock, { size: 18 }), nextSlotText || '—'),
             deferredStart && h('span', null, t.windowFull)),
-          props.budgetCard))
+          props.budgetCard)))
     }
 
     const BUDGET_RANGE_MAX = 100
@@ -6221,10 +6312,17 @@ window.__ModuleLoader__.load({
         'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': t.usedPct(pct),
       }, h('i', { style: { width: pct + '%' } })) : null
       // A display currency change must not reinterpret an amount being edited.
-      const [draft, setDraft] = useState(null)
+      const [input, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
       const trigger = useRef(null)
-      const editing = draft !== null
+      const editing = input !== null
+      const editor = useFold(editing, input)
+      const draft = editor.content
+      const budgetField = useRef(null)
+      useLayoutEffect(() => {
+        // Reversing an exit reuses the input, so mount-only autofocus misses it.
+        if (editing) budgetField.current?.focus()
+      }, [editing])
       const validation = editing && !draft.valid
         ? Number(draft.value) < 0 ? t.budgetNegative : t.budgetInvalid
         : draft?.error
@@ -6321,7 +6419,7 @@ window.__ModuleLoader__.load({
         warning && h('div', { className: 'vq-pricing-source' }, h('span', { className: 'vq-warning' }, warning)),
         unreadable ? h('div', { className: 'vq-pricing-source', role: 'alert' }, t.budgetLost) : null,
 
-        editing ? h('section', {
+        editor.wrap(draft ? h('section', {
           id: 'vq-budget-edit', className: 'vq-editor vq-settings-bar vq-budget-edit', 'aria-label': t.budgetEdit,
           onKeyDown: event => { if (!saving) onEscape(event, cancelEdit) },
         },
@@ -6334,7 +6432,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'vq-currency-sign', 'aria-hidden': 'true' }, moneySymbol(draft.currency)),
             h('input', {
               id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: 'any',
-              autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
+              ref: budgetField, disabled: saving, 'aria-invalid': !draft.valid,
               onKeyDown: event => {
                 if (event.key !== 'Enter' || isComposing(event) || event.repeat || event.defaultPrevented) return
                 event.preventDefault()
@@ -6347,7 +6445,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'vq-editor-actions' },
             h(Button, { variant: 'ghost', onClick: cancelEdit, disabled: saving }, t.budgetEditCancel),
             h(Button, { variant: 'primary', icon: IconTick, onClick: saveBudget, disabled: saving || !draft.valid },
-              saving ? t.working : t.budgetEditSave))) : null,
+              saving ? t.working : t.budgetEditSave))) : null),
         h(UsageDetails, { ...props, week, open: usageOpen }))
     }
 
@@ -6387,6 +6485,7 @@ window.__ModuleLoader__.load({
 
     // Keep the two charts and their sources available below the compact summary.
     function UsageDetails(props) {
+      const usage = useFold(props.open)
       const { t, budget, info, currency } = props
       const period = info?.insideValley ? info.currentValley : info?.nextValley
       const start = parseLocal(period?.startLocal)
@@ -6402,7 +6501,7 @@ window.__ModuleLoader__.load({
       const hasAverage = samples > 0 && Number.isFinite(averageCost) && averageCost > 0
       const { hasPlot, spendLabel } = props.week
       const duration = hours > 0 && (isFullDay(start, end) ? t.fullDay : t.duration(Number(hours.toFixed(2)), clockText(start), clockText(end)))
-      return h('section', { className: 'vq-insights', id: 'vq-usage-detail', hidden: !props.open, 'aria-labelledby': 'vq-insights-title' },
+      return usage.wrap(h('section', { className: 'vq-insights', id: 'vq-usage-detail', hidden: !usage.content, 'aria-labelledby': 'vq-insights-title' },
         h('h2', { id: 'vq-insights-title' }, t.insights),
         h('div', { className: 'vq-charts' },
           h(PriceBand, { t, info, duration, nowMs: props.nowMs, syncedMs: props.syncedMs }),
@@ -6422,7 +6521,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'vq-chart-caption' },
               hasAverage || measured ? h('span', null, hasAverage ? t.estimateHistory(samples) : t.estimateNone) : null,
               hasAverage && measured && affordable !== null ? h('strong', null, t.affordable(Math.max(0, affordable))) : null,
-              h('span', null, h(IconRefresh, { size: 14 }), t.budgetResetDaily)))))
+              h('span', null, h(IconRefresh, { size: 14 }), t.budgetResetDaily))))))
     }
 
     /* ------------------------------------------------------------------ */
@@ -6697,8 +6796,47 @@ window.__ModuleLoader__.load({
             onClick: save }, t.budgetEditSave)))
     }
 
+    // Keep the underline at its final position in layout. Retarget a quick
+    // reversal from the painted position, and follow font/host resizes quietly.
+    function useViewLine(view) {
+      const line = useRef(null)
+      useLayoutEffect(() => {
+        const node = line.current
+        if (!node) return
+        const bar = node.parentElement
+        const button = bar.querySelector('[aria-pressed="true"]')
+        const place = () => {
+          const box = button.getBoundingClientRect()
+          node.style.left = box.left - bar.getBoundingClientRect().left + 'px'
+          node.style.width = box.width + 'px'
+          return box
+        }
+        const from = node.getBoundingClientRect()
+        for (const animation of node.getAnimations?.() || []) {
+          if (animation.id === 'vq-view-line') animation.cancel()
+        }
+        const to = place()
+        if (from.width && to.width && allowMotion(node.closest('.vq-page'))) {
+          playMotion(node, 'view-line', [
+            { translate: from.left - to.left + 'px 0', scale: from.width / to.width + ' 1' },
+            { translate: '0 0', scale: '1 1' },
+          ], 180)
+        }
+        if (!window.ResizeObserver) {
+          window.addEventListener('resize', place)
+          return () => window.removeEventListener('resize', place)
+        }
+        const observer = new window.ResizeObserver(place)
+        observer.observe(bar)
+        bar.querySelectorAll('button').forEach(target => observer.observe(target))
+        return () => observer.disconnect()
+      }, [view])
+      return line
+    }
+
     function ViewBar({ t, view, onView, review, counts, onList, query, onQuery, matches, settings }) {
       const timeline = view === 'timeline'
+      const line = useViewLine(view)
       const [draft, setDraft] = useState(null)
       const [pending, setPending] = useState(false)
       const trigger = useRef(null)
@@ -6727,7 +6865,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'vq-views', role: 'group', 'aria-label': t.queue },
           ['list', 'timeline'].map(key => h('button', {
             key, type: 'button', 'aria-pressed': view === key, onClick: () => onView(key),
-          }, key === 'timeline' ? t.timeline : t.taskList))),
+          }, key === 'timeline' ? t.timeline : t.taskList)),
+          h('span', { ref: line, className: 'vq-view-line', 'aria-hidden': true })),
         h('div', { className: 'vq-findbar' }, search,
           h('button', {
             ref: trigger, type: 'button', className: 'vq-dispatch-toggle', disabled: pending,
@@ -6828,7 +6967,7 @@ window.__ModuleLoader__.load({
 
     // Scroll only the host pane, and keep the disclosure button in sight when
     // the newly opened section is taller than the available space.
-    function revealSection(node) {
+    function revealSection(node, keepTrigger = false) {
       const row = node?.closest('.vq-trow,.vq-inspect')
       const trigger = row?.querySelector(':focus')
       if (!trigger) return
@@ -6836,7 +6975,8 @@ window.__ModuleLoader__.load({
       const bounds = pane.getBoundingClientRect()
       const room = trigger.getBoundingClientRect().top - Math.max(0, bounds.top) - 10
       const overflow = node.getBoundingClientRect().bottom - Math.min(window.innerHeight, bounds.bottom) + 10
-      if (room > 0 && overflow > 0) pane.scrollTop += Math.min(room, overflow)
+      if (keepTrigger && room < 0) pane.scrollTop += room
+      else if (room > 0 && overflow > 0) pane.scrollTop += Math.min(room, overflow)
     }
 
     function dismissSection(event, row, back) {
@@ -6855,7 +6995,7 @@ window.__ModuleLoader__.load({
       const session = openableSession(item)
       const locked = busy || stale
       const heading = useRef(null)
-      useEffect(() => focusPanel(heading.current), [item.id])
+      useLayoutEffect(() => focusPanel(heading.current), [item.id])
       const back = () => onInspect('')
       const diagnostic = h(Button, {
         variant: 'ghost', icon: IconChevron, 'aria-expanded': row.showDiagnostic, className: 'vq-diag-trigger',
@@ -7017,11 +7157,13 @@ window.__ModuleLoader__.load({
       const plan = advancing && props.timingAction?.plan
       const overlap = props.workspaceGroup?.length > 1
       const expanded = props.expanded
+      const fold = useFold(expanded && !props.inspector)
+      const visible = expanded || fold.content
       const confirming = props.confirming
       const paused = status === 'paused'
       const ended = status === 'ended'
-      const session = expanded && ended && !reviewing && !props.inspector
-      const content = expanded ? splitFiles(item.prompt ?? '—') : null
+      const session = visible && ended && !reviewing && !props.inspector
+      const content = visible ? splitFiles(item.prompt ?? '—') : null
       // Unfold a shortened first line in place. Keep distinct titles, long prompts and files.
       const unfold = session && content.prompt.length <= 96 && !/[\r\n]/.test(content.prompt)
         && /(?:…|\.\.\.)$/.test(title) && content.prompt.startsWith(title.replace(/(?:…|\.\.\.)$/, ''))
@@ -7044,7 +7186,7 @@ window.__ModuleLoader__.load({
       }
 
       const meta = []
-      if (expanded) {
+      if (visible) {
         if (item?.cwd || item.workspaceTitle || item.workspaceMissing) meta.push({
           key: 'cwd', icon: IconFolder, k: t.cwdLabel, mono: !item.workspaceTitle,
           v: item.workspaceMissing ? t.workspaceMissing : [item.workspaceTitle, item.cwd].filter(Boolean).join(' · '),
@@ -7094,8 +7236,8 @@ window.__ModuleLoader__.load({
           label: ended ? t.confirmDelete : t.confirmRemove,
           onCancel: props.onAskCancelBack, onConfirm: props.onConfirmCancel,
         }) : null
-      const detail = expanded
-          ? h('div', { className: 'vq-detail', ref: props.inspector ? undefined : revealSection },
+      const detail = visible
+          ? h('div', { className: 'vq-detail' },
             !session || content.prompt !== heading ? h('p', { className: 'vq-detail-prompt' }, content.prompt) : null,
             content.files.length ? h(FileList, { t, files: content.files }) : null,
             session ? h(SessionFacts, { meta }) : meta.length > 0
@@ -7176,7 +7318,7 @@ window.__ModuleLoader__.load({
           : h(LinkButton, { onClick: props.onToggle }, expanded ? t.detailHide : t.detail))
 
       return h('div', {
-        className: `vq-trow${expanded ? ' is-open' : ''}`,
+        className: `vq-trow${visible ? ' is-open' : ''}`,
         'data-kind': activity?.kind || status,
         'data-session-detail': session || undefined,
         'data-id': item?.id ?? '', 'data-review': reviewing,
@@ -7211,7 +7353,7 @@ window.__ModuleLoader__.load({
               }, t.followup) : null,
               reviewing ? actions[0] : null, actions[1]))),
         confirm,
-        detail,
+        visible ? fold.wrap(detail) : null,
         activity?.kind === 'running' ? h('span', { className: 'vq-sweep', 'aria-hidden': true }) : null,
       )
     }
@@ -7361,6 +7503,40 @@ window.__ModuleLoader__.load({
       target?.focus({ preventScroll: true })
     }
 
+    // The inspector frame survives a change of task. Keep transitions tied to
+    // navigation, never to a refreshed task object, filter or clock update.
+    function useQueueNavigation(view, inspectedId) {
+      const root = useRef(null)
+      const previous = useRef({ view })
+      useLayoutEffect(() => {
+        const prior = previous.current
+        previous.current = { view, inspectedId }
+        const queue = root.current
+        if (!queue || (view === prior.view && !inspectedId)) return
+        const mode = motionMode(queue.closest('.vq-page'))
+        if (mode === 'off') return
+        const fade = (node, name) => playMotion(node, name,
+          [{ opacity: 0 }, { opacity: 1 }], mode === 'simple' ? 80 : 120)
+        if (view !== prior.view) {
+          queue.querySelectorAll(':scope > .vq-viewbar ~ :not(.vq-inspector)').forEach(node => fade(node, 'view'))
+        }
+        if (!inspectedId) return
+        const side = queue.querySelector('.vq-inspector')
+        if (prior.inspectedId || mode === 'simple') {
+          fade(side.querySelector('.vq-inspect'), 'inspect-content')
+          return
+        }
+        const entering = playMotion(side, 'inspect', [
+          { opacity: 0, translate: 'var(--vq-enter, 10px 0)' }, { opacity: 1, translate: '0 0' },
+        ], 220)
+        const reason = playMotion(side.querySelector('.vq-review-card'), 'reason', [
+          { opacity: .4, translate: '0 3px' }, { opacity: 1, translate: '0 0' },
+        ], 130, 90)
+        return () => { entering?.cancel(); reason?.cancel() }
+      }, [view, inspectedId])
+      return root
+    }
+
     function QueueTable(props) {
       const { t, tab, endedOpen, live, query } = props
       const states = new Map()
@@ -7486,15 +7662,16 @@ window.__ModuleLoader__.load({
       const viewBar = h(ViewBar, { t, view: props.view, counts, review: totals.review, settings: props.dispatchSettings,
         query, onQuery: props.onQuery, matches: props.view === 'timeline' ? visible.length : shown.length,
         onView: props.onView, onList: props.onList })
+      const selected = props.view === 'timeline' && visible.find(item => item.id === props.expandedId)
+      const navigation = useQueueNavigation(props.view, selected?.id)
       if (props.view === 'timeline') {
-        const selected = visible.find(item => item.id === props.expandedId)
-        return h('section', { className: 'vq-layout', 'data-inspecting': Boolean(selected) },
+        return h('section', { ref: navigation, className: 'vq-layout', 'data-inspecting': Boolean(selected) },
           viewBar,
           h(Timeline, { ...props, items, visible, states }),
           selected ? h('aside', { className: 'vq-inspector', id: 'vq-inspector' }, rowFor(selected, true)) : null)
       }
 
-      return h('section', { className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
+      return h('section', { ref: navigation, className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
         viewBar,
         h('div', { className: 'vq-queue-head' },
           h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
@@ -7756,6 +7933,66 @@ window.__ModuleLoader__.load({
       return new TextEncoder().encode(json).byteLength > 256 * 1024
     }
 
+    // Keep the last committed form inert for the exit, without cloning fields,
+    // ids or file inputs. An interrupted transition resumes at its visible frame.
+    function TaskOverlay({ trigger, children, ...events }) {
+      const open = Boolean(children)
+      const overlay = useRef(null)
+      const content = useRef(null)
+      const progress = useRef(0)
+      const [present, setPresent] = useState(false)
+      const mounted = open || present
+      useLayoutEffect(() => {
+        if (open) content.current = children
+      }, [children])
+      useLayoutEffect(() => {
+        const veil = overlay.current
+        const end = open ? 1 : 0
+        const finish = () => {
+          progress.current = end
+          if (!open) {
+            content.current = null
+            setPresent(false)
+          }
+        }
+        if (!veil) {
+          content.current = null
+          progress.current = 0
+          return
+        }
+        veil.inert = !open
+        const level = motionMode(veil.closest('.vq-page'))
+        if (level === 'off' || (!open && level === 'simple')) return finish()
+        if (open && level === 'full') setPresent(true)
+        const start = progress.current
+        const duration = level === 'simple' ? 80 : Math.max(1, Math.round((open ? 220 : 160) * Math.abs(end - start)))
+        // Release the entrance transform after settling. Hold only the final,
+        // invisible exit frame until React removes the form.
+        const options = { fill: open ? 'backwards' : 'both' }
+        const fade = playMotion(veil, 'dialog-veil', [{ opacity: start }, { opacity: end }], duration, 0, options)
+        let move
+        if (level === 'full') {
+          const box = veil.firstElementChild
+          const bounds = box.getBoundingClientRect()
+          const origin = trigger?.getBoundingClientRect?.()
+          const offset = (point, center) => Math.max(-24, Math.min(24, (point - center) * .1))
+          const x = origin ? offset(origin.left + origin.width / 2, bounds.left + bounds.width / 2) : 0
+          const y = origin ? offset(origin.top + origin.height / 2, bounds.top + bounds.height / 2) : 12
+          const frame = n => ({ translate: x * (1 - n) + 'px ' + y * (1 - n) + 'px', scale: .976 + .024 * n })
+          move = playMotion(box, 'dialog-pop', [frame(start), frame(end)], duration, 0, options)
+        }
+        fade.onfinish = fade.oncancel = finish
+        return () => {
+          const at = fade.playState === 'finished' ? 1 : fade.effect?.getComputedTiming().progress
+          if (at != null) progress.current = start + (end - start) * at
+          fade.onfinish = fade.oncancel = null
+          fade.cancel()
+          move?.cancel()
+        }
+      }, [open, mounted])
+      return mounted ? h('div', { className: 'vq-overlay', ref: overlay, ...events }, children || content.current) : null
+    }
+
     function TaskDialog(props) {
       const { t, editing, followup } = props
       const immediate = followup?.mode === 'now'
@@ -7773,7 +8010,7 @@ window.__ModuleLoader__.load({
       useLayoutEffect(() => {
         if (!props.open || !dialog.current) return
         const prompt = dialog.current.querySelector('#vq-task-prompt')
-        if (document.activeElement === document.body) prompt?.focus({ preventScroll: true })
+        if (document.activeElement === document.body || document.activeElement === props.trigger) prompt?.focus({ preventScroll: true })
         // Autofocus can leave the last lines underneath the footer in short windows.
         if (document.activeElement === prompt) prompt?.scrollIntoView({ block: 'nearest' })
       }, [props.open, props.files, props.discarding, props.submitting, props.checkCreation])
@@ -7800,7 +8037,7 @@ window.__ModuleLoader__.load({
           dialog.current?.querySelector('.vq-ws-title button')?.focus()
         }
       }, [props.workspaceFormOpen])
-      if (!props.open) return null
+      if (!props.open) return h(TaskOverlay, { trigger: props.trigger })
       const workspaces = Array.isArray(props.workspaces) ? props.workspaces : []
       const defaultPath = props.defaults?.cwd || props.defaultDirectory
       const workspaceOptions = [{
@@ -8023,10 +8260,12 @@ window.__ModuleLoader__.load({
                   }),
                   h(FieldHint, null, configuredPin ? t.configuredPinHint : t.pinHint))
                 : null)))
-      return h('div', {
-        className: 'vq-overlay',
+      return h(TaskOverlay, {
+        trigger: props.trigger,
         onMouseDown: event => {
-          if (event.target === event.currentTarget) props.onClose()
+          if (event.target !== event.currentTarget) return
+          event.preventDefault?.()
+          props.onClose()
         },
         onKeyDown,
       },
@@ -8215,10 +8454,20 @@ window.__ModuleLoader__.load({
     const REDUCE_MOTION = '(prefers-reduced-motion: reduce)'
     const IconBell = icon(['M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2.4 2.4 0 0 0 4 0'])
 
+    function motionMode(panel) {
+      if (!panel?.animate || document.visibilityState === 'hidden' || panel.dataset?.motion === 'off'
+        || window.matchMedia?.(REDUCE_MOTION).matches || !panel.getClientRects().length) return 'off'
+      return panel.dataset?.motion === 'simple' ? 'simple' : 'full'
+    }
+
     function allowMotion(panel) {
-      return Boolean(panel?.animate && document.visibilityState !== 'hidden'
-        && (!panel.dataset?.motion || panel.dataset.motion === 'full')
-        && !window.matchMedia?.(REDUCE_MOTION).matches && panel.getClientRects().length)
+      return motionMode(panel) === 'full'
+    }
+
+    function stopPanelMotion(panel) {
+      for (const animation of panel?.getAnimations?.({ subtree: true }) || []) {
+        if (animation.id?.startsWith('vq-')) animation.cancel()
+      }
     }
 
     function captureMotion(panel, previous, next) {
@@ -8638,11 +8887,9 @@ window.__ModuleLoader__.load({
       const [alerts, setAlerts] = useState(() => memory.alerts.settings())
       const [denied, setDenied] = useState(false)
       const chooseMotion = value => {
-        if (value !== 'full') {
+        if (value !== motionLevel) {
           motion.current = null
-          for (const animation of panel.current?.getAnimations?.({ subtree: true }) || []) {
-            if (animation.id?.startsWith('vq-')) animation.cancel()
-          }
+          stopPanelMotion(panel.current)
         }
         setMotionLevel(value)
         rememberPreference(MOTION_KEY, value)
@@ -8673,7 +8920,7 @@ window.__ModuleLoader__.load({
       const formTrigger = useRef(null)
       const formPricing = useRef(null)
       const identityVersion = useRef(undefined)
-      useEffect(() => {
+      useLayoutEffect(() => {
         if (!formOpen && formTrigger.current) {
           formTrigger.current.focus({ preventScroll: true })
           formTrigger.current = null
@@ -8913,9 +9160,7 @@ window.__ModuleLoader__.load({
         const preference = window.matchMedia?.(REDUCE_MOTION)
         const stopMotion = () => {
           motion.current = null
-          for (const animation of panel.current?.getAnimations?.({ subtree: true }) || []) {
-            if (animation.id.startsWith('vq-')) animation.cancel()
-          }
+          stopPanelMotion(panel.current)
         }
         const wake = event => {
           if (document.visibilityState === 'hidden') return stopMotion()
@@ -9972,6 +10217,7 @@ window.__ModuleLoader__.load({
         h(TaskDialog, {
           backdrop,
           open: formOpen,
+          trigger: formTrigger.current,
           duplicate: Boolean(priorDraft.current),
           mustChooseWorkspace,
           discarding, onKeep: () => setDiscarding(false), onDiscard: dismissDialog,

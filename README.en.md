@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.0.2** rechecks tasks before a removal or a queue clear. A stale confirmation cannot delete tasks just added or edited in another window.
+> **1.1.0** adds smooth transitions when you open or close the schedule, budget editor, spending chart and task details in the list. When you select another task on the timeline, the details panel stays put and only its contents change.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install the local 1.0.2 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.2.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install the local 1.1.0 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.1.0.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
 Wait for active tasks to finish before upgrading. Reload the host and all open sidebars after installation. If you tested a build with the same version, install from a fresh directory to avoid reusing cached files.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.2.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.0.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.2.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.0.tgz"
 ```
 
 </details>
@@ -166,7 +166,11 @@ On Harness 0.4 the picker shows the main folder and directory count. If several 
 
 ### Motion and task alerts
 
-Open the palette menu to select **Full**, **Reduced** or **Off**. Reduced mode keeps brief control feedback and stops landscape animation. The system preference for reduced motion takes priority.
+Open the palette menu to select **Full**, **Reduced** or **Off**. Reduced mode keeps brief fades and stops landscape animation. With motion off or your system set to reduce motion, the panel switches views immediately.
+
+In Full mode, opening **Today’s schedule** moves the queue down smoothly. Select it again partway through to reverse the movement. You can also open the spending chart while editing your budget without losing the amount you typed.
+
+The underline follows your selection as you switch between **Tasks** and **Timeline**. Timeline details slide in from the right on wide screens and from below on narrow screens. Closing the task dialog returns keyboard focus to the button that opened it.
 
 Toggle alerts for completed or ended sessions, execution issues, review and requests for input independently. Desktop notifications are off by default. Enabling them requires host support and permission. While the plugin is running it then checks about every 15 seconds outside the panel. Only counts and status appear in desktop notifications.
 

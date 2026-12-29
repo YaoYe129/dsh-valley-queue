@@ -1,6 +1,6 @@
 {
   "name": "dsh-valley-queue",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Schedule tasks in off-peak windows, continue existing conversations with follow-ups, and track spending in the DeepSeek Harness sidebar.",
   "type": "module",
   "license": "MIT",

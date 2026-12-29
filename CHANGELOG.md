@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+### Changed
+
+- Expand and collapse the schedule, budget editor, spending breakdown and
+  task list details in place. A second click reverses the transition from
+  its current position. Opening the chart preserves an unfinished budget edit.
+- Move the underline between Tasks and Timeline while keeping the toolbar
+  in place. Open timeline details from the right on wide screens and
+  from below on narrow screens. Fade in just the content when switching tasks.
+- Fade out the task dialog and its backdrop together. Return focus to the
+  trigger as soon as the dialog closes.
+- Keep only a brief fade for these transitions in Reduced mode. Skip them
+  when motion is off or the system requests reduced motion.
+
 ## [1.0.2]
 
 ### Fixed
@@ -360,7 +375,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.0
 [1.0.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.2
 [1.0.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.1
 [1.0.0]: README.en.md#install

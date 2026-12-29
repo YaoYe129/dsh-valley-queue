@@ -28,10 +28,21 @@ function fakeReact(state) {
       const list = flatChildren(children)
       if (list.length === 1) merged.children = list[0]
       else if (list.length > 1) merged.children = list
-      return { type, props: merged }
+      if (typeof type !== 'function') return { type, props: merged }
+      // Inserting a row or inspector must not shift the hooks of its siblings.
+      const group = state.scope + type.name + ':'
+      const index = state.instances.get(group) ?? 0
+      state.instances.set(group, index + 1)
+      const scope = group + (merged.key ?? index) + '/'
+      return { type, props: merged, render() {
+        const { scope: parent, cursor, refCursor } = state
+        Object.assign(state, { scope, cursor: 0, refCursor: 0 })
+        try { return type(merged) }
+        finally { Object.assign(state, { scope: parent, cursor, refCursor }) }
+      } }
     },
     useState(initial) {
-      const index = state.cursor++
+      const index = state.scope + state.cursor++
       if (!(index in state.slots)) state.slots[index] = typeof initial === 'function' ? initial() : initial
       const set = value => {
         const previous = state.slots[index]
@@ -41,24 +52,24 @@ function fakeReact(state) {
       return [state.slots[index], set]
     },
     useRef(initial) {
-      const index = state.refCursor++
+      const index = state.scope + state.refCursor++
       if (!(index in state.refs)) state.refs[index] = { current: initial }
       return state.refs[index]
     },
     useCallback(callback) {
-      const index = state.cursor++
+      const index = state.scope + state.cursor++
       if (!(index in state.callbacks)) state.callbacks[index] = callback
       return state.callbacks[index]
     },
     useLayoutEffect(effect, deps) {
-      const index = state.cursor++
+      const index = state.scope + state.cursor++
       const before = state.slots[index]
       if (before && deps?.every((value, i) => Object.is(value, before[i]))) return
       state.slots[index] = deps
       state.effects.push(effect)
     },
     useEffect(effect) {
-      const index = state.cursor++
+      const index = state.scope + state.cursor++
       if (state.mounted.has(index)) return
       state.mounted.add(index)
       state.effects.push(effect)
@@ -83,7 +94,7 @@ function flat(node, out = []) {
   }
   if (!isElement(node)) return out
   if (typeof node.type === 'function') {
-    if (!resolved.has(node)) resolved.set(node, node.type(node.props ?? {}))
+    if (!resolved.has(node)) resolved.set(node, node.render())
     flat(resolved.get(node), out)
     return out
   }
@@ -251,7 +262,8 @@ async function mount(options = {}) {
   const calls = []
   const opened = []
   const storage = options.storage ?? new Map()
-  const freshState = () => ({ cursor: 0, refCursor: 0, slots: {}, refs: {}, callbacks: {}, mounted: new Set(), effects: [], rerender: false })
+  const freshState = () => ({ scope: '', instances: new Map(), cursor: 0, refCursor: 0,
+    slots: {}, refs: {}, callbacks: {}, mounted: new Set(), effects: [], rerender: false })
   const state = freshState()
   const cleanups = []
 
@@ -332,6 +344,7 @@ async function mount(options = {}) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       state.cursor = 0
       state.refCursor = 0
+      state.instances.clear()
       state.rerender = false
       tree = page(registered[1].definition.inject())
       if (options.panel) tree.props.ref.current = options.panel(tree)
@@ -3267,6 +3280,60 @@ test('a persistent budget uses the original amount to reject a stale editor and 
   assert.equal(input().props.value, '36')
 })
 
+test('schedule folds keep the closing surface inert and settle immediately on cancellation or reduced motion', async () => {
+  const effects = []
+  const panel = { animate() {}, getClientRects: () => [{}], dataset: {} }
+  const surface = {
+    closest: selector => selector === '.vq-page' ? panel : null,
+    contains: () => false,
+    setAttribute() {}, removeAttribute() {},
+    animate(frames, { id, duration }) {
+      const effect = { id, duration, frames, cancel() {} }
+      effects.push(effect)
+      return effect
+    },
+  }
+  const page = await mount({ panel(tree) {
+    const fold = nodes(tree).find(n => n.props.className === 'vq-fold' &&
+      nodes(n).some(child => child.props.id === 'vq-window-detail'))
+    if (fold) {
+      fold.props.ref.current = surface
+      surface.hidden = fold.props.hidden
+    }
+    return panel
+  } })
+  const toggle = () => page.act(() => component(page, 'vq-window-toggle').props.onClick())
+  await toggle()
+  assert.equal(surface.hidden, false)
+  assert.equal(surface.inert, false)
+  assert.deepEqual(effects.map(a => [a.id, a.duration]), [['vq-fold', 220]])
+  assert.deepEqual(effects[0].frames.map(f => f.gridTemplateRows), ['0fr', '1fr'])
+  effects[0].onfinish()
+  await toggle()
+  assert.equal(component(page, 'vq-window-toggle').props['aria-expanded'], false)
+  assert.equal(surface.hidden, false)
+  assert.equal(surface.inert, true)
+  assert.equal(effects[1].duration, 160)
+  assert.deepEqual(effects[1].frames.map(f => f.gridTemplateRows), ['1fr', '0fr'])
+  await page.act(() => effects[1].oncancel())
+  assert.equal(surface.hidden, true)
+  panel.dataset.motion = 'simple'
+  await toggle()
+  assert.equal(effects[2].duration, 80)
+  assert.deepEqual(effects[2].frames, [{ opacity: 0 }, { opacity: 1 }])
+  effects[2].onfinish()
+  await toggle()
+  assert.equal(surface.hidden, true)
+  panel.dataset.motion = 'off'
+  await toggle()
+  await toggle()
+  panel.dataset.motion = 'full'
+  window.matchMedia = () => ({ matches: true })
+  await toggle()
+  assert.equal(surface.hidden, false)
+  assert.equal(effects.length, 3)
+})
+
 test('motion and notification preferences keep independent values without changing the queue', async () => {
   const storage = new Map()
   const page = await mount({ storage })
@@ -4087,6 +4154,62 @@ test('valley opening and comparable budget digits animate only on a visible chan
   assert.ok(nodes(track(page)).some(n => n.props['data-id'] === 'quiet'))
 })
 
+test('timeline navigation moves the measured underline and only enters the inspector once per opening', async () => {
+  const events = []
+  const animate = (frames, { id, duration }) => {
+    events.push([id, duration, frames[0]])
+    return { cancel() {} }
+  }
+  const pane = { animate, getClientRects: () => [{}], dataset: {} }
+  const side = { animate, querySelector: () => ({ animate }) }
+  const queue = { closest: () => pane, querySelector: () => side, querySelectorAll: () => [{ animate }] }
+  const style = {}
+  const line = {
+    animate, style, closest: () => pane,
+    getBoundingClientRect: () => ({ left: 12 + parseFloat(style.left), width: parseFloat(style.width) || 0 }),
+  }
+  const page = await mount({ respond: () => timelinePayload(), panel(tree) {
+    const entries = nodes(tree)
+    const bar = entries.find(n => n.props.className === 'vq-views')
+    if (!bar) return null
+    const timeline = entries.find(n => n.props.className === 'vq-layout')
+    const shell = timeline || entries.find(n => n.props.className === 'vq-card vq-queue')
+    shell.props.ref.current = queue
+    const marker = entries.find(n => n.props.className === 'vq-view-line')
+    marker.props.ref.current = line
+    line.parentElement = {
+      getBoundingClientRect: () => ({ left: 12 }),
+      querySelector: () => ({ getBoundingClientRect: () => timeline ? { left: 101, width: 49 } : { left: 12, width: 70 } }),
+      querySelectorAll: () => [],
+    }
+    window.ResizeObserver = class { observe() {} disconnect() {} }
+    return null
+  } })
+  const choose = label => page.act(() => clickable(page.tree, label))
+  const list = () => events.splice(0).map(([id, duration]) => [id, duration])
+  assert.deepEqual(style, { left: '89px', width: '49px' })
+  assert.deepEqual(list(), [])
+  await choose('核对实例')
+  assert.deepEqual(list(), [['vq-inspect', 220], ['vq-reason', 130]])
+  await choose('写周报')
+  assert.deepEqual(list(), [['vq-inspect-content', 120]])
+  await sendSnapshot(page)
+  assert.deepEqual(list(), [])
+  await choose('任务列表')
+  assert.deepEqual(style, { left: '0px', width: '70px' })
+  assert.deepEqual(events.find(([id]) => id === 'vq-view-line')[2], { translate: '89px 0', scale: '0.7 1' })
+  assert.deepEqual(list(), [['vq-view', 120], ['vq-view-line', 180]])
+  pane.dataset.motion = 'simple'
+  await choose('时间线')
+  await choose('核对实例')
+  assert.deepEqual(list(), [['vq-view', 80], ['vq-inspect-content', 80]])
+  window.matchMedia = () => ({ matches: true })
+  await choose('写周报')
+  await choose('任务列表')
+  assert.deepEqual(list(), [])
+  assert.deepEqual(style, { left: '0px', width: '70px' })
+})
+
 test('timeline is the fresh default, orders local days and keeps running sessions out of the done group', async () => {
   const page = await mount({ respond: () => timelinePayload() })
   assert.equal(page.tree.props['data-theme'], 'dark')
@@ -4752,4 +4875,56 @@ test('history archive reports blocked local storage without moving the selected 
   assert.match(page.text(), /无法保存本机归档/)
   assert.ok(rowOf(page.tree, '跑测试'))
   assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('task dialog returns focus before the inert exit and releases it on motion cancellation', async () => {
+  const effects = []
+  const animate = (frames, { id, duration }) => {
+    const animation = { id, duration, frames, cancel() {} }
+    effects.push(animation)
+    return animation
+  }
+  const panel = { animate, getClientRects: () => [{}], dataset: {} }
+  const dialog = { animate, getBoundingClientRect: () => ({ left: 30, top: 50, width: 400, height: 500 }) }
+  const veil = { animate, closest: () => panel, firstElementChild: dialog }
+  const page = await mount({ panel(tree) {
+    const overlay = nodes(tree).find(n => n.props.className === 'vq-overlay')
+    if (overlay) overlay.props.ref.current = veil
+    return panel
+  } })
+  const focus = []
+  const trigger = {
+    focus(options) { focus.push(options) },
+    getBoundingClientRect: () => ({ left: 600, top: 0, width: 100, height: 30 }),
+  }
+  const open = () => page.act(() => {
+    const button = nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '加入任务')
+    button.props.onClick({ currentTarget: trigger })
+  })
+  const escape = () => page.act(() => component(page, 'vq-overlay').props.onKeyDown({ key: 'Escape' }))
+  await open()
+  assert.deepEqual(effects.map(a => [a.id, a.duration]), [['vq-dialog-veil', 220], ['vq-dialog-pop', 220]])
+  assert.match(effects[1].frames[0].translate, /^[\d.]+px -[\d.]+px$/, 'the entry starts towards the upper-right trigger')
+  effects[0].onfinish()
+  await setTaskField(page, 'vq-task-prompt', 'preserve draft')
+  await escape()
+  assert.deepEqual(focus, [{ preventScroll: true }])
+  assert.equal(veil.inert, true)
+  assert.equal(component(page, 'vq-overlay').props.onKeyDown, undefined)
+  assert.equal(effects[2].duration, 160)
+  await page.act(() => effects[2].oncancel())
+  assert.equal(component(page, 'vq-overlay'), undefined)
+  effects.length = 0
+  panel.dataset.motion = 'simple'
+  await open()
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'preserve draft')
+  assert.deepEqual(effects.map(a => [a.id, a.duration]), [['vq-dialog-veil', 80]])
+  await escape()
+  assert.equal(component(page, 'vq-overlay'), undefined)
+  effects.length = 0
+  window.matchMedia = () => ({ matches: true })
+  await open()
+  await escape()
+  assert.deepEqual(effects, [])
+  assert.equal(component(page, 'vq-overlay'), undefined)
 })
