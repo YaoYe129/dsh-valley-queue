@@ -47,6 +47,8 @@ maintainer a reasonable window to ship a fix before publishing details.
 - Archived record identifiers and alert preferences are stored in the browser.
   Windows that share browser storage also share the archive. Undoing an
   archive changes only those local identifiers. It cannot undo a deletion.
+  The latest batch report can show task titles and short IDs. It stays in
+  the open panel's memory and is cleared on dismissal, replacement or reload.
   Desktop alerts are optional and contain only status labels and counts.
   Budget settings use the plugin configuration or the host profile directory.
 - Starting with 1.0.2, if the host profile's dispatch hold file is unreadable,

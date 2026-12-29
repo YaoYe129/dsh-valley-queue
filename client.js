@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.2'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.3'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -177,6 +177,7 @@ window.__ModuleLoader__.load({
         budgetResetDaily: '每日 00:00 重置',
         budgetEditSaved: '预算已更新',
         budgetEditFailed: '保存失败，请重试',
+        budgetUnconfirmed: '未能确认预算已保存。输入的金额已保留，请先刷新核对。',
         budgetEditHint: '0 表示不限额，留空恢复默认。',
         budgetRange: s => '调整每日预算（' + (s === '¥' ? 'CNY' : 'USD') + '，0–100）',
         budgetNegative: '预算不能小于 0',
@@ -250,6 +251,8 @@ window.__ModuleLoader__.load({
         matchIn: names => '匹配 · ' + names.join('、'),
         confirmArchive: '确认归档', confirmRestore: '确认恢复',
         noMatchHint: '换个关键词，或清除搜索查看当前范围的任务。',
+        scopeHint: '保留关键词，切换到有匹配结果的范围。',
+        scopeMatches: (scope, n) => (scope === 'archive' ? '已归档' : '全部任务') + '中有 ' + n + ' 项匹配',
         matches: n => n + ' 项匹配', archivedTab: '已归档',
         archiveEmpty: '这里还没有归档的记录', archiveHint: '在「历史」中多选已结束的记录即可归档。',
         allArchived: '历史记录已归档', allArchivedHint: '在「已归档」中查看或恢复记录，花费统计不变。',
@@ -261,12 +264,17 @@ window.__ModuleLoader__.load({
         restoreQuestion: n => '将 ' + n + ' 条记录移回历史？不会重新执行任务。',
         deleteHistoryQuestion: n => '永久删除 ' + n + ' 条历史记录？原会话会保留，花费统计可能改变。此操作无法撤销。',
         archiveSaved: n => '已在本机归档 ' + n + ' 条记录', archiveRestored: n => '已恢复 ' + n + ' 条记录',
-        undoArchive: '撤销', archiveChanged: '归档记录已变化，请重新核对。',
+        undoArchive: '撤销', undoLimit: '归档后 8 秒内可以撤销，之后仍可从已归档中恢复。',
+        archiveChanged: '归档记录已变化，请重新核对。',
         archiveFailed: '无法保存本机归档。请检查浏览器存储权限。',
         historyChanged: '记录或会话状态已变化，请重新选择。',
         historyDeleted: n => '已删除 ' + n + ' 条历史记录，原会话已保留',
         historyPartial: (n, kept) => '已删除 ' + n + ' 条，另有 ' + kept + ' 条未能核实或删除，请刷新核对。',
         historyUnconfirmed: '无法确认删除结果，请刷新核对历史记录。',
+        outcomeTitle: { clear: '清空结果', history: '历史删除结果', repair: '重新排期结果' },
+        outcomeState: { done: '已完成', skipped: '已跳过', failed: '失败', unknown: '待核对' },
+        outcomeKept: n => '保留原排期 ' + n, dismissOutcome: '关闭操作结果', locateTask: '定位任务',
+        outcomeUnknown: '回执不完整，请核对最新任务状态。', unnamedTask: '未命名任务',
 
         footConnected: '已连接 · 自动刷新',
         footChecking: '正在同步…',
@@ -468,8 +476,6 @@ window.__ModuleLoader__.load({
         repairNoCode: '这次没有改动任何任务',
 
         added: when => `已排入${when}的窗口`,
-        addedSimple: '已加入队列',
-        addedPartial: (count, missed) => `已排入前 ${count} 个。后 ${missed} 个未排，请只重试未排的任务。`,
         refreshed: '已刷新 · 数据为最新',
         cancelled: '已移除',
         cancelledMany: n => `已移除 ${n} 个任务`,
@@ -545,6 +551,7 @@ window.__ModuleLoader__.load({
           mixed: '部分任务没能处理，刷新后看看还剩哪些',
         },
         reasons: {
+          task_changed: '任务已变更，请重新核对。', history_changed: '记录或会话状态已变化。',
           not_queued: '不在队列里',
           not_found: '找不到这个任务',
           ended: '已经结束',
@@ -679,6 +686,7 @@ window.__ModuleLoader__.load({
         budgetResetDaily: 'Resets at 00:00 daily',
         budgetEditSaved: 'Budget updated',
         budgetEditFailed: 'Save failed. Please try again.',
+        budgetUnconfirmed: 'Could not confirm the saved budget. Your entry is intact. Refresh and check the amount.',
         budgetEditHint: 'Set to 0 for no limit. Leave empty to restore the default.',
         budgetRange: s => 'Adjust daily budget (' + (s === '¥' ? 'CNY' : 'USD') + ', 0–100)',
         budgetNegative: 'The budget cannot be negative.',
@@ -752,6 +760,8 @@ window.__ModuleLoader__.load({
         matchIn: names => 'Matched · ' + names.join(', '),
         confirmArchive: 'Confirm archive', confirmRestore: 'Confirm restore',
         noMatchHint: 'Try another keyword or clear the search to see all tasks in this view.',
+        scopeHint: 'Keep your search and switch to a view with matches.',
+        scopeMatches: (scope, n) => (n === 1 ? '1 match in ' : n + ' matches in ') + (scope === 'archive' ? 'Archived' : 'All tasks'),
         matches: n => n === 1 ? '1 match' : n + ' matches', archivedTab: 'Archived',
         archiveEmpty: 'No archived records', archiveHint: 'Use Select in History to archive ended records.',
         allArchived: 'History is archived', allArchivedHint: 'Use Archived to view or restore these records. Costs stay unchanged.',
@@ -763,12 +773,17 @@ window.__ModuleLoader__.load({
         restoreQuestion: n => 'Move the selection (' + n + ') back to History? This will not run the tasks again.',
         deleteHistoryQuestion: n => 'Permanently delete the selection (' + n + ')? Sessions will remain. Spending totals may change. This cannot be undone.',
         archiveSaved: n => 'Archived locally (' + n + ')', archiveRestored: n => 'Restored to history (' + n + ')',
-        undoArchive: 'Undo', archiveChanged: 'Archived records have changed. Check the latest list.',
+        undoArchive: 'Undo', undoLimit: 'Undo within eight seconds or restore later from Archived.',
+        archiveChanged: 'Archived records have changed. Check the latest list.',
         archiveFailed: 'Cannot save this archive. Check browser storage permissions.',
         historyChanged: 'Records or session status changed. Select again.',
         historyDeleted: n => 'Deleted history records (' + n + '). Sessions kept.',
         historyPartial: (n, kept) => 'Deleted ' + n + '. Could not verify or remove ' + kept + '. Refresh to check.',
         historyUnconfirmed: 'Removal could not be confirmed. Refresh and check History.',
+        outcomeTitle: { clear: 'Clear results', history: 'History deletion results', repair: 'Rescheduling results' },
+        outcomeState: { done: 'Completed', skipped: 'Skipped', failed: 'Failed', unknown: 'Unconfirmed' },
+        outcomeKept: n => 'Unchanged ' + n, dismissOutcome: 'Dismiss results', locateTask: 'Locate task',
+        outcomeUnknown: 'Incomplete response. Check the latest task status.', unnamedTask: 'Untitled task',
 
         footConnected: 'Connected · Auto-refresh',
         footChecking: 'Syncing…',
@@ -962,8 +977,6 @@ window.__ModuleLoader__.load({
         repairNoCode: 'Nothing needed moving',
 
         added: when => `Queued for ${when}`,
-        addedSimple: 'Queued',
-        addedPartial: (count, missed) => `Queued the first ${count}. Retry only the last ${missed}.`,
         refreshed: 'Refreshed · up to date',
         cancelled: 'Removed',
         cancelledMany: n => `Removed ${n} tasks`,
@@ -1039,6 +1052,7 @@ window.__ModuleLoader__.load({
           mixed: 'Some tasks were left alone — refresh to see what remains',
         },
         reasons: {
+          task_changed: 'The task changed. Check it again.', history_changed: 'The record or session status changed.',
           not_queued: 'not in the queue',
           not_found: 'no such task',
           ended: 'already ended',
@@ -1602,6 +1616,12 @@ window.__ModuleLoader__.load({
 .vq-empty h3{margin:0 0 8px;font-size:14.5px;font-weight:600}
 .vq-empty p{margin:0 auto;font-size:12.5px;color:var(--ink-3);max-width:36ch;line-height:1.6;text-wrap:balance}
 .vq-empty .vq-btn{margin-top:18px}
+.vq-scopes{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:16px}
+.vq-page .vq-scopes .vq-btn{margin:0;min-width:0;max-width:100%;height:auto;white-space:normal;
+  overflow-wrap:anywhere;line-height:1.4;padding:8px 12px}
+.vq-scopes .vq-btn svg{flex:none}
+.vq-page .vq-scopes .vq-scope-jump{border-color:var(--ring);background:var(--tint);color:var(--link)}
+.vq-page .vq-scopes .vq-scope-jump:hover{background:var(--selected)}
 
 .vq-queue-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 6px;
   border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-3);flex-wrap:wrap}
@@ -1997,8 +2017,18 @@ window.__ModuleLoader__.load({
 .vq-toast .vq-success path{stroke-width:2.4;stroke-dasharray:24}
 .vq-toast .vq-notices{display:grid;gap:4px;min-width:0}
 .vq-toast .vq-notices small{font:inherit;color:var(--ink-2)}
-.vq-toast .vq-undo{flex:none;pointer-events:auto;cursor:pointer;background:var(--tint);color:var(--link);
-  font:inherit;font-weight:650;padding:6px 10px;min-height:32px;border:1px solid var(--ring);border-radius:8px}
+.vq-toast .vq-undo{display:inline-flex;gap:6px;align-items:center;flex:none;pointer-events:auto;cursor:pointer;
+  background:var(--tint);color:var(--link);font:inherit;font-weight:650;padding:5px 9px;min-height:34px;
+  border:1px solid var(--ring);border-radius:9px}
+.vq-undo-seconds{display:grid;place-items:center;width:20px;height:20px;font-size:11px;font-variant-numeric:tabular-nums}
+.vq-undo-seconds::after{content:attr(data-seconds);grid-area:1/1}
+.vq-undo-clock{grid-area:1/1;transform:rotate(-90deg);width:20px;height:20px}
+.vq-undo-clock circle{opacity:.19}
+@media (prefers-reduced-motion:no-preference){
+  .vq-page[data-motion=full] .vq-undo-clock circle:last-child{opacity:1;stroke-dasharray:100;
+    animation:vqCountdown 8s linear both}
+  @keyframes vqCountdown{from{stroke-dashoffset:0}to{stroke-dashoffset:100}}
+}
 .vq-toast .vq-undo:hover{background:var(--selected)}
 .vq-toast .vq-undo:disabled{opacity:.55;cursor:default}
 
@@ -2597,6 +2627,41 @@ window.__ModuleLoader__.load({
 .vq-queue .vq-state[data-state="review"]{font-weight:600}
 .vq-queue .vq-tbody .vq-trow[data-review="true"]::before{transform:none;opacity:1;background:var(--amber-dot)}
 .vq-queue .vq-trow:has(.vq-row-menu[open]){z-index:3}
+.vq-outcome{--signal:var(--mint);background:color-mix(in srgb,var(--signal) 4%,var(--panel));
+  border:1px solid color-mix(in srgb,var(--signal) 25%,var(--rule));border-radius:12px;margin-top:12px;
+  color:var(--ink);font-size:var(--unit);min-width:0}
+.vq-outcome[data-attention=true]{--signal:var(--amber)}
+.vq-outcome-bar,.vq-outcome-toggle{display:flex;align-items:center;min-width:0;gap:9px}
+.vq-outcome-bar{gap:0;padding-right:4px}
+.vq-outcome-toggle{flex:1;cursor:pointer;background:none;border:none;font:inherit;color:inherit;
+  text-align:left;padding:11px 8px 11px 13px;border-radius:11px;line-height:1.5}
+.vq-outcome-toggle:hover{background:var(--panel-hover)}
+.vq-outcome-toggle strong{font-weight:600}
+.vq-outcome-toggle span{flex:1;color:var(--ink-2)}
+.vq-outcome-toggle svg{flex:none;color:var(--signal)}
+.vq-outcome-toggle svg:last-child{color:var(--ink-3);transition:transform .2s var(--ease)}
+.vq-outcome-toggle[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+.vq-page .vq-outcome .vq-outcome-close{display:grid;place-items:center;min-width:34px;height:34px;padding:0;color:var(--ink-3)}
+.vq-outcome-list{list-style:none;margin:0;padding:0 13px;max-height:min(42vh,320px);overflow:auto;
+  scrollbar-width:thin;scrollbar-color:var(--ring) transparent}
+.vq-outcome-list li{display:grid;align-items:start;grid-template-columns:auto minmax(0,1fr) auto;
+  gap:6px 12px;padding:11px 0;border-top:1px solid var(--rule);line-height:1.55}
+.vq-outcome-state{color:var(--amber);font-size:12px;font-weight:600;line-height:1.7}
+.vq-outcome-list li[data-status=done] .vq-outcome-state{color:var(--mint)}
+.vq-outcome-list li[data-status=failed] .vq-outcome-state{color:var(--red)}
+.vq-outcome-info{display:flex;align-items:baseline;flex-wrap:wrap;min-width:0;gap:2px 7px}
+.vq-outcome-info strong{font-weight:550;min-width:0;overflow-wrap:anywhere}
+.vq-outcome-info span{color:var(--ink-3);font:11px var(--font-mono)}
+.vq-outcome-info small{width:100%;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
+.vq-page .vq-outcome .vq-locate{align-self:center;min-height:30px;color:var(--link);padding-inline:5px}
+@container vqapp (max-width:520px){
+  .vq-outcome-toggle{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1px 7px;padding:9px 10px}
+  .vq-outcome-toggle span{grid-column:2;grid-row:2;font-size:12px;overflow-wrap:anywhere}
+  .vq-outcome-toggle svg:last-child{grid-column:3;grid-row:1/-1}
+  .vq-outcome-list{padding-inline:10px}
+  .vq-outcome-list li{grid-template-columns:auto minmax(0,1fr);gap:4px 9px}
+  .vq-page .vq-outcome .vq-locate{grid-column:2;justify-self:start;padding:0}
+}
 .vq-name-stack{min-width:0;display:grid;gap:2px;text-align:left}
 .vq-name-stack small{color:var(--ink-3);font-size:12px}
 .vq-page .vq-match-source{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -2876,9 +2941,29 @@ window.__ModuleLoader__.load({
   }
 }
 @media (prefers-reduced-motion:no-preference){
+  .vq-page[data-motion=full] :is(.vq-toast[data-show=true][data-tone=error],.vq-sync-error,
+    .vq-budget-edit:has(#vq-budget-error),.vq-input[aria-invalid=true],.vq-stepper:has(input[aria-invalid=true])){
+    animation:vqErrorBorder 180ms ease-out}
+  @keyframes vqErrorBorder{from{border-color:transparent}to{border-color:color-mix(in srgb,var(--red) 68%,var(--line))}}
   .vq-page[data-motion=full] .vq-line[data-selected="true"][data-kind="review"]::before{animation:vqSelect .18s var(--ease)}
   @keyframes vqSelect{from{opacity:0;clip-path:inset(0 95% 0 0)}to{opacity:1;clip-path:inset(0)}}
   @container vqapp (max-width:760px){.vq-inspector{--vq-enter:0 8px}}
+}
+.vq-page :is(.vq-toast[data-tone=error],.vq-sync-error,.vq-budget-edit:has(#vq-budget-error)){
+  border-color:color-mix(in srgb,var(--red) 68%,var(--line))}
+@container vqapp (max-width:520px){
+  .vq-page .vq-match-source{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+  .vq-line-title strong,.vq-queue .vq-tname{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;
+    -webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+  .vq-queue .is-open .vq-tname,.vq-line[data-selected=true] .vq-line-title strong{-webkit-line-clamp:unset}
+  .vq-queue .vq-history-tools{row-gap:6px}
+  .vq-queue .vq-history-tools .vq-link{min-height:32px}
+  .vq-page .vq-scopes .vq-btn{min-height:36px}
+  .vq-queue .vq-confirm .vq-editor-title{min-width:0;overflow-wrap:anywhere}
+}
+@media (max-width:420px){
+  .vq-page .vq-toast{gap:7px;padding:9px 10px;bottom:12px}
+  .vq-page .vq-toast .vq-undo{min-height:36px;padding:5px 8px}
 }
 .vq-page[data-motion=simple] *,.vq-page[data-motion=simple] *::before,.vq-page[data-motion=simple] *::after{
   transition:none!important;animation:none!important;scroll-behavior:auto!important}
@@ -2957,6 +3042,36 @@ window.__ModuleLoader__.load({
     /** A wall-clock reading as a UTC millisecond value, so math ignores the zone. */
     function clockMs(parts) {
       return Date.UTC(parts.y, parts.mo - 1, parts.d, parts.h, parts.mi, parts.s ?? 0)
+    }
+
+    // Write receipts carry both an absolute time and the wall clock displayed
+    // by the Host. Check them in the Host's zone, including daylight changes.
+    function matchesSlot(instant, local, timeZone) {
+      if (typeof instant !== 'string' || typeof local !== 'string' ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(instant)) return false
+      const at = Date.parse(instant)
+      if (!Number.isFinite(at) || new Date(clockMs(parseLocal(instant))).toISOString().slice(0, 19) !== instant.slice(0, 19)) return false
+      const match = /^(\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?)(?: \(([^()]+)\))?$/.exec(local)
+      if (!match || (match[2] && timeZone && match[2] !== timeZone)) return false
+      const wall = match[1].replace('T', ' ')
+      const localMs = clockMs(parseLocal(wall))
+      const stamp = new Date(localMs).toISOString().replace('T', ' ').slice(0, wall.length)
+      if (stamp !== wall || Math.abs(localMs - at) > 14 * 3_600_000 + 60_000) return false
+      const zone = timeZone || match[2]
+      if (!zone) return true
+      try {
+        const format = new Intl.DateTimeFormat('en-US', {
+          timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit',
+        })
+        const p = Object.fromEntries(format.formatToParts(at).map(part => [part.type, part.value]))
+        const formatted = p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute + ':' + p.second
+        return wall === formatted.slice(0, wall.length)
+      } catch {
+        // An older browser may lack the Host's zone. The calendar and
+        // plausible UTC offset checks above still apply.
+        return true
+      }
     }
 
     /** Milliseconds from the wall clock's own midnight: where the band's mark sits. */
@@ -6088,7 +6203,7 @@ window.__ModuleLoader__.load({
 
     // The inner flow root includes the panel's spacing. A fractional track follows
     // its natural height even when a chart arrives or text wraps mid-transition.
-    function useFold(open, value = true) {
+    function useFold(open, value = true, durationMs) {
       const ref = useRef(null)
       const progress = useRef(0)
       const last = useRef(null)
@@ -6131,7 +6246,7 @@ window.__ModuleLoader__.load({
         }
         const frame = fraction => ({ gridTemplateRows: fraction + 'fr', opacity: fraction })
         const simple = mode === 'simple'
-        const duration = simple ? 80 : (open ? 220 : 160) * Math.abs(end - start)
+        const duration = simple ? 80 : (durationMs ?? (open ? 220 : 160)) * Math.abs(end - start)
         if (!simple) node.setAttribute('data-folding', '')
         const animation = playMotion(node, 'fold', simple
           ? [{ opacity: 0 }, { opacity: 1 }]
@@ -6322,8 +6437,23 @@ window.__ModuleLoader__.load({
           strokeLinecap: 'round', vectorEffect: 'non-scaling-stroke' }))
     }
 
+    // A blank field restores the configured cap. The receipt supplies its
+    // effective value, which must also be visible in the post-write snapshot.
+    function confirmedBudget(reply, snapshot, requested) {
+      const result = reply?.result
+      const saved = result?.dailyBudgetUsd
+      const info = snapshot?.window
+      const policy = info?.policy ?? snapshot?.queue?.policy
+      const ledger = snapshot?.queue?.summary?.budget ?? info?.budget
+      return reply?.ok === true && result?.code === undefined && Number.isFinite(saved) && saved >= 0 &&
+        typeof result.persistent === 'boolean' && (requested === null || requested === saved) &&
+        !info?.budgetLoadFailed && policy?.dailyBudgetUsd === saved &&
+        (info?.budgetPersistent === undefined || info.budgetPersistent === result.persistent) &&
+        (ledger?.dailyBudgetUsd == null || ledger.dailyBudgetUsd === saved)
+    }
+
     function QueueSummary(props) {
-      const { t, budget, onRefresh, onToast, currency } = props
+      const { t, budget, onRefresh, onBudgetSaved, currency } = props
       // The policy survives a failed ledger read. Missing spend is not zero.
       const spent = hostNumber(budget?.spentTodayUsd)
       const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)
@@ -6355,6 +6485,8 @@ window.__ModuleLoader__.load({
       // A display currency change must not reinterpret an amount being edited.
       const [input, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
+      const writingBudget = useRef(false)
+      const savedBalance = useRef(null)
       const trigger = useRef(null)
       const editing = input !== null
       const editor = useFold(editing, input)
@@ -6363,6 +6495,12 @@ window.__ModuleLoader__.load({
       useLayoutEffect(() => {
         // Reversing an exit reuses the input, so mount-only autofocus misses it.
         if (editing) budgetField.current?.focus()
+        else if (savedBalance.current) {
+          if (allowMotion(trigger.current?.closest?.('.vq-page'))) {
+            rollBalance(trigger.current.querySelector('#vq-balance-amount'), savedBalance.current, 220)
+          }
+          savedBalance.current = null
+        }
       }, [editing])
       const validation = editing && !draft.valid
         ? Number(draft.value) < 0 ? t.budgetNegative : t.budgetInvalid
@@ -6395,25 +6533,30 @@ window.__ModuleLoader__.load({
         setDraft({ ...draft, value, valid, roll, error: '', dailyBudgetUsd })
       }
       const saveBudget = async () => {
-        if (saving || !draft?.valid) return
+        if (writingBudget.current || saving || !draft?.valid) return
+        writingBudget.current = true
         setSaving(true)
         try {
+          const before = trigger.current?.querySelector?.('#vq-balance-amount')?.textContent
           const body = JSON.stringify({ dailyBudgetUsd: draft.dailyBudgetUsd,
             ...(typeof props.info?.budgetPersistent === 'boolean' && draft.original !== null && !unreadable
               ? { expectedDailyBudgetUsd: draft.original } : {}) })
-          const result = await props.requestJson('/budget', { method: 'POST', body })
-          if (result?.result?.code === 'budget_changed') {
-            setDraft({ ...draft, error: t.budgetChanged })
-            onRefresh({ manual: true })
+          // Losing a response does not mean the write failed. Read once and
+          // keep the editor open until both answers confirm the same cap.
+          const reply = await props.requestJson('/budget', { method: 'POST', body }).catch(() => null)
+          const snapshot = await onRefresh({ manual: true, quiet: true })
+          if (!confirmedBudget(reply, snapshot, draft.dailyBudgetUsd)) {
+            const code = reply?.result?.code
+            const error = code === 'budget_changed' ? t.budgetChanged
+              : code === 'budget_save_failed' ? t.budgetEditFailed : t.budgetUnconfirmed
+            setDraft({ ...draft, error })
             return
           }
-          if (!result?.ok) throw new Error(t.budgetEditFailed)
+          savedBalance.current = before
           cancelEdit()
-          onRefresh({ manual: true })
-          onToast?.(result?.result?.persistent === false ? t.budgetTemporary : t.budgetEditSaved)
-        } catch {
-          setDraft({ ...draft, error: t.budgetEditFailed })
+          onBudgetSaved(reply.result.persistent ? t.budgetEditSaved : t.budgetTemporary)
         } finally {
+          writingBudget.current = false
           setSaving(false)
         }
       }
@@ -6690,11 +6833,46 @@ window.__ModuleLoader__.load({
           h('span', { role: 'status' }, result?.text === text ? result.message : '')))
     }
 
+    // This form posts exactly one task. A count alone cannot prove which
+    // reservation was created, and partial outcomes cannot describe this form.
+    function createdTask(reply, zone) {
+      const result = reply?.result
+      const entry = result?.scheduled?.[0]
+      if (reply?.ok !== true || result?.code !== undefined || result?.uncertain ||
+          !Array.isArray(result?.scheduled) || result.scheduled.length !== 1 || result.scheduledCount !== 1 ||
+          !Array.isArray(result.unscheduled) || result.unscheduled.length || result.unscheduledCount !== 0 || result.shortfall !== 0 ||
+          entry?.taskNumber !== 1 || typeof entry.id !== 'string' || !entry.id || entry.id.trim() !== entry.id ||
+          (result.timeZone !== undefined && zone && result.timeZone !== zone) ||
+          !matchesSlot(entry.scheduledAt, entry.scheduledAtLocal, zone || result.timeZone)) return null
+      return entry
+    }
+
     function advanceQuestion(t, plan, nowLocal, currency) {
       const limit = plan.dailyBudgetUsd > 0
         ? t.advanceRemaining(money(plan.remainingUsd, currency)) : t.advanceNoBudget
       return [t.replaceStart(slotText(t, plan.fromLocal, nowLocal), plan.delaySeconds),
         t.advancePrices[plan.price], limit]
+    }
+
+    function validAdvancePlan(reply, item, zone) {
+      const plan = reply?.result
+      if (reply?.ok !== true || plan?.code !== undefined || plan?.id !== item.id ||
+          typeof plan.quote !== 'string' || !plan.quote.trim() || plan.quote.trim() !== plan.quote ||
+          plan.delaySeconds !== 10 || !['peak', 'valley', 'closing', 'unknown'].includes(plan.price) ||
+          !matchesSlot(item.scheduledAt, plan.fromLocal, zone)) return false
+      const { dailyBudgetUsd: cap, remainingUsd: left } = plan
+      return Number.isFinite(cap) && cap >= 0 && (cap === 0 ? left == null
+        : Number.isFinite(left) && left >= 0 && left <= cap)
+    }
+
+    function confirmedTiming(reply, action, info) {
+      const result = reply?.result
+      if (reply?.ok !== true || result?.code !== undefined || result?.id !== action.id ||
+          result.from !== action.scheduledAt || !matchesSlot(result.to, result.toLocal, info?.timeZone)) return false
+      const from = Date.parse(result.from)
+      const to = Date.parse(result.to)
+      if (to <= Date.parse(info?.nowUtc)) return false
+      return action.kind === 'advance' ? to < from : to > from
     }
 
     function compactTime(t, local, nowLocal) {
@@ -7045,7 +7223,7 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'vq-track', 'aria-label': t.timeline },
         visible.length ? null : h(EmptyState, {
           t, kind: props.terms.length ? 'search' : props.items.length ? 'live' : props.hasArchive ? 'archivedOnly' : 'all',
-          onAdd: props.onAdd, onClearSearch: props.onClearSearch,
+          onAdd: props.onAdd, onClearSearch: props.onClearSearch, scopes: props.scopes, onScope: props.onScope,
         }),
         events.length ? h('ol', null, events.map(nodeFor)) : null)
     }
@@ -7593,8 +7771,13 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'vq-empty' },
         h(EmptyLandscape),
         h('h3', null, body.title),
-        h('p', null, body.text),
-        kind === 'search' ? h(Button, { variant: 'ghost', icon: IconClose, onClick: props.onClearSearch }, t.clearSearch) : null,
+        h('p', null, props.scopes?.length ? t.scopeHint : body.text),
+        kind === 'search' ? h('div', { className: 'vq-scopes' },
+          props.scopes?.map(({ scope, count, first }) =>
+            h(Button, { key: scope, className: 'vq-scope-jump', 'data-scope': scope, variant: 'ghost',
+              icon: scope === 'archive' ? IconArchive : IconLayers,
+              onClick: () => props.onScope(scope, first) }, t.scopeMatches(scope, count))),
+          h(Button, { variant: 'ghost', icon: IconClose, onClick: props.onClearSearch }, t.clearSearch)) : null,
         body.cta ? h(Button, { variant: 'primary', disabled: !props.onAdd, onClick: props.onAdd }, body.cta) : null)
     }
 
@@ -7788,6 +7971,79 @@ window.__ModuleLoader__.load({
       next.focus()
     }
 
+    // Retain only the latest report in this panel. Derive titles from the
+    // local snapshot, never the prompt or error text returned by the host.
+    function batchReport(t, kind, targets, labelOf, receipt, code) {
+      const repair = kind === 'repair'
+      const titles = new Map(targets.map(item => [item.id, labelOf(item.editTitle) || labelOf(item.title)]))
+      const rows = []
+      const add = (id, status, detail = '') => rows.push({
+        id, status, detail, title: id ? titles.get(id) || t.unnamedTask : t.outcomeTitle[kind],
+      })
+      if (!receipt) {
+        // The host decides which tasks need rescheduling. Without a valid
+        // receipt there is no trustworthy per-task list for that operation.
+        const why = describeFailure(t, code, t.outcomeUnknown)
+        if (repair) add(null, 'unknown', why)
+        else for (const id of titles.keys()) add(id, 'unknown', why)
+      } else {
+        for (const { id, reason } of repair ? receipt.rejected : receipt.skipped) {
+          const skipped = ['task_changed', 'history_changed', 'edit_conflict', 'capacity_exceeded',
+            'verify_delivery', 'ended', 'not_found', 'not_queued', 'no_valley_window', 'budget_exceeded'].includes(reason)
+          const status = skipped ? 'skipped' : reason === 'edit_unconfirmed' ? 'unknown' : 'failed'
+          const detail = Object.hasOwn(t.reasons, reason) ? t.reasons[reason] : describeFailure(t, reason)
+          add(id, status, detail)
+        }
+        if (repair) {
+          for (const move of receipt.moved) {
+            const when = parseLocal(move.toLocal)
+            add(move.id, 'done', when ? clockText(when) : '')
+          }
+        } else {
+          for (const id of receipt.deleted) add(id, 'done')
+        }
+      }
+      if (!rows.length) return null
+      const summary = []
+      for (const [state, label] of Object.entries(t.outcomeState)) {
+        const count = rows.filter(row => row.status === state).length
+        if (count) summary.push(!receipt && repair ? label : label + ' ' + count)
+      }
+      if (repair && receipt?.keptCount) summary.push(t.outcomeKept(receipt.keptCount))
+      return { kind, rows, summary: summary.join(' · '), attention: rows.some(row => row.status !== 'done') }
+    }
+
+    function BatchOutcome({ t, report, items, archive, states, onLocate, onDismiss }) {
+      const [expanded, setExpanded] = useState(false)
+      const fold = useFold(expanded, report, 200)
+      const latest = fold.content && new Map(items.map(item => [item.id, item]))
+      const heading = t.outcomeTitle[report.kind]
+      return h('section', { className: 'vq-outcome', 'aria-label': heading, 'data-attention': report.attention,
+        onKeyDown: event => { if (expanded) onEscape(event, () => setExpanded(false)) } },
+        h('div', { className: 'vq-outcome-bar' },
+          h('button', { className: 'vq-outcome-toggle', type: 'button', 'aria-expanded': expanded,
+            'aria-controls': fold.content ? 'vq-outcome-details' : undefined, onClick: () => setExpanded(!expanded) },
+            h(report.attention ? IconInfo : IconTick, { size: 16 }),
+            h('strong', null, heading), h('span', null, report.summary), h(IconChevron, { size: 15 })),
+          h(LinkButton, { className: 'vq-outcome-close', icon: IconClose, 'aria-label': t.dismissOutcome,
+            title: t.dismissOutcome, onClick: onDismiss })),
+        fold.wrap(fold.content && h('ul', { className: 'vq-outcome-list', id: 'vq-outcome-details' },
+          fold.content.rows.map(({ id, title, status, detail }) => {
+            const task = latest.get(id)
+            const locate = task && (status !== 'done' || report.kind === 'repair')
+            const archived = locate && closedActivity(states.get(id)?.kind) && archive.has(archiveKey(task))
+            return h('li', { key: id || 'unknown', 'data-status': status },
+              h('span', { className: 'vq-outcome-state' }, t.outcomeState[status]),
+              h('div', { className: 'vq-outcome-info' },
+                h('strong', { title }, title), id ? h('span', null, shortTaskId(id)) : null,
+                detail ? h('small', null, detail) : null),
+              locate ? h(LinkButton, { className: 'vq-locate', icon: IconFindTask, title: t.locateTask,
+                'aria-label': t.locateTask + ' · ' + title, onClick: () => {
+                  onLocate(archived ? 'archive' : task.status === 'ended' ? 'ended' : 'live', id)
+                } }, t.locateTask) : null)
+          }))))
+    }
+
     function QueueTable(props) {
       const { t, tab, endedOpen, live, query } = props
       const states = new Map()
@@ -7857,6 +8113,16 @@ window.__ModuleLoader__.load({
       const emptyKind = searching ? 'search' : inArchive ? 'archive' : tab === 'live' ? 'live'
         : archived.length ? 'archivedOnly' : tab === 'ended' ? 'ended' : 'all'
       const showEmpty = !shown.length && (tab !== 'all' || filter || !endedGroup.length)
+      // Only look outside the selected scope when it has no results. The
+      // ordinary timeline never reveals the contents of an archived item.
+      const scopes = []
+      if (searching && !(props.view === 'timeline' ? visible : shown).length) {
+        if (visible.length) scopes.push({ scope: 'all', count: visible.length, first: visible[0].id })
+        if (!inArchive) {
+          const hidden = archived.filter(matches)
+          if (hidden.length) scopes.push({ scope: 'archive', count: hidden.length, first: hidden[0].id })
+        }
+      }
       const tabs = [
         { key: 'all', label: t.tabAll, count: counts.all },
         { key: 'live', label: t.tabLive, count: counts.live },
@@ -7950,7 +8216,7 @@ window.__ModuleLoader__.load({
       if (props.view === 'timeline') {
         return h('section', { ...section, className: 'vq-layout', 'data-inspecting': Boolean(navigation.content) },
           viewBar,
-          h(Timeline, { ...props, items, visible, states, terms, sources, hasArchive: archived.length > 0, onClearSearch }),
+          h(Timeline, { ...props, items, visible, states, terms, sources, scopes, hasArchive: archived.length > 0, onClearSearch }),
           navigation.content ? h('aside', {
             className: 'vq-inspector', id: 'vq-inspector', 'aria-hidden': navigation.closing || undefined,
           }, navigation.content) : null)
@@ -7958,6 +8224,11 @@ window.__ModuleLoader__.load({
 
       return h('section', { ...section, className: 'vq-card vq-queue', 'aria-labelledby': 'vq-queue-title' },
         viewBar,
+        props.outcome ? h(BatchOutcome, { key: props.outcome.serial, report: props.outcome, t, items: props.items,
+          archive: props.archive, states, onLocate: props.onLocate, onDismiss: () => {
+            navigation.root.current?.querySelector('.vq-tab[aria-selected="true"]')?.focus({ preventScroll: true })
+            props.onDismissOutcome()
+          } }) : null,
         h('div', { className: 'vq-queue-head' },
           h('h2', { id: 'vq-queue-title', className: 'vq-queue-title' }, t.queue),
           h('div', { className: 'vq-tabs', role: 'tablist', 'aria-label': t.queue, onKeyDown: navigateTabs },
@@ -8003,7 +8274,7 @@ window.__ModuleLoader__.load({
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colCost),
             h('span', { role: 'columnheader', className: 'vq-right' }, t.colActions)),
           showEmpty
-            ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd, onClearSearch })
+            ? h(EmptyState, { t, kind: emptyKind, onAdd: props.onAdd, onClearSearch, scopes, onScope: props.onScope })
             : h('div', { className: 'vq-tbody', role: 'rowgroup' }, shown.map(item => rowFor(item)))),
         h('div', { className: 'vq-queue-foot' },
           !filter && tab === 'all' && endedGroup.length > 0 ?
@@ -8617,6 +8888,52 @@ window.__ModuleLoader__.load({
         h('span', { className: 'vq-dot' }), failed ? t.syncFailed : checking ? t.footChecking : t.footConnected)
     }
 
+    function UndoButton({ t, undo, onUndo, locked }) {
+      const button = useRef(null)
+      // The countdown and the action share an absolute deadline. Neither
+      // background throttling nor another toast may extend the undo period.
+      const remaining = Math.max(1, undo.expires - Date.now())
+      const seconds = Math.min(8, Math.ceil(remaining / 1000))
+      // Switching motion modes or changing the OS preference can recreate
+      // the CSS animation without remounting this component.
+      const alignClock = event => {
+        const ring = event.currentTarget.getAnimations?.().find(a => a.animationName === 'vqCountdown')
+        if (ring) ring.currentTime = Math.max(0, UNDO_ARCHIVE_MS - (undo.expires - Date.now()))
+      }
+      const [, tick] = useState(0)
+      useEffect(() => {
+        let timer
+        const schedule = () => {
+          const ms = undo.expires - Date.now()
+          if (ms > 1000) timer = setTimeout(() => {
+            tick(value => value + 1)
+            schedule()
+          }, (ms - 1) % 1000 + 1)
+        }
+        schedule()
+        return () => clearTimeout(timer)
+      }, [undo.expires])
+      useLayoutEffect(() => {
+        const node = button.current
+        return () => {
+          if (!node || document.activeElement !== node) return
+          const page = node.closest('.vq-page')
+          const target = page?.querySelector('.vq-tab[aria-selected="true"]') ||
+            page?.querySelector('.vq-views [aria-pressed="true"]')
+          target?.focus({ preventScroll: true })
+          target?.scrollIntoView({ block: 'nearest' })
+        }
+      }, [])
+      return h('button', { ref: button, type: 'button', className: 'vq-undo',
+        onClick: onUndo, disabled: locked, 'aria-description': t.undoLimit, title: t.undoLimit },
+        h('span', { className: 'vq-undo-seconds', 'data-seconds': seconds, 'aria-hidden': true },
+          h('svg', { className: 'vq-undo-clock', viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.7 },
+          h('circle', { cx: 10, cy: 10, r: 9 }),
+          h('circle', { cx: 10, cy: 10, r: 9, pathLength: 100, strokeLinecap: 'round', onAnimationStart: alignClock }))),
+        t.undoArchive)
+    }
+
     function Toast(props) {
       const notice = props.notice
       const success = notice?.tone === 'ok' && !props.alert
@@ -8625,7 +8942,7 @@ window.__ModuleLoader__.load({
         if (!success || !icon.current || !allowMotion(icon.current.closest('.vq-page'))) return
         const mark = playMotion(icon.current.querySelector('path'), 'success', [
           { strokeDashoffset: 24 }, { strokeDashoffset: 0 },
-        ], 180)
+        ], notice.budget ? 220 : 180)
         return () => mark?.cancel()
       }, [notice, success])
       return h('div', {
@@ -8638,8 +8955,8 @@ window.__ModuleLoader__.load({
         : h('span', { className: 'vq-dot' }),
       h('span', { className: 'vq-notices' }, notice?.text ?? '',
         props.undo && props.undo !== notice ? h('small', null, props.undo.text) : null),
-      props.undo ? h('button', { type: 'button', className: 'vq-undo', onClick: props.onUndo, disabled: props.locked },
-        props.t.undoArchive) : null)
+      props.undo ? h(UndoButton, { key: props.undo.expires, t: props.t, undo: props.undo,
+        onUndo: props.onUndo, locked: props.locked }) : null)
     }
 /* ------------------------------------------------------------------ */
     /* §5 page — state, polling, and the two halves of the DOM             */
@@ -8949,7 +9266,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function rollBalance(amount, before) {
+    function rollBalance(amount, before, duration = 260) {
       const after = amount?.textContent
       if (!before || !after || before === after || before[0] !== after[0]) return
       const rise = Number(after.slice(1)) > Number(before.slice(1))
@@ -8959,7 +9276,7 @@ window.__ModuleLoader__.load({
         if (old[i] === digit.textContent) return
         digit.dataset.was = old[i]
         digit.toggleAttribute('data-rise', rise)
-        const roll = playMotion(digit, 'balance', [{ translate: rise ? '0 100%' : '0 -100%' }, { translate: '0 0' }], 260)
+        const roll = playMotion(digit, 'balance', [{ translate: rise ? '0 100%' : '0 -100%' }, { translate: '0 0' }], duration)
         roll.onfinish = roll.oncancel = () => {
           if (digit.getAnimations().some(animation => animation.id === 'vq-balance')) return
           delete digit.dataset.was
@@ -9368,6 +9685,7 @@ window.__ModuleLoader__.load({
       const [archive, setArchive] = useState(() => readArchive() || new Set())
       const archiveSnapshot = useRef(archive)
       const [archiveUndo, setArchiveUndo] = useState(null)
+      const archiveIntent = useRef(null)
       const resultMotion = useRef(null)
       const [historySelection, setHistorySelection] = useState(null)
       const deletingHistory = useRef(false)
@@ -9376,6 +9694,12 @@ window.__ModuleLoader__.load({
       const [expandedId, setExpandedId] = useState('')
       const [queueAction, setQueueAction] = useState(null)
       const [lastIssue, setLastIssue] = useState(null)
+      const [outcome, setOutcome] = useState(null)
+      const outcomeSerial = useRef(0)
+      const recordBatch = (kind, targets, receipt, code) => {
+        const report = batchReport(t, kind, targets, labelOf, receipt, code)
+        setOutcome(report && { ...report, serial: ++outcomeSerial.current })
+      }
       const recordIssue = (id, code) => {
         setLastIssue(previous => code
           ? { id, code: REPORT_CODES.has(code) ? code : 'request_failed' }
@@ -9423,18 +9747,34 @@ window.__ModuleLoader__.load({
       // Host right then instead of waiting up to a poll for the window to turn over.
       const dueRef = useRef({ at: restored?.dueAt ?? 0, fired: false })
 
-      // A storage event never fires in the window that made the change.
-      // Read the current set, since a delayed event may already be superseded.
+      // A storage event can arrive late, even while waiting for another
+      // window to finish an archive write. Consult the current selection.
+      useLayoutEffect(() => {
+        archiveIntent.current = { archiveUndo, queueAction, historySelection, blocked: staleQueue || Boolean(busy) }
+      }, [archiveUndo, queueAction, historySelection, staleQueue, busy])
+      const mergeArchive = next => {
+        const previous = archiveSnapshot.current
+        if (!next || sameArchive(next, previous)) return
+        archiveSnapshot.current = next
+        setArchive(next)
+        const { archiveUndo: undo, historySelection: selection } = archiveIntent.current
+        const undoConflict = undo && undo.keys.some(key => !next.has(key))
+        const selectionConflict = selection?.size && payloadRef.current?.queue.items.some(item => {
+          if (!selection.has(item.id)) return false
+          const key = archiveKey(item)
+          return previous.has(key) !== next.has(key)
+        })
+        if (undoConflict) setArchiveUndo(null)
+        if (selectionConflict) {
+          setHistorySelection(null)
+          setQueueAction(action => action?.kind === 'history' ? null : action)
+        }
+        if (undoConflict || selectionConflict) showToast(t.archiveChanged, 'error')
+      }
       useEffect(() => {
         const sync = event => {
           if (event?.key != null && event.key !== ARCHIVE_KEY) return
-          const next = readArchive()
-          if (!next || sameArchive(next, archiveSnapshot.current)) return
-          archiveSnapshot.current = next
-          setArchive(next)
-          setArchiveUndo(null)
-          setHistorySelection(null)
-          setQueueAction(action => action?.kind === 'history' ? null : action)
+          mergeArchive(readArchive())
         }
         window.addEventListener?.('storage', sync)
         window.addEventListener?.('pageshow', sync)
@@ -9536,6 +9876,7 @@ window.__ModuleLoader__.load({
             if (failure?.status === 401 || failure?.status === 403) {
               payloadRef.current = null
               setPayload(null)
+              setOutcome(null)
               setRestored(null)
             }
             if (payloadRef.current?.pendingCosts || payloadRef.current?.pendingChoices || payloadRef.current?.refreshingCosts) {
@@ -9986,8 +10327,9 @@ window.__ModuleLoader__.load({
           if (taskTooLarge(json)) return setFormError(t.tooLarge)
           if (files.length && !await checkFiles(files)) return
           const result = await requestJson('/enqueue', { method: 'POST', timeoutMs: 60_000, body: json })
-          if (result?.result?.code === 'create_unconfirmed' || result?.result?.uncertain ||
-              result?.result?.rollbackFailed?.length) {
+          const outcome = result?.result
+          if (outcome?.code === 'create_unconfirmed' || outcome?.uncertain || outcome?.unconfirmed?.length ||
+              outcome?.rollbackFailed?.length || (outcome?.code && (result.ok !== false || outcome.scheduledCount > 0 || outcome.scheduled?.length))) {
             await verifyCreation(true)
             return
           }
@@ -9999,18 +10341,13 @@ window.__ModuleLoader__.load({
             }
             return
           }
-          const first = result?.result?.scheduled?.[0] ?? null
-          if (!result?.ok || (!first && !(result?.result?.scheduledCount > 0))) {
+          const first = createdTask(result, info?.timeZone)
+          if (!first) {
             await verifyCreation()
             return
           }
-          const when = first?.scheduledAtLocal ? slotText(t, first.scheduledAtLocal, info?.nowLocal) : ''
-          const partial = Number(result?.result?.unscheduledCount ?? result?.result?.shortfall) || 0
-          if (partial > 0) {
-            setNotice({ tone: 'ok', text: t.addedPartial(Number(result?.result?.scheduledCount) || 1, partial) })
-          } else {
-            setNotice({ tone: 'ok', text: when ? t.added(when) : t.addedSimple })
-          }
+          const when = slotText(t, first.scheduledAtLocal, info?.nowLocal)
+          setNotice({ tone: 'ok', text: t.added(when) })
           loadDraft(priorDraft.current || {})
           priorDraft.current = null
           setCwdInvalid(false)
@@ -10118,10 +10455,22 @@ window.__ModuleLoader__.load({
         setRetaskId('')
       }
 
-      const storeArchive = (records, hiding) => {
-        // Merge with other windows. A failed local write must leave records visible.
-        const next = readArchive()
-        if (!next) return false
+      // Serialize the local read/modify/write across tabs when supported.
+      // Never wait for a network request while holding the storage lock.
+      const writeArchive = operation => {
+        const run = () => {
+          if (!mounted.current) return
+          const stored = readArchive()
+          if (!stored) return showToast(t.archiveFailed, 'error')
+          mergeArchive(stored)
+          return operation(stored)
+        }
+        const locks = window.navigator?.locks
+        if (!locks?.request) return run()
+        return locks.request(ARCHIVE_KEY, run).catch(() => showToast(t.archiveFailed, 'error'))
+      }
+      const storeArchive = (stored, records, hiding) => {
+        const next = new Set(stored)
         for (const item of records) {
           if (hiding) next.add(archiveKey(item))
           else next.delete(archiveKey(item))
@@ -10132,8 +10481,8 @@ window.__ModuleLoader__.load({
           if (window.localStorage.getItem(ARCHIVE_KEY) !== encoded) return false
           archiveSnapshot.current = next
           setArchive(next)
-          setArchiveUndo(null)
-          return next
+          setArchiveUndo(current => current && current.keys.every(key => next.has(key)) ? current : null)
+          return true
         } catch {
           return false
         }
@@ -10141,16 +10490,22 @@ window.__ModuleLoader__.load({
 
       const undoArchive = event => {
         if (!archiveUndo || staleQueue || busy || payloadRef.current?.pendingCosts) return
+        const trigger = event?.currentTarget
+        return writeArchive(stored => restoreBatch(stored, trigger))
+      }
+      const restoreBatch = (stored, trigger) => {
+        if (archiveIntent.current.archiveUndo !== archiveUndo || archiveIntent.current.blocked ||
+            payloadRef.current?.pendingCosts) return
         const rows = undoRows(archiveUndo, payloadRef.current)
-        if (!rows || !sameArchive(archiveUndo.after, readArchive())) {
+        if (!rows || !archiveUndo.keys.every(key => stored.has(key))) {
           setArchiveUndo(null)
           return showToast(t.archiveChanged, 'error')
         }
-        if (!storeArchive(rows, false)) return showToast(t.archiveFailed, 'error')
+        if (!storeArchive(stored, rows, false)) return showToast(t.archiveFailed, 'error')
         resultMotion.current = captureResults(panel.current, 'undo', rows)
         // The focused Undo button disappears. Return keyboard users to the
         // restored task if they are still in History, keeping other views put.
-        if (event?.currentTarget && document.activeElement === event.currentTarget && view === 'list') {
+        if (trigger && document.activeElement === trigger && view === 'list') {
           if (tab === 'ended') listOrigin.current = { id: rows[0].id, scrollTop: panel.current.scrollTop }
           else if (tab === 'archive') listJump.current = true
         }
@@ -10158,8 +10513,15 @@ window.__ModuleLoader__.load({
         showToast(t.archiveRestored(rows.length))
       }
 
-      const confirmHistory = async (operation, selected) => {
-        if (busy || staleQueue || deletingHistory.current || queueAction?.operation !== operation) return
+      const confirmHistory = (operation, selected) => {
+        if (operation === 'archive' || operation === 'restore') {
+          return writeArchive(stored => commitHistory(operation, selected, stored))
+        }
+        return commitHistory(operation, selected, readArchive())
+      }
+      const commitHistory = async (operation, selected, stored) => {
+        if (archiveIntent.current.blocked || archiveIntent.current.queueAction !== queueAction ||
+            deletingHistory.current || queueAction?.operation !== operation) return
         const latest = payloadRef.current
         if (!selected.length || latest?.pendingCosts || latest?.refreshingCosts) return
         const origin = actionTrigger.current
@@ -10179,23 +10541,19 @@ window.__ModuleLoader__.load({
             return showToast(t.historyChanged, 'error')
           }
         }
-        const stored = readArchive()
-        if (stored && !sameArchive(stored, archiveSnapshot.current)) {
-          archiveSnapshot.current = stored
-          setArchive(stored)
-          setArchiveUndo(null)
+        if (operation === 'delete') mergeArchive(stored)
+        if (stored && selected.some(item => stored.has(archiveKey(item)) !== (tab === 'archive'))) {
           finishSelection()
           return showToast(t.archiveChanged, 'error')
         }
         if (operation === 'archive' || operation === 'restore') {
           const hiding = operation === 'archive'
-          const after = storeArchive(selected, hiding)
-          if (!after) return showToast(t.archiveFailed, 'error')
+          if (!storeArchive(stored, selected, hiding)) return showToast(t.archiveFailed, 'error')
           if (hiding) {
             resultMotion.current = captureResults(panel.current, 'archive', selected)
             setNotice(null)
             setArchiveUndo({
-              after, expires: Date.now() + UNDO_ARCHIVE_MS,
+              keys: selected.map(archiveKey), expires: Date.now() + UNDO_ARCHIVE_MS,
               stamps: new Map(selected.map(item => [item.id, historySelection.get(item.id)])),
               text: t.archiveSaved(selected.length), tone: 'ok',
             })
@@ -10216,13 +10574,15 @@ window.__ModuleLoader__.load({
           })
           const response = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify({ history }) })
           const receipt = deletionReceipt(response, history.map(entry => entry.id), 'history')
+          recordBatch('history', selected, receipt, response?.result?.code)
           if (!receipt) return showToast(t.historyUnconfirmed, 'error')
           const deleted = receipt.deleted
           const removed = selected.filter(item => deleted.includes(item.id))
-          if (tab === 'archive' && removed.length) storeArchive(removed, false)
+          if (tab === 'archive' && removed.length) await writeArchive(current => storeArchive(current, removed, false))
           if (removed.length === selected.length) showToast(t.historyDeleted(removed.length))
           else showToast(t.historyPartial(removed.length, selected.length - removed.length), 'error')
         } catch {
+          recordBatch('history', selected, null)
           showToast(t.historyUnconfirmed, 'error')
         } finally {
           // A dropped reply can follow a successful delete. Do not offer a blind retry.
@@ -10306,15 +10666,18 @@ window.__ModuleLoader__.load({
         removing.current = true
         setQueueAction(null)
         setBusy('clear')
+        const targets = items.filter(canClear)
         try {
           const body = JSON.stringify({ clearRevision: queueAction.revision })
           const result = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body })
           const receipt = deletionReceipt(result, queueAction.ids, 'clear')
+          recordBatch('clear', targets, receipt, result?.result?.code)
           if (!receipt) return showToast(describeFailure(t, result?.result?.code, t.clearUnconfirmed), 'error')
           const { deleted, skipped } = receipt
           if (skipped.length) showToast(t.clearedPartly(deleted.length, skipped.length), 'error')
           else showToast(deleted.length ? t.cleared(deleted.length) : t.clearEmpty)
         } catch (failure) {
+          recordBatch('clear', targets, null, failure?.code)
           fail(failure, t.clearUnconfirmed)
         } finally {
           await refresh({ manual: true })
@@ -10341,9 +10704,7 @@ window.__ModuleLoader__.load({
             method: 'POST', body: JSON.stringify({ action: 'preview_advance', id, expectedUpdatedAt }),
           })
           const plan = reply?.result
-          if (!reply?.ok || plan?.id !== id || !plan.quote || !plan.fromLocal || plan.delaySeconds !== 10 ||
-              !['peak', 'valley', 'closing', 'unknown'].includes(plan.price) ||
-              !Number.isFinite(plan.dailyBudgetUsd) || (plan.dailyBudgetUsd > 0 && !Number.isFinite(plan.remainingUsd))) {
+          if (!validAdvancePlan(reply, item, info?.timeZone)) {
             reject(plan?.code || 'request_failed')
             if (plan?.code === 'edit_conflict') await refresh({ manual: true })
             return
@@ -10371,7 +10732,7 @@ window.__ModuleLoader__.load({
             method: 'POST', body: JSON.stringify({ id, expectedUpdatedAt, action: kind, ...approval }),
           })
           const result = reply?.result
-          if (reply?.ok && result?.id === id && result.toLocal) {
+          if (confirmedTiming(reply, queueAction, info)) {
             recordIssue(id, null)
             const when = slotText(t, result.toLocal, info?.nowLocal)
             setNotice({ tone: 'ok', text: kind === 'advance' ? t.advanced(when) : t.requeued(when) })
@@ -10399,8 +10760,10 @@ window.__ModuleLoader__.load({
           const { moved, rejected, keptCount, code } = reply?.result ?? {}
           if (reply?.ok !== true || code !== undefined || !Number.isSafeInteger(keptCount) || keptCount < 0 ||
               !Array.isArray(moved) || !validOutcomes(moved.map(entry => entry?.id), rejected)) {
+            recordBatch('repair', items, null, code)
             return showToast(describeFailure(t, code, t.repairUnconfirmed), 'error')
           }
+          recordBatch('repair', items, reply.result)
           if (rejected.length) {
             const why = rejected[0].reason
             const message = Object.hasOwn(t.reasons, why) ? t.reasons[why] : describeFailure(t, why)
@@ -10408,6 +10771,7 @@ window.__ModuleLoader__.load({
           } else if (moved.length) showToast(t.repaired(moved.length))
           else showToast(keptCount ? t.repairKept(keptCount) : t.repairNone)
         } catch (failure) {
+          recordBatch('repair', items, null, failure?.code)
           fail(failure, t.repairUnconfirmed)
         } finally {
           await refresh({ manual: true })
@@ -10573,6 +10937,36 @@ window.__ModuleLoader__.load({
 
       const selectedTitle = useRef(null)
       const listOrigin = useRef(null)
+      const [destination, setDestination] = useState(null)
+      useLayoutEffect(() => {
+        const pane = panel.current
+        if (!destination || !pane?.querySelectorAll) return
+        const row = Array.from(pane.querySelectorAll('.vq-table .vq-trow[data-id]'))
+          .find(node => node.dataset.id === destination.id)
+        const trigger = row?.querySelector('.vq-task')
+        if (!trigger) return focusListDestination(pane)
+        trigger.focus({ preventScroll: true })
+        const bounds = pane.getBoundingClientRect()
+        const box = trigger.getBoundingClientRect()
+        const bottom = pane.querySelector('.vq-toast[data-show="true"]')?.getBoundingClientRect().top ?? Infinity
+        if (box.top < bounds.top || box.bottom > Math.min(bottom, bounds.bottom)) {
+          trigger.scrollIntoView({ block: 'center', behavior: 'instant' })
+        }
+        const mode = motionMode(pane)
+        if (mode === 'off') return
+        const simple = mode === 'simple'
+        const fade = [{ opacity: .25 }, { opacity: 1 }]
+        const scope = destination.search && playMotion(row.closest('.vq-tbody'), 'scope', simple ? fade :
+          [{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }], simple ? 80 : 160)
+        const marker = playMotion(row, 'locate', simple ? fade : [
+          { backgroundColor: 'var(--selected)' }, { backgroundColor: 'var(--tint)', offset: .45 },
+          { backgroundColor: 'transparent' },
+        ], simple ? 80 : 600)
+        return () => {
+          if (scope) scope.cancel()
+          marker.cancel()
+        }
+      }, [destination])
       useLayoutEffect(() => {
         if (view !== 'list') return
         const origin = listOrigin.current
@@ -10615,6 +11009,14 @@ window.__ModuleLoader__.load({
         const origin = listOrigin.current
         setQuery(origin.query)
         switchView('list', origin.expandedId, origin.tab, origin.filter)
+      }
+      const locateTask = (scope, id, search = false) => {
+        listOrigin.current = null
+        listJump.current = false
+        resultMotion.current = null
+        if (!search) setQuery('')
+        switchView('list', '', scope)
+        setDestination({ id, search })
       }
       const backdrop = { kind: palette, theme, obscured: formOpen, motionLevel }
       const header = h('header', { className: 'vq-topbar' },
@@ -10670,13 +11072,17 @@ window.__ModuleLoader__.load({
             t, info, nextSlotText, deferredStart, nowMs: displayNow, syncedMs, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
             items, activeCount, pausedCount: liveItems.length - activeCount, perTask,
             pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable, estimate: node?.estimate,
-            onRefresh: refresh, onToast: showToast, currency, requestJson, readOnly: checking,
+            onRefresh: async options => await refresh(options) ? payloadRef.current : null,
+            onBudgetSaved: text => setNotice({ text, tone: 'ok', budget: true }),
+            currency, requestJson, readOnly: checking,
           }) : null,
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
             t,
             dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
             items, folderGroups, view, selectedTitle, fromList: Boolean(listOrigin.current),
+            onScope: (scope, id) => locateTask(scope, id, true),
+            outcome, onLocate: locateTask, onDismissOutcome: () => setOutcome(null),
             // Only a real view change resets filters, selection and open editors.
             // Explicit jumps to history or a task still use switchView directly.
             onView: next => {

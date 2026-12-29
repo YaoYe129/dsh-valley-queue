@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-29
+
+### Fixed
+
+- Check the schedule count, reservation ID and time before reporting that
+  a new task was added. Retain drafts when the host response is inconsistent.
+- Read back the effective budget and keep the entered amount on an
+  unconfirmed save. Verify original and target times for individual changes.
+- Keep unrelated archive selections and undo actions across windows. Reject
+  conflicting changes and return focus when the active undo button expires.
+
+### Added
+
+- Show the remaining seconds to undo an archive. Look for matches in
+  other views when a search returns no results, keeping the query intact.
+- Expand the latest batch result in Tasks to review individual outcomes
+  and locate tasks that remain in the queue.
+
+### Changed
+
+- Improve narrow layouts for long titles, match labels, notices and actions.
+  Animate scope changes, task location, batch details, confirmed budget
+  changes and error borders according to the user's motion settings.
+- Scheduling policy, budget calculation and configuration format are unchanged.
+
 ## [1.1.2] - 2026-12-29
 
 Scheduling and budget rules are unchanged.
@@ -436,7 +461,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.3
 [1.1.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.2
 [1.1.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.1
 [1.1.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.0
