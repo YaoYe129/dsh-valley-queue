@@ -46,6 +46,11 @@ maintainer a reasonable window to ship a fix before publishing details.
 - Archived record identifiers and alert preferences are stored in the browser.
   Desktop alerts are optional and contain only status labels and counts.
   Budget settings use the plugin configuration or the host profile directory.
+- Starting with 1.0.2, if the host profile's dispatch hold file is unreadable,
+  new holds can use a separate `.pending.holds.json` file. Both files contain
+  only reservation IDs, revision timestamps and scheduled times.
+  Sidebar removal requests use revision fingerprints so the client does
+  not need to send task content back to confirm a deletion.
 - The sidebar panel talks to the Host over same-origin, loopback-only endpoints under
   `/api/valley-queue/*`. Requests from a remote address or marked cross-site are rejected
   with `403`.

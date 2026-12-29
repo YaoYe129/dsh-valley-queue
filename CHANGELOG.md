@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2]
+
+### Fixed
+
+- Bind sidebar removal and clear confirmations to the tasks shown when
+  the confirmation opened. Recheck the queue before deleting anything.
+  Skip later changes during a clear and keep newly added tasks.
+- Recheck the 60-second confirmation, the 30-second lead time, the price
+  period and the budget day after slow host checks for an early start.
+- Disable workspace creation and folder selection while a copied task
+  is awaiting a decision about discarding its draft.
+- Apply changes to host dispatch limits immediately when there is no
+  saved override, including on hosts without a configuration editor.
+- Keep small budgets editable at their original precision. Display a
+  positive charge below the rounding threshold as `<$0.01` or `<¥0.01`.
+- Preserve unreadable dispatch records and keep the warning visible.
+  Store new holds separately during recovery. Restore only pauses whose
+  ID, revision and scheduled time still match the host.
+
 ## [1.0.1]
 
 ### Added
@@ -341,7 +360,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.2
 [1.0.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.1
 [1.0.0]: README.en.md#install
 [0.15.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v0.15.1

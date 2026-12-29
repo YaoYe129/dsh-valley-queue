@@ -1932,12 +1932,37 @@ async function panelRead(operation, fallback) {
   }
 }
 
+// Bind a panel confirmation to the schedule the user actually saw. Include
+// content for older Hosts without updatedAt, but never echo prompts on POST.
+function removalRevision(task) {
+  const target = task.target
+  const last = task.lastDelivery
+  return createHash('sha256').update(JSON.stringify([
+    task.id, task.createdAt, task.updatedAt, task.kind, task.status, task.scheduledAt,
+    !!task.dispatchHeld, !!task.executionActive, task.title, task.prompt,
+    target?.kind, target?.sessionId, target?.create?.cwd, target?.create?.workspaceId,
+    target?.create?.agentPreset, !!last, last?.deliveredAt, last?.targetSessionId, last?.messageId,
+  ])).digest('hex')
+}
+
+function clearable(task) {
+  return (task.status === 'active' || task.status === 'paused') && !task.lastDelivery && !task.executionActive
+}
+
+function clearRevision(revisions) {
+  // Presentation order and unrelated history do not affect the confirmation.
+  return createHash('sha256').update(revisions.sort().join('')).digest('hex')
+}
+
 /** One schedule read and one clock for the complete panel, even on cold start. */
 async function sendPanelState(ctx, config, tools, req, res) {
   const tasks = await readQueue(ctx, config)
   const now = Date.now()
   const claimed = claimedInstants(tasks)
   const queue = queueInfo(config, tasks, now, { active: false, detail: true }, claimed, ctx)
+  const revisions = new Map(tasks.map(task => [task.id, removalRevision(task)]))
+  for (const item of queue.items) item.removeRevision = revisions.get(item.id)
+  queue.clearRevision = clearRevision(tasks.filter(clearable).map(task => revisions.get(task.id)))
   const state = {
     ok: true,
     window: {
@@ -2164,6 +2189,21 @@ async function handleHttp(config, tools, req, res, ctx) {
     if (path === '/api/valley-queue/cancel') {
       if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' })
       const body = await readJsonBody(req)
+      // Never combine a guarded confirmation with legacy ids/all. Older
+      // endpoints must reject an unfamiliar request without deleting anything.
+      if (body?.remove !== undefined || body?.clearRevision !== undefined) {
+        const single = body.remove !== undefined
+        const id = body.remove?.id
+        const revision = single ? body.remove?.revision : body.clearRevision
+        if (Object.keys(body).length !== 1 || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
+            (single && (typeof id !== 'string' || !id || id.trim() !== id))) {
+          return writeJson(res, 400, { ok: false, error: 'invalid_confirmation' })
+        }
+        const result = await tools.cancel.execute(single
+          ? { ids: [id], removeRevision: revision } : { all: true, clearRevision: revision })
+        writeJson(res, 200, { ok: !result.code && (!single || result.deleted?.includes(id)), result })
+        return
+      }
       // A history request never carries ordinary cancellation ids. An older
       // host must reject it rather than cancelling a reactivated schedule.
       if (body?.history !== undefined) {
@@ -2904,6 +2944,8 @@ function checkAdvance(config, others, now, budget) {
   return {
     at, price: advancePrice(config, at), pricing: pricingKey(config),
     limit: budget?.dailyBudgetUsd ?? 0, remaining: budget?.remainingUsd ?? null,
+    // An identical balance tomorrow does not carry today's confirmation.
+    budgetDay: budgetDays.get(budget),
   }
 }
 
@@ -2914,6 +2956,7 @@ function quoteAdvance(config, task, state, now) {
   const quote = {
     id: task.id, key, version: task.updatedAt, from: task.scheduledAt, issued: now,
     price: state.price, pricing: state.pricing, limit: state.limit, remaining: state.remaining,
+    budgetDay: state.budgetDay,
   }
   advanceQuotes.set(config, quote)
   return {
@@ -2950,6 +2993,9 @@ async function rescheduleOne(ctx, config, request) {
   const listed = queued.find(entry => entry.id === id)
   if (!listed || listed.updatedAt !== expectedUpdatedAt || listed.status !== task.status ||
       listed.lastDelivery || listed.executionActive) return { code: 'edit_conflict' }
+  // Passive session probes can take seconds. Finish them before the final
+  // reservation read and clock sample that govern the quote and new start.
+  const full = advance && await dispatchers.get(ctx)?.full(queued)
   const current = await matchingReservation(ctx, task)
   const now = Date.now()
   if (!current || !eligible(current, now, config)) return { code: 'edit_conflict' }
@@ -2961,13 +3007,14 @@ async function rescheduleOne(ctx, config, request) {
   })
   if (refusal) return { code: refusal.code }
   if (advance) {
-    if (await dispatchers.get(ctx)?.full(queued)) return { code: 'dispatch_full' }
+    if (full) return { code: 'dispatch_full' }
     const state = checkAdvance(config, others, now, budget)
     if (state.code) return state
     if (action === 'preview_advance') return quoteAdvance(config, current, state, now)
     if (now < quote.issued || now - quote.issued >= ADVANCE_QUOTE_MS ||
         quote.from !== current.scheduledAt || quote.price !== state.price || quote.pricing !== state.pricing ||
-        quote.limit !== state.limit || quote.remaining !== state.remaining) return { code: 'quote_changed' }
+        quote.limit !== state.limit || quote.remaining !== state.remaining ||
+        quote.budgetDay !== state.budgetDay) return { code: 'quote_changed' }
     const result = await replaceTiming(ctx, config, current, state.at)
     if (!result.code) {
       if (!earlyStarts.has(config)) earlyStarts.set(config, new Map())
@@ -3681,8 +3728,10 @@ function registerTools(ctx, config) {
         if (args?.all === true) {
           // Keep the original revisions even when the Host returns live rows.
           // A later edit or delivery must not become part of an earlier clear.
-          selected = new Map(queued.filter(task => !task.executionActive && !task.lastDelivery &&
-            (task.status === 'active' || task.status === 'paused')).map(task => [task.id, pinSnapshot(task)]))
+          selected = new Map(queued.filter(clearable).map(task => [task.id, pinSnapshot(task)]))
+          if (args.clearRevision && clearRevision(Array.from(selected.values(), removalRevision)) !== args.clearRevision) {
+            return { code: 'queue_changed' }
+          }
           ids = [...selected.keys()]
           if (ids.length === 0) return { deleted: [], skipped: [], discarded: [] }
         }
@@ -3692,6 +3741,9 @@ function registerTools(ctx, config) {
       const orphaned = []
       const preserve = new Set()
       for (const raw of ids) {
+        // Until the first successful deletion a conflict cancels the full
+        // confirmation. Later conflicts are reported as individual skips.
+        if (args.clearRevision && !deleted.length && skipped.length) break
         const id = typeof raw === 'string' ? raw.trim() : ''
         if (id === '') {
           skipped.push({ id: raw, reason: 'invalid_id' })
@@ -3699,6 +3751,9 @@ function registerTools(ctx, config) {
         }
         try {
           const task = await queueSchedule(ctx).view({ id })
+          if (args.removeRevision && (!task || task.code || removalRevision(task) !== args.removeRevision)) {
+            return { code: 'queue_changed' }
+          }
           if (task?.code === 'schedule_not_found') {
             skipped.push({ id, reason: 'not_found' })
             continue
@@ -3724,13 +3779,14 @@ function registerTools(ctx, config) {
               continue
             }
           }
-          const pending = (task.status === 'active' || task.status === 'paused') && !task.lastDelivery && !task.executionActive
+          const pending = clearable(task)
           if (selected && !pending) {
             skipped.push({ id, reason: 'ended' })
             continue
           }
           const original = selected?.get(id)
-          if (selected && (!matchesReservation(task, original) || task.updatedAt !== original.updatedAt)) {
+          if (selected && (!matchesReservation(task, original) || task.updatedAt !== original.updatedAt ||
+              (args.clearRevision && removalRevision(task) !== removalRevision(original)))) {
             skipped.push({ id, reason: 'edit_conflict' })
             continue
           }
@@ -3751,6 +3807,10 @@ function registerTools(ctx, config) {
         } catch (error) {
           skipped.push({ id, reason: error instanceof Error ? error.message : String(error) })
         }
+      }
+      if ((args.clearRevision || args.removeRevision) && !deleted.length && skipped.length) {
+        const changed = ['not_found', 'not_queued', 'edit_conflict', 'ended', 'schedule_conflict']
+        return { code: changed.includes(skipped[0].reason) ? 'queue_changed' : 'removal_unconfirmed' }
       }
       for (const [id, { sessionId }] of preparedSessions(ctx)) {
         if (preserve.has(sessionId)) preparedSessions(ctx).delete(id)

@@ -2159,6 +2159,105 @@ test('recurring Host tasks sharing a queue prefix are left alone by every queue 
   assert.deepEqual(h.scheduled, before)
 })
 
+function removalPanel(...rows) {
+  const settings = { windowsSource: 'config', windows: allDay, dispatchMode: 'staggered' }
+  const h = harness(settings, {}, rows)
+  const config = testing.resolveConfig(settings)
+  const request = async body => {
+    const res = fakeResponse()
+    await testing.handleHttp(config, apiOf(h.tools), fakeRequest(body === undefined ? {} : {
+      method: 'POST', url: '/api/valley-queue/cancel', body,
+    }), res, h.ctx)
+    return { status: res.record.status, ...JSON.parse(res.record.body) }
+  }
+  return { ...h, request, read: async () => (await request()).queue }
+}
+
+test('an old clear cannot delete a changed set, including a same-size replacement', async () => {
+  for (const change of [
+    rows => rows.push(pending('c', '08:00')),
+    rows => rows.pop(),
+    rows => { rows[1] = pending('c', '08:00') },
+    rows => { rows[1].prompt = 'edited on a legacy Host' },
+    rows => { rows[1].updatedAt = iso('06:30') },
+    rows => { rows[1].status = 'paused' },
+    rows => { rows[1].executionActive = true },
+    rows => { rows[1] = delivered('b') },
+  ]) {
+    const h = removalPanel(pending('a', '07:20'), pending('b', '07:40'))
+    const { clearRevision } = await h.read()
+    assert.match(clearRevision, /^[a-f0-9]{64}$/)
+    change(h.scheduled)
+    const before = structuredClone(h.scheduled)
+    const reply = await h.request({ clearRevision })
+    assert.equal(reply.result.code, 'queue_changed')
+    assert.deepEqual(h.scheduled, before)
+  }
+})
+
+test('a clear ignores presentation order and history but protects rows edited during deletion', async () => {
+  const h = removalPanel(pending('a', '07:20'), pending('b', '07:40', { status: 'paused' }))
+  const { clearRevision } = await h.read()
+  h.scheduled.reverse()
+  h.scheduled.push(delivered('history'), pending('busy', '08:00', { executionActive: true }))
+  assert.equal((await h.read()).clearRevision, clearRevision)
+  const edit = h.ctx.schedule.edit
+  h.ctx.schedule.edit = async request => {
+    const reply = await edit(request)
+    h.scheduled[0].prompt = 'changed after the first delete'
+    h.scheduled.push(pending('new', '08:20'))
+    return reply
+  }
+  const { result } = await h.request({ clearRevision })
+  assert.deepEqual(result.deleted, ['b'])
+  assert.deepEqual(result.skipped, [{ id: 'a', reason: 'edit_conflict' }])
+  assert.deepEqual(h.scheduled.map(row => row.id), ['a', 'history', 'busy', 'new'])
+})
+
+test('a conflict before the first delete stops a clear and a lost reply never retries', async () => {
+  for (const lost of [false, true]) {
+    const h = removalPanel(pending('a', '07:20'), pending('b', '07:40'))
+    const { clearRevision } = await h.read()
+    const { edit, view } = h.ctx.schedule
+    let writes = 0
+    h.ctx.schedule.view = async request => {
+      const task = await view(request)
+      if (!lost) task.updatedAt = iso('07:10')
+      return task
+    }
+    h.ctx.schedule.edit = async request => {
+      writes++
+      await edit(request)
+      throw new Error('lost acknowledgement')
+    }
+    const reply = await h.request({ clearRevision })
+    assert.equal(reply.result.code, lost ? 'removal_unconfirmed' : 'queue_changed')
+    assert.equal(writes, lost ? 1 : 0)
+    assert.deepEqual(h.scheduled.map(row => row.id), lost ? ['b'] : ['a', 'b'])
+  }
+})
+
+test('a single removal is bound to the displayed revision and delivery, including on history rows', async () => {
+  const h = removalPanel(pending('a', '07:20', { updatedAt: iso('06:00') }))
+  const removal = async () => ({ id: 'a', revision: (await h.read()).items[0].removeRevision })
+  const original = await removal()
+  h.scheduled[0].updatedAt = iso('06:30')
+  assert.equal((await h.request({ remove: original })).result.code, 'queue_changed')
+  const edited = await removal()
+  h.scheduled[0] = delivered('a')
+  assert.equal((await h.request({ remove: edited })).result.code, 'queue_changed')
+  const ended = await removal()
+  h.scheduled[0].lastDelivery.targetSessionId = 'other'
+  assert.equal((await h.request({ remove: ended })).result.code, 'queue_changed')
+  const fresh = await removal()
+  for (const bad of [{ remove: fresh, all: true }, { remove: fresh, ids: ['a'] }, { remove: {} },
+    { clearRevision: null }, { remove: fresh, clearRevision: fresh.revision }, { remove: fresh, history: [] }]) {
+    assert.equal((await h.request(bad)).status, 400)
+  }
+  assert.equal(h.scheduled.length, 1)
+  assert.deepEqual((await h.request({ remove: fresh })).result.deleted, ['a'])
+})
+
 test('clearing the queue preserves unrelated schedules, in-flight deliveries and intervening edits', async t => {
   t.mock.method(Date, 'now', () => utc('07:00'))
   const h = harness({ windowsSource: 'config', windows: allDay }, {}, [

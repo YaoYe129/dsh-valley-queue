@@ -4,7 +4,7 @@
  * versioned pauses, never as a second copy of a prompt or a new schedule.
  */
 import { planResume } from './valley-queue.js'
-import { readHolds, samePause, waitingOnce, writeRestarts } from './valley-restart.js'
+import { openHolds, samePause, waitingOnce } from './valley-restart.js'
 import { readSessionIndex, receiptFor } from './valley-session.js'
 import { INVALID_PROFILE_SETTING, readProfileSettings, writeProfileSettings } from './valley-panel.js'
 
@@ -64,7 +64,8 @@ export function dispatchPreferences(config, restart, editor) {
     get persistent() { return Boolean(file || editor()) },
     update(candidate) {
       configured = dispatchSettings(candidate)
-      if (!file) set(configured)
+      // A fallback save path alone does not override the live Host settings.
+      if (saved === undefined) set(configured)
     },
     async save(body) {
       const next = dispatchSettings(body)
@@ -204,36 +205,62 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
   // still carry their old, now overdue times. Only the verified pauses can
   // inherit this floor. A user edit or a successful retime drops it.
   const afterRestart = new WeakMap()
-  const paths = files.map(file => file.replace(/\.json$/, '.holds.json'))
+  // A damaged primary must not strand newly confirmed pauses across a reload.
+  // Older prefixes remain read-only, including any pending recovery file.
+  const records = files.flatMap(file => ['.holds.json', '.pending.holds.json']
+    .map(suffix => openHolds(file.replace(/\.json$/, suffix), log)))
+  const [primary, backup] = records
+  const unreadable = () => records.some(record => record.failed)
+  const changed = new Set()
   let dirty = false
-  let changed = false
+  let cleanup = false
   let problem = false
   let stopped = false
   let timer, nextCheck
-  for (const path of paths) {
-    try {
-      for (const marker of readHolds(path)) {
-        if (!held.has(marker.id)) held.set(marker.id, marker)
+  function loadHolds(byId) {
+    const loaded = new Set()
+    cleanup = false
+    for (const record of records) {
+      for (const marker of record.markers) {
+        // A local edit may have committed before we could store its receipt.
+        if (changed.has(marker.id)) continue
+        const task = byId?.get(marker.id)
+        if (byId && !samePause(task, marker)) {
+          if (record === primary || record === backup) cleanup = true
+          continue
+        }
+        loaded.add(marker.id)
+        // Keep the original object for restart ordering and rollback checks.
+        if (!held.has(marker.id) || (byId && !samePause(task, held.get(marker.id)))) {
+          held.set(marker.id, markerOf(marker))
+        }
       }
-    } catch {
-      problem = true
-      log('could not load dispatch holds')
+    }
+    for (const id of held.keys()) {
+      if (!changed.has(id) && !loaded.has(id)) held.delete(id)
     }
   }
+  loadHolds()
   const owns = task => samePause(task, held.get(task?.id))
   const project = task => owns(task) ? { ...task, status: 'active', dispatchHeld: true } : task
   const remember = task => {
     if (!task?.updatedAt || !samePause(task, task)) throw new Error('Unconfirmed dispatch hold')
     held.set(task.id, markerOf(task))
-    changed = true
+    changed.add(task.id)
   }
   const forget = id => {
-    if (held.delete(id)) changed = true
+    if (held.delete(id)) changed.add(id)
   }
   const persist = async () => {
-    if (!changed || !paths.length) return
-    await writeRestarts(paths[0], [...held.values()])
-    changed = false
+    if (primary) {
+      const merge = !primary.failed && backup.markers.length > 0
+      if (!changed.size && !cleanup && !merge) return
+      const target = primary.failed ? backup : primary
+      await target.save([...held.values()])
+      if (merge) await backup.save([])
+    }
+    changed.clear()
+    cleanup = false
   }
   function request(delay = 30) {
     const now = Date.now()
@@ -267,6 +294,7 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
     const tasks = snapshot.map(task => ({ ...task }))
     if (stopped) return
     const byId = new Map(tasks.map(task => [task.id, task]))
+    if (records.length) loadHolds(byId)
     for (const id of held.keys()) if (!owns(byId.get(id))) forget(id)
     const running = await tracker.read(tasks)
     const limit = dispatchLimit(config)
@@ -347,20 +375,25 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
   async function reconcile() {
     if (stopped) return
     dirty = false
+    let snapshot
     try {
-      await balance(await read())
+      // A repaired file may contain newer revisions than an earlier Host
+      // snapshot. Validate against a fresh, complete list before merging.
+      if (records.length) await Promise.all(records.map(record => record.refresh()))
+      snapshot = await read()
+      await balance(snapshot)
       problem = false
     } catch (error) {
       problem = true
       log('dispatch check failed', String(error))
     }
     try {
-      await persist()
+      if (snapshot) await persist()
     } catch {
       problem = true
       log('could not persist dispatch holds')
     }
-    if (held.size || problem || tracker.running.size) request(5000)
+    if (held.size || problem || unreadable() || tracker.running.size) request(5000)
   }
 
   const schedule = {
@@ -424,7 +457,7 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
       }
       return task.updatedAt
     },
-    async flush() { if (dirty || changed) await reconcile() },
+    async flush() { if (dirty || changed.size) await reconcile() },
     start() {
       ctx.on?.('schedule/changed', () => request())
       ctx.effect(() => () => {
@@ -438,7 +471,7 @@ export function createDispatcher(ctx, config, { files = [], read, run, preferenc
       return {
         ...dispatchSettings(config), running: running.size,
         held: tasks.filter(task => task.dispatchHeld).length, persistent: preferences.persistent,
-        ...(problem || preferences.failed || tracker.uncertain ? { warning: true } : {}),
+        ...(problem || unreadable() || preferences.failed || tracker.uncertain ? { warning: true } : {}),
       }
     },
     async full(tasks) {

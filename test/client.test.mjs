@@ -148,6 +148,7 @@ const PAYLOAD = {
   },
   queue: {
     titlePrefix: '【谷价】',
+    clearRevision: 'c'.repeat(64),
     activeCount: 2,
     // Averaged from real finished runs. Null here would mean "nothing has
     // finished yet", which the panel must render as no price at all.
@@ -166,6 +167,7 @@ const PAYLOAD = {
     items: [
       {
         id: 'schedule-1',
+        removeRevision: 'a'.repeat(64),
         status: 'active',
         title: '【谷价】写周报',
         prompt: '整理本周进展',
@@ -1269,6 +1271,36 @@ function budgetRange(page) {
 const slideBudget = (page, value) => page.act(() => budgetRange(page).onInput({ target: { value } }))
 const budgetWrites = page => page.calls.filter(c => c.url.endsWith('/budget')).map(c => JSON.parse(c.body))
 
+test('sub-cent budgets retain their editable value and original USD cap across display changes', async () => {
+  for (const [locale, edit, save, toggle, symbol, value, next] of [
+    ['zh-CN', '修改预算', '保存', '切换为 USD', '¥', '0.0072', '0.0144'],
+    ['en-US', 'Edit budget', 'Save', 'Switch to CNY', '$', '0.001', '0.002'],
+  ]) {
+    const data = structuredClone(PAYLOAD)
+    data.window.budgetPersistent = true
+    Object.assign(data.queue.summary.budget, { dailyBudgetUsd: 0.001, remainingUsd: 0.001, spentTodayUsd: 0 })
+    const page = await mount({ locale, respond: call => call.url.endsWith('/budget') ? { ok: true } : data })
+    const click = label => page.act(() => clickable(page.tree, label))
+    await click(edit)
+    assert.equal(budgetInput(page).value, value)
+    assert.equal(budgetInput(page).step, 'any')
+    assert.equal(budgetRange(page)['aria-valuetext'], symbol + value)
+    assert.equal(textOf(component(page, 'vq-range-tag')).replaceAll(' ', ''), symbol + value)
+    await click(save)
+    await click(edit)
+    await click(toggle)
+    assert.equal(budgetInput(page).value, value)
+    await click(save)
+    await click(locale === 'en-US' ? 'Switch to USD' : '切换为 CNY')
+    await click(edit)
+    await page.act(() => budgetInput(page).onInput({ target: { value: next } }))
+    assert.equal(budgetRange(page)['aria-valuetext'], symbol + next)
+    await click(save)
+    assert.deepEqual(budgetWrites(page), [0.001, 0.001, 0.002].map(dailyBudgetUsd =>
+      ({ dailyBudgetUsd, expectedDailyBudgetUsd: 0.001 })))
+  }
+})
+
 test('the budget slider edits the draft currency and only writes on save', async () => {
   const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
   await page.act(() => clickable(page.tree, '修改预算'))
@@ -1345,7 +1377,10 @@ test('cancelling a slider adjustment restores both budget controls without a wri
 test('invalid budget drafts cannot disable the guard and only an empty field resets it', async () => {
   const page = await mount({ respond: call => call.url.endsWith('/budget') ? { ok: true } : PAYLOAD })
   await page.act(() => clickable(page.tree, '修改预算'))
-  for (const target of [{ value: '-1' }, { value: '1e999' }, { value: '', validity: { valid: false, badInput: true } }]) {
+  for (const target of [
+    { value: '-1' }, { value: '1e999' }, { value: '1e-999' }, { value: '5e-324' },
+    { value: '', validity: { valid: false, badInput: true } },
+  ]) {
     await page.act(() => budgetInput(page).onInput({ target }))
     const save = nodes(page.tree).find(node => node.type === 'button' && textOf(node) === '保存')
     assert.equal(save.props.disabled, true)
@@ -2192,7 +2227,7 @@ test('only one queue action opens at once and Escape restores focus without canc
   assert.equal(page.calls.filter(c => c.url.endsWith('/cancel')).length, 0)
 })
 
-test('removing a task asks once and posts the id', async () => {
+test('removing a task asks once and sends only a versioned request', async () => {
   const page = await mountList()
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '移除'))
   assert.match(page.text(), /确认移除/, 'the first click only asks')
@@ -2202,7 +2237,46 @@ test('removing a task asks once and posts the id', async () => {
   await page.settle()
   const sent = page.calls.find(call => call.url.endsWith('/cancel'))
   assert.ok(sent, 'the second click sends the request')
-  assert.deepEqual(JSON.parse(sent.body), { ids: ['schedule-1'] })
+  assert.deepEqual(JSON.parse(sent.body), { remove: { id: 'schedule-1', revision: 'a'.repeat(64) } })
+})
+
+test('a refresh invalidates stale clear and remove confirmations even at the same count', async () => {
+  for (const clear of [false, true]) {
+    const data = structuredClone(PAYLOAD)
+    const page = await mountList({ respond: () => structuredClone(data) })
+    await page.act(() => clear ? clickable(page.tree, '清空未执行') : clickable(rowOf(page.tree, '写周报'), '移除'))
+    assert.match(page.text(), /确认清空|确认移除/)
+    data.queue.clearRevision = 'd'.repeat(64)
+    data.queue.items[0].removeRevision = 'e'.repeat(64)
+    if (clear) data.queue.items[0].id = 'replacement'
+    await page.act(() => byAria(page.tree, '刷新').props.onClick({}))
+    assert.doesNotMatch(page.text(), /确认清空|确认移除/)
+    assert.equal(page.calls.some(call => call.url.endsWith('/cancel')), false)
+  }
+})
+
+test('a legacy Host without confirmation revisions cannot receive an unguarded cancellation', async () => {
+  const data = structuredClone(PAYLOAD)
+  delete data.queue.clearRevision
+  delete data.queue.items[0].removeRevision
+  const page = await mountList({ respond: () => data })
+  await page.act(() => clickable(page.tree, '清空未执行'))
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '移除'))
+  assert.match(page.text(), /无法核对任务版本/)
+  assert.doesNotMatch(page.text(), /确认清空|确认移除/)
+  assert.equal(page.calls.some(call => call.url.endsWith('/cancel')), false)
+})
+
+test('a clear sends the original revision without an unguarded fallback and refreshes on conflict', async () => {
+  const page = await mountList({ respond: call => call.url.endsWith('/cancel')
+    ? { ok: false, result: { code: 'queue_changed' } } : PAYLOAD })
+  await page.act(() => clickable(page.tree, '清空未执行'))
+  await page.act(() => clickable(page.tree, '确认清空'))
+  const sent = page.calls.filter(call => call.url.endsWith('/cancel'))
+  assert.deepEqual(sent.map(call => JSON.parse(call.body)), [{ clearRevision: 'c'.repeat(64) }])
+  assert.match(page.text(), /任务已变化/)
+  assert.doesNotMatch(page.text(), /确认清空/)
+  assert.ok(page.calls.at(-1).url.endsWith('/state'))
 })
 
 test('an unconfirmed identity directs the user to verify the target session', async () => {
@@ -3128,6 +3202,54 @@ test('budget cards and the task dialog distinguish a sub-cent balance from an ex
     assert.ok(textOf(component(page, 'vq-budget vq-stat')).includes(small))
     await page.act(() => clickable(page.tree, locale === 'zh-CN' ? '加入任务' : 'Add task'))
     assert.ok(textOf(nodes(page.tree).find(n => n.props.role === 'dialog')).includes(small))
+  }
+})
+
+test('small charges, estimates and advance previews round after currency conversion', async () => {
+  for (const [locale, amount, expected, details, advance, history, add] of [
+    ['en-US', 0.001975986, '<$0.01', 'Details', 'Start earlier', 'History', 'Add task'],
+    ['zh-CN', 0.001975986, '¥0.01', '详情', '提前执行', '历史', '加入任务'],
+    ['zh-CN', 0.0001, '<¥0.01', '详情', '提前执行', '历史', '加入任务'],
+  ]) {
+    const data = structuredClone(PAYLOAD)
+    const [active, finished] = data.queue.items
+    Object.assign(active, { canAdvance: true, updatedAt: 'v1' })
+    finished.receipt.costUsd = amount
+    data.queue.estimate.costUsd = amount
+    Object.assign(data.queue.summary.budget, { spentTodayUsd: amount, averageRunCostUsd: amount })
+    const page = await mountList({ locale, respond: call => call.url.endsWith('/reschedule')
+      ? { ok: true, result: { id: active.id, quote: 'q', price: 'valley', dailyBudgetUsd: 1,
+        remainingUsd: amount, delaySeconds: 10, fromLocal: active.scheduledAtLocal } }
+      : data })
+    const row = () => rowOf(page.tree, '写周报')
+    const showsAmount = node => assert.ok(textOf(node).includes(expected), textOf(node))
+    showsAmount(taskControl(page, 'vq-today-spend'))
+    showsAmount(taskControl(page, 'vq-week-spend'))
+    showsAmount(component(page, 'vq-spend-stats'))
+    showsAmount(nodes(component(page, 'vq-chart vq-spend')).find(node => node.props.className === 'vq-chart-head'))
+    const day = nodes(component(page, 'vq-spend-plot')).find(n => n.props['data-today'])
+    assert.equal(day.props['data-tip'], expected)
+    assert.equal(day.props['aria-label'], '2026-11-19 · ' + expected)
+    showsAmount(row())
+    await page.act(() => clickable(row(), details))
+    await page.act(() => clickable(row(), advance))
+    showsAmount(component(page, 'vq-editor vq-confirm vq-timing'))
+    await page.act(() => clickable(page.tree, history))
+    showsAmount(rowOf(page.tree, '跑测试'))
+    await page.act(() => clickable(page.tree, add))
+    showsAmount(component(page, 'vq-plan'))
+  }
+})
+
+test('queue-only totals distinguish a small charge, a zero bill and missing data', async () => {
+  for (const [costUsd, expected] of [[0.0001, '<¥0.01'], [0, '¥0.00'], [null, '—']]) {
+    const data = structuredClone(PAYLOAD)
+    data.window.policy.dailyBudgetUsd = 0
+    data.queue.summary.budget = null
+    data.queue.items[1].receipt.costUsd = costUsd
+    const page = await mount({ respond: () => data })
+    assert.equal(textOf(taskControl(page, 'vq-today-spend')), '今日队列花费 ' + expected)
+    assert.equal(textOf(taskControl(page, 'vq-week-spend')), '近 7 日队列花费 ' + (costUsd === null ? '花费暂不可用' : expected))
   }
 })
 
@@ -4302,6 +4424,40 @@ test('Escape and backdrop clicks protect unsaved edits and follow-ups', async ()
   await page.act(() => overlay().props.onKeyDown({ key: 'Escape' }))
   assert.equal(taskControl(page, 'vq-task-prompt').props.value, 'follow up')
   assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('discarding a copied task locks workspace actions without losing the draft', async () => {
+  const page = await mountList()
+  const click = label => page.act(() => clickable(page.tree, label))
+  const escape = () => page.act(() => component(page, 'vq-overlay').props.onKeyDown({ key: 'Escape' }))
+  const workspace = () => component(page, 'vq-ws-new')
+  const controls = () => nodes(workspace()).filter(node => node.type === 'button')
+  const name = () => byAria(workspace(), '名称')
+  const writes = () => page.calls.filter(call => call.method === 'POST')
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '复制任务'))
+  await setTaskField(page, 'vq-task-prompt', '保留草稿')
+  await click('新建工作区')
+  await setTaskField(page, 'vq-ws-path', '/project')
+  await page.act(() => name().props.onChange({ target: { value: '示例' } }))
+  await escape()
+  assert.match(page.text(), /放弃修改/)
+  assert.deepEqual(controls().map(textOf), ['浏览…', '取消新建', '创建并选用'])
+  assert.ok(controls().every(button => button.props.disabled))
+  // Exercise the handlers directly, even when the native button is disabled.
+  for (const button of controls()) await page.act(() => button.props.onClick())
+  await page.act(() => taskControl(page, 'vq-task-name').props.onKeyDown({ key: 'Enter' }))
+  await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true }))
+  assert.deepEqual(writes(), [])
+  await click('继续编辑')
+  assert.equal(taskControl(page, 'vq-task-prompt').props.value, '保留草稿')
+  assert.equal(taskControl(page, 'vq-ws-path').props.value, '/project')
+  assert.equal(name().props.value, '示例')
+  assert.equal(controls().length, 3)
+  assert.ok(controls().every(button => !button.props.disabled))
+  await escape()
+  await click('放弃修改')
+  assert.equal(component(page, 'vq-dialog'), undefined)
+  assert.deepEqual(writes(), [])
 })
 
 test('a lost response keeps its review lock and exact request ID across panel visits', async () => {

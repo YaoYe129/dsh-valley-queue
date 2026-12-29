@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
@@ -28,6 +28,10 @@ async function fixture(t, settings = {}, options = {}) {
   const delivered = []
   const entry = { config: { windowsSource: 'config', timeZone: 'UTC', repairOnStart: false,
     windows: [{ start: '00:00', end: '00:00' }], ...settings } }
+  function updateConfig(next) {
+    entry.config = next
+    for (const update of events.get('internal/update') ?? []) update(next, () => assert.fail('unexpected reload'))
+  }
   let handler, refused
   let counter = rows.length
   const changed = () => { for (const fn of events.get('schedule/changed') ?? []) fn() }
@@ -47,8 +51,7 @@ async function fixture(t, settings = {}, options = {}) {
         assert.equal(target, entry)
         const next = fn({ ...entry.config })
         if (options.failSave) throw new Error('write failure')
-        entry.config = next
-        for (const update of events.get('internal/update') ?? []) update(next, () => assert.fail('unexpected reload'))
+        updateConfig(next)
       },
     } }),
   }
@@ -118,6 +121,10 @@ async function fixture(t, settings = {}, options = {}) {
   })
   return {
     rows, sessions, delivered, edits, entry, services, call, post, settle, stop, find,
+    async configure(value) {
+      updateConfig({ ...entry.config, ...value })
+      await delay(85)
+    },
     now: () => now,
     elapse(ms) { now += ms },
     refuse(id) { refused = id },
@@ -386,6 +393,117 @@ profileTest('a restart retains the configured limit and only reclaims unmodified
   await second.stop()
 })
 
+async function heldProfile(t, dir, count = 2) {
+  const first = await fixture(t, serial, { dir })
+  await first.add(count)
+  if (count > 2) await first.call('pause', { ids: ['q' + count] })
+  await first.stop()
+  const path = join(dir, (await readdir(dir)).find(file => file.endsWith('.holds.json')))
+  return { rows: first.rows, path, original: await readFile(path, 'utf8') }
+}
+
+profileTest('invalid dispatch records keep warning across scans and a valid empty file grants no holds', async (t, dir) => {
+  const { rows, path, original } = await heldProfile(t, dir)
+  const [marker] = JSON.parse(original).markers
+  await writeFile(path, '{')
+  const h = await fixture(t, serial, { dir, rows })
+  for (const raw of ['{', '{"version":2,"markers":[]}', '{"version":1,"markers":{}}',
+    JSON.stringify({ version: 1, markers: [marker, marker] }),
+    JSON.stringify({ version: 1, markers: [marker, {}] })]) {
+    await writeFile(path, raw)
+    await h.settle()
+    const { dispatch } = await h.queue()
+    assert.equal(dispatch.warning, true)
+    assert.equal(dispatch.held, 0)
+    assert.equal(h.find('q2').status, 'paused')
+    assert.equal(await readFile(path, 'utf8'), raw)
+  }
+  await writeFile(path, '{"version":1,"markers":[]}')
+  await h.settle()
+  assert.equal((await h.queue()).dispatch.warning, undefined)
+  await h.set(staggered, serial)
+  assert.deepEqual(h.active(), ['q1'])
+  await h.stop()
+})
+
+profileTest('new holds survive a restart during corruption and merge only with unchanged pauses after repair', async (t, dir) => {
+  const { rows, path, original } = await heldProfile(t, dir, 7)
+  const broken = '{"version":1,"markers":['
+  await writeFile(path, broken)
+  const h = await fixture(t, serial, { dir, rows })
+  await h.add(2)
+  assert.equal(await readFile(path, 'utf8'), broken)
+  assert.equal((await h.queue()).dispatch.warning, true)
+  assert.equal((await h.queue()).dispatch.held, 2)
+  await h.stop()
+  const next = await fixture(t, serial, { dir, rows })
+  await next.settle()
+  assert.equal((await next.queue()).dispatch.held, 2)
+  assert.equal((await next.queue()).dispatch.warning, true)
+  next.find('q3').updatedAt = iso(time('07:00') + 500)
+  next.find('q4').scheduledAt = iso(time('09:00'))
+  next.find('q5').lastDelivery = {}
+  rows.splice(rows.indexOf(next.find('q6')), 1)
+  await next.call('pause', { ids: ['q9'] })
+  assert.equal(await readFile(path, 'utf8'), broken)
+  await writeFile(path, original)
+  await next.settle()
+  const queue = await next.queue()
+  assert.equal(queue.dispatch.warning, undefined)
+  assert.deepEqual(queue.items.filter(row => row.dispatchHeld).map(row => row.id), ['q2', 'q8'])
+  const saved = await readFile(path, 'utf8')
+  assert.doesNotMatch(saved, /private|prompt|session|title|target/i)
+  assert.deepEqual(JSON.parse(saved).markers.map(row => row.id).sort(), ['q2', 'q8'])
+  assert.equal((await readdir(dir)).filter(file => file.endsWith('.holds.json')).length, 1)
+  await next.set(staggered, serial)
+  assert.deepEqual(next.active(), ['q1', 'q2', 'q8'])
+  await next.stop()
+})
+
+profileTest('an unreadable old prefix retries independently of new dispatch holds', async (t, dir) => {
+  const { rows, path, original } = await heldProfile(t, dir)
+  await unlink(path)
+  await mkdir(path)
+  let h
+  try {
+    h = await fixture(t, { ...serial, titlePrefix: '[new]', titlePrefixHistory: ['【谷价】'] }, { dir, rows })
+    await h.add(1)
+    await h.settle()
+    assert.equal((await h.queue()).dispatch.warning, true)
+    assert.equal((await h.queue()).dispatch.held, 1)
+    assert.deepEqual(h.active(), ['q1'])
+  } finally {
+    await rmdir(path)
+  }
+  await writeFile(path, original)
+  await h.settle()
+  assert.equal((await h.queue()).dispatch.warning, undefined)
+  assert.equal((await h.queue()).dispatch.held, 2)
+  await h.set(staggered, serial)
+  assert.deepEqual(h.active(), ['q1', 'q2', 'q3'])
+  assert.equal(await readFile(path, 'utf8'), original)
+  await h.stop()
+})
+
+profileTest('corruption during a Host edit blocks both replacement and removal of the original holds file', async (t, dir) => {
+  const options = { dir }
+  const h = await fixture(t, serial, options)
+  await h.add(2)
+  const path = join(dir, (await readdir(dir)).find(file => file.endsWith('.holds.json')))
+  options.beforeEdit = async id => {
+    if (id === 'q3') await writeFile(path, '{')
+  }
+  await h.add(1)
+  options.beforeEdit = undefined
+  await h.settle()
+  assert.equal(await readFile(path, 'utf8'), '{')
+  assert.equal((await h.queue()).dispatch.warning, true)
+  await h.set(staggered, serial)
+  assert.equal(await readFile(path, 'utf8'), '{')
+  assert.equal((await h.queue()).dispatch.warning, true)
+  await h.stop()
+})
+
 profileTest('a same-window restart preserves the order of missed parked tasks and their waiting followers', async (t, dir) => {
   const config = { dispatchMode: 'limited', maxConcurrency: 2, repairOnStart: true }
   const first = await fixture(t, config, { dir, noEditor: true })
@@ -441,6 +559,34 @@ test('a delayed config notification cannot trap the dispatcher on a superseded p
   assert.equal((await h.set(defaults, serial)).ok, true)
 })
 
+profileTest('a Host without an editor can change dispatch limits live until the panel saves a preference', async (t, dir) => {
+  const h = await fixture(t, defaults, { dir, noEditor: true })
+  await h.add(3)
+  await h.settle()
+  assert.deepEqual(h.active(), ['q1', 'q2', 'q3'])
+  await h.configure(serial)
+  assert.deepEqual(h.active(), ['q1'])
+  assert.deepEqual((await h.queue()).dispatch, { ...serial, held: 2, running: 0, persistent: true })
+  const two = { ...defaults, maxConcurrency: 2 }
+  await h.configure(two)
+  assert.deepEqual(h.active(), ['q1', 'q2'])
+  assert.deepEqual((await h.queue()).dispatch, { ...two, held: 1, running: 0, persistent: true })
+  assert.equal((await h.call('window', {})).policy.maxConcurrency, 2)
+  assert.equal((await readdir(dir)).some(file => file.endsWith('.dispatch.json')), false)
+  await h.tick('07:06')
+  await h.configure(serial)
+  assert.deepEqual(h.delivered, ['q1', 'q2'])
+  assert.equal((await h.queue()).dispatch.running, 2)
+  assert.deepEqual(h.active(), [])
+  await h.finish('q1')
+  assert.deepEqual(h.active(), [])
+  assert.equal((await h.set(two, serial)).ok, true)
+  await h.configure(staggered)
+  assert.deepEqual((await h.queue()).dispatch, { ...two, held: 0, running: 1, persistent: true })
+  assert.deepEqual(h.active(), ['q3'])
+  await h.stop()
+})
+
 profileTest('removing a saved dispatch file restores the configured limit on a conflicting save', async (t, dir) => {
   const h = await fixture(t, serial, { dir, noEditor: true })
   assert.equal((await h.set(staggered, serial)).ok, true)
@@ -477,6 +623,8 @@ profileTest('a repaired dispatch file is not overwritten by an editor opened dur
   const path = join(dir, (await readdir(dir)).find(file => file.endsWith('.dispatch.json')))
   await writeFile(path, '{')
   const second = await fixture(t, {}, { dir, noEditor: true })
+  await second.configure(staggered)
+  assert.equal((await second.queue()).dispatch.dispatchMode, 'serial')
   assert.equal((await second.queue()).dispatch.warning, true)
   const corrected = { version: 1, ...defaults, maxConcurrency: 2 }
   await writeFile(path, JSON.stringify(corrected))
@@ -783,6 +931,61 @@ test('a fresh legacy delivery removed before the first poll is checked until its
   await h.settle()
   assert.deepEqual(h.active(), ['q2'])
 })
+
+for (const [scenario, delay, code] of [
+  ['expired', 59_900, 'quote_changed'],
+  ['exact expiry', 57_400, 'quote_changed'],
+  ['near', 27_400, 'edit_conflict'],
+  ['peak', 49_900, 'quote_changed'],
+  ['midnight', 49_900, 'budget_day_change'],
+  ['new day during check', 44_900, 'budget_unavailable'],
+  ['new day before check', 45_100, 'quote_changed'],
+  ['valid', 1_000, null],
+]) {
+  test(`an early start uses the time after the occupancy check: ${scenario}`, async t => {
+    const budget = scenario === 'midnight' || scenario.startsWith('new day')
+    const h = await fixture(t, {
+      ...serial,
+      windows: scenario === 'near' ? [{ start: '00:00', end: '00:00' }] : [{ start: '12:00', end: '14:00' }],
+      windowsSource: scenario === 'peak' ? 'costMeter' : 'config',
+      dailyBudgetUsd: budget ? 3 : 0,
+    }, { legacy: true, start: budget ? '23:59' : '07:59' })
+    h.services.costMeter = {
+      getLocalState: () => ({ config: { peakEnabled: true, peakSchedule: 'utc-weekdays', peakWindows: [{ start: 8, end: 10 }] } }),
+      getState: () => ({ today: { cost: 0.25 } }),
+    }
+    await h.add(1)
+    const task = h.find('q1')
+    const original = task.scheduledAt
+    const base = { id: task.id, expectedUpdatedAt: task.updatedAt }
+    if (scenario.startsWith('new day')) h.elapse(15_000)
+    const preview = await h.post('reschedule', { ...base, action: 'preview_advance' })
+    assert.equal(preview.ok, true, preview.result.code)
+    if (scenario === 'peak') assert.equal(preview.result.price, 'closing')
+
+    // A new delivery on an older Host forces a passive session check.
+    // The clock advances during that check, after the user has confirmed.
+    const earlier = iso(h.now() - 600_000)
+    h.rows.push({ ...task, id: 'q0', status: 'ended', scheduledAt: earlier,
+      lastDelivery: { targetSessionId: 's0', deliveredAt: earlier } })
+    let probes = 0
+    h.services.sessionController.state = async () => {
+      probes++
+      h.elapse(2600)
+      return { running: false, blank: false }
+    }
+    h.elapse(delay)
+    const request = { ...base, action: 'advance', confirmedPrice: true, quote: preview.result.quote }
+    const response = await h.post('reschedule', request)
+    assert.equal(probes, 1)
+    if (code) assert.equal(response.result.code, code)
+    else assert.equal(response.ok, true)
+    assert.equal((await h.post('reschedule', request)).result.code, 'confirmation_required')
+    assert.equal(task.scheduledAt, code ? original : iso(h.now() + 10_000))
+    assert.equal(h.edits.length, code ? 0 : 1)
+    assert.equal(h.rows.length, 2)
+  })
+}
 
 test('a confirmed early start outside the window moves a held task ahead without extra concurrency', async t => {
   const h = await fixture(t, { ...serial, windows: [{ start: '12:00', end: '14:00' }] })

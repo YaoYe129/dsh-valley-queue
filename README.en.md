@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.0.1** opens with the timeline on your first visit. Select a task to see its details. The schedule, budget and spending stay above the queue.
+> **1.0.2** rechecks tasks before a removal or a queue clear. A stale confirmation cannot delete tasks just added or edited in another window.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install the local 1.0.1 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.1.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install the local 1.0.2 archive.** Open **Plugins → Add plugin** and enter the absolute path to `dsh-valley-queue-1.0.2.tgz`. Leave the archive compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
-If you tested an earlier local build marked 1.0.0, put the new archive in a fresh directory and install it from its new absolute path. DSH can reuse cached code from the old path. After reloading, you can press **Enter** in the budget amount field to save.
+Wait for active tasks to finish before upgrading. Reload the host and all open sidebars after installation. If you tested a build with the same version, install from a fresh directory to avoid reusing cached files.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.2.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.0.2.tgz"
 ```
 
 </details>
@@ -69,6 +69,8 @@ Select a task for details or **Review** to inspect a delivery. Check the host sc
 
 **Tasks** offers queue and session filters. With a list tab focused, use the left and right arrow keys to switch tabs, or Home and End to jump to the first and last tabs. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
 
+**Clear and remove.** The panel checks the entire pending queue before a clear. If another window adds, removes, pauses or edits a task, review the updated list and confirm again. A clear already in progress skips tasks that change. If a single task is edited or delivered before removal, review the latest record first.
+
 Expand an ended session to see its status, cost and available session link in the heading. Long workspace paths and model names have room to wrap. Scheduled and delivered times share one entry when they match. Select **Diagnostics** at the bottom to review the shareable summary.
 
 The schedule and spending appear side by side above both views and stack on narrow screens. Select **Today’s schedule** to see the time zone, a countdown in seconds and the estimated start time for a new task. Select **Host spend today** or **Last 7 days · Queue** to see price tiers, public holidays, daily totals, average cost and the queue count. Without a daily budget, **Queue spend today** counts only retained queue records.
@@ -98,13 +100,15 @@ The first response includes the queue, workspaces and off-peak hours. Spending, 
 
 Search the timeline or task list by title, content, workspace or path. In **Tasks → History**, choose **Select** to archive ended records on this device. **Archived** lets you restore them. Archive keeps spending intact. Deleting records affects queue totals and preserves the conversations. Changed or unverified records require another check.
 
-**Duplicate task** opens an editable new task with the original text, files and available settings. Verify the workspace before submitting. Use a follow-up to keep the conversation context. Finish creating a workspace or cancel that step before submitting. Closing an edited, duplicated or follow-up draft asks before discarding changes.
+**Duplicate task** opens an editable new task with the original text, files and available settings. Verify the workspace before submitting. Use a follow-up to keep the conversation context. Finish creating a workspace or cancel that step before submitting. Closing an edited, duplicated or follow-up draft asks before discarding changes. Choose to continue editing before selecting a folder or creating a workspace while that confirmation is open.
 
 If a reply is lost, check the queue and the original conversation or host schedule before retrying. Reopen the form and confirm whether the submission went through. Pending drafts and recent request IDs are held in memory. Reloading the plugin clears that protection.
 
 ### Adjust the daily budget
 
 Select the budget amount on the spending card. The slider adjusts the amount from 0 to 100 in the currency shown when the editor opened. The amount updates as you drag. Type a decimal or a larger amount in the number field. Zero disables the limit. Leave the field empty to restore the default. Choose **Save** or press **Enter** in the amount field to apply changes. Press **Esc** to cancel.
+
+The editor preserves small limits such as `$0.001`. After currency conversion, a positive charge that would round to zero appears as `<$0.01` or `<¥0.01`.
 
 The panel stores the override in the plugin configuration or host profile directory when possible. Otherwise it flags the change as temporary. Amber indicates 80% used. At 100% the balance shows that the limit has been reached. Admission checks do not terminate running tasks.
 
@@ -126,9 +130,11 @@ Lowering the limit lets active tasks finish. Sessions waiting for approval or in
 
 Deleting a delivery record leaves the session running. The host may send a deletion notice to that session. Its slot stays occupied until it becomes idle. To stop a task, interrupt it in the session.
 
-If another instance saves budget or dispatch settings during a reload, reopen the settings to review the current values. A damaged local budget file blocks new bookings until you save a valid limit or restore the default. A damaged dispatch file temporarily switches the queue to serial mode.
+If another instance saves budget or dispatch settings during a reload, reopen the settings to review the current values. A damaged local budget file blocks new bookings until you save a valid limit or restore the default. A damaged dispatch file temporarily switches the queue to serial mode. Host dispatch changes apply immediately unless you have a separately saved preference.
 
 Tasks **Waiting for a slot** still count toward the queue limit. The plugin temporarily pauses them in the host scheduler to prevent excess deliveries. Manage them in Valley Queue. Manual pauses stay paused. When a profile directory is available, a file ending in `.holds.json` records only reservation IDs, times and versions. An external edit invalidates the old record. The panel flags temporary settings. Work started directly in the host scheduler, other queues or other apps is outside this limit.
+
+If dispatch hold records become unreadable, the warning stays visible. Check the host appointments before resubmitting anything. The plugin keeps the original file and stores newly confirmed holds in `.pending.holds.json`. After recovery it reclaims only undelivered pauses whose reservation ID, revision and scheduled time still match.
 
 ### Continue an existing conversation
 
@@ -189,7 +195,7 @@ If a delivered session is missing from the list or its status is incomplete, the
 - **Edit a task.** Expand a waiting or paused task and choose **Edit task**. Saving the title or instructions preserves the schedule ID, time, folder, identity and pause state. If another edit or a delivery intervenes, copy your draft before reopening the task.
 - **Check progress.** Select a status count above the queue to see running sessions, pending responses, ended sessions or records that need review. A schedule can move to history while its session is still running. Open the session to check the actual outcome.
 - **Verify a missed start.** A message can arrive before the host saves its receipt. Pause an overdue active reservation first. Check the host schedule and sessions before choosing **Verify and re-seat**. Only confirm if the message never arrived. This updates one existing, unarmed, one-time schedule. Incomplete history, a prior delivery or an unverifiable record prevents re-seating.
-- **Start earlier.** For a verifiable one-time task more than 30 seconds away, choose **Start earlier** and review the price and budget. **Replace original start** moves the same appointment to about 10 seconds after confirmation. The original time is replaced. Confirmation expires after 60 seconds. A changed task, price or budget requires another review. Spacing and per-window limits still apply.
+- **Start earlier.** For a verifiable one-time task more than 30 seconds away, choose **Start earlier** and review the price and budget. **Replace original start** moves the same appointment to about 10 seconds after the checks finish. The 60-second confirmation period includes time spent checking the host. The original appointment stays in place if confirmation expires, the start is now 30 seconds away or closer, or the task, price period, budget day or balance changes. Spacing and per-window limits still apply.
 - **Check the folder.** The form and task details flag other scheduled, pending or running work in the same known directory. Staggering start times cannot guarantee serial execution. Pause the later task if both may modify the same file. This check compares known paths only. Aliases, symlinks and tasks outside the queue can go undetected.
 
 An early start can fall in a peak period. With manual or fallback hours the actual rate is unknown. The budget is checked before the change. Actual delivery depends on host availability and final charges depend on the provider.
@@ -201,7 +207,7 @@ The panel uses `POST followup` for continuations. The host checks the destinatio
 
 The panel uses same-origin loopback routes under `/api/valley-queue/`. A regular `GET state` returns complete JSON. With `application/x-ndjson` support, the first line includes the queue, window, workspaces and task defaults. The `choices` and `costs` updates follow in either order, each with a four-second display deadline. Submission checks the current budget and capacity again.
 
-`POST enqueue` checks request IDs for retries. The `check-files` endpoint checks local paths, `budget` stores panel settings and `cancel` checks versions and deliveries for batch removal. The panel sends confirmed one-task changes to `POST reschedule`. The same repair executor serializes these changes. Chat tools cannot supply the confirmation. `POST model-default` checks for concurrent edits before writing this plugin’s model and thinking mode. The `workspace` and `pick-directory` routes rely on host services.
+`POST enqueue` checks request IDs for retries. The `check-files` endpoint checks local paths, `budget` stores panel settings and `cancel` checks `clearRevision` for the pending queue, `remove` for a single ID and revision, or `history` for batch removal of matching deliveries. The panel sends confirmed one-task changes to `POST reschedule`. The same repair executor serializes these changes. Chat tools cannot supply the confirmation. `POST model-default` checks for concurrent edits before writing this plugin’s model and thinking mode. The `workspace` and `pick-directory` routes rely on host services.
 
 </details>
 

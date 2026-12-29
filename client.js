@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.1'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.0.2'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -148,7 +148,6 @@ window.__ModuleLoader__.load({
         statCost: '最近均花费',
         unitTask: ' 个任务',
         unitPerTask: '/ 个',
-        estimateCost: (money, s = '$') => `≈ ${s}${money}`,
         windowFull: '当前谷价时段已满，预计顺延至下一可用时段',
 
         budgetTitle: '今日预算',
@@ -167,7 +166,7 @@ window.__ModuleLoader__.load({
         budgetLost: '无法读取已保存的预算，请重新设置后再添加任务。',
         budgetChanged: '预算已在别处更改，请关闭后重新核对。',
         budgetHigh: n => '余额 · 已用 ' + n + '%', budgetReached: '已达限额',
-        spendTotal: (money, s = '$') => `合计 ${s}${money}`,
+        spendTotal: amount => '合计 ' + amount,
         budgetEdit: '修改预算',
         budgetDaily: s => `每日预算 (${s === '¥' ? 'CNY' : 'USD'})`,
         budgetEditSave: '保存',
@@ -178,7 +177,7 @@ window.__ModuleLoader__.load({
         budgetEditHint: '0 表示不限额，留空恢复默认。',
         budgetRange: s => '调整每日预算（' + (s === '¥' ? 'CNY' : 'USD') + '，0–100）',
         budgetNegative: '预算不能小于 0',
-        budgetInvalid: '请输入有效金额，最多保留两位小数',
+        budgetInvalid: '请输入有效金额',
         budgetDailyPh: '0 = 不限制',
 
         queue: '队列',
@@ -469,6 +468,7 @@ window.__ModuleLoader__.load({
         clearedPartly: (done, skipped) => `清空 ${done} 个，${skipped} 个没动`,
         clearFailed: why => `清空失败：${why}`,
         clearEmpty: '没有可清空的未执行任务',
+        removalUnavailable: '当前插件无法核对任务版本。请等任务结束后重启 DeepSeek Harness，再重新确认。',
         cancelFailed: '没能移除这个任务',
         requestFailed: '请求失败',
         actionFailed: '操作失败',
@@ -492,6 +492,8 @@ window.__ModuleLoader__.load({
           schedule_failed: '宿主未能保存定时任务',
           create_unconfirmed: '任务可能已排入。请关闭弹窗，核对队列和宿主定时任务，确认没有预约后再提交。',
           edit_conflict: '任务已发生变化，请刷新后重试',
+          queue_changed: '任务已变化，未执行删除。请核对最新列表后重新确认。',
+          removal_unconfirmed: '无法确认删除结果，请先核对最新列表。',
           quote_changed: '确认已过期，或价格、预算有变化。请重新核对后再执行。',
           start_collision: '与其他任务的启动间隔过短，已保留原预约。',
           budget_day_change: '即将跨过每日预算重置时间，请稍后重新核对。',
@@ -638,7 +640,6 @@ window.__ModuleLoader__.load({
         statCost: 'Avg. recent cost',
         unitTask: '',
         unitPerTask: '/ task',
-        estimateCost: (money, s = '$') => `≈ ${s}${money}`,
         windowFull: 'This off-peak window is full. Expect a later off-peak start.',
 
         budgetTitle: "Today's budget",
@@ -657,7 +658,7 @@ window.__ModuleLoader__.load({
         budgetLost: 'Saved budget unavailable. Set it again before adding tasks.',
         budgetChanged: 'Budget changed elsewhere. Reopen to check the latest value.',
         budgetHigh: n => 'Left · ' + n + '% used', budgetReached: 'Limit reached',
-        spendTotal: (money, s = '$') => `${s}${money} total`,
+        spendTotal: amount => amount + ' total',
         budgetEdit: 'Edit budget',
         budgetDaily: s => `Daily budget (${s === '¥' ? 'CNY' : 'USD'})`,
         budgetEditSave: 'Save',
@@ -668,7 +669,7 @@ window.__ModuleLoader__.load({
         budgetEditHint: 'Set to 0 for no limit. Leave empty to restore the default.',
         budgetRange: s => 'Adjust daily budget (' + (s === '¥' ? 'CNY' : 'USD') + ', 0–100)',
         budgetNegative: 'The budget cannot be negative.',
-        budgetInvalid: 'Enter an amount with up to two decimal places.',
+        budgetInvalid: 'Enter a valid amount.',
         budgetDailyPh: '0 = no limit',
 
         queue: 'Queue',
@@ -951,6 +952,7 @@ window.__ModuleLoader__.load({
         clearedPartly: (done, skipped) => `Cleared ${done}, kept ${skipped}`,
         clearFailed: why => `Clear failed: ${why}`,
         clearEmpty: 'Nothing waiting to clear',
+        removalUnavailable: 'Cannot verify task versions. Wait for active tasks to finish, restart DeepSeek Harness and confirm again.',
         cancelFailed: 'Could not remove that task',
         requestFailed: 'Request failed',
         actionFailed: 'Action failed',
@@ -974,6 +976,8 @@ window.__ModuleLoader__.load({
           schedule_failed: 'The host could not save the scheduled task',
           create_unconfirmed: 'This task may already be scheduled. Close the dialog and check the queue and Host schedule before trying again.',
           edit_conflict: 'The task changed. Refresh it before retrying.',
+          queue_changed: 'The queue changed. Nothing was deleted. Review the latest tasks and confirm again.',
+          removal_unconfirmed: 'Could not verify the deletion. Check the latest list before trying again.',
           edit_unconfirmed: 'The update could not be confirmed. Check the task before trying again.',
           quote_changed: 'The confirmation expired or pricing or budget changed. Review the task again.',
           start_collision: 'Too close to another start. The original reservation is unchanged.',
@@ -2928,24 +2932,33 @@ window.__ModuleLoader__.load({
       return Math.max(1, Math.round(seconds / 60))
     }
 
-    function money(value, currency = 'usd') {
-      const number = Number(value)
-      if (!Number.isFinite(number)) return '0.00'
-      const converted = currency === 'cny' ? number * CNY_PER_USD : number
-      return converted.toFixed(2)
-    }
     function moneySymbol(currency) {
       return currency === 'cny' ? '¥' : '$'
     }
 
-    // A rounded display must not imply a zero balance or an exhausted cap.
-    function budgetMoney(value, currency, cap) {
+    // Round after conversion. A positive charge must not look free, and
+    // rounding spend up to the daily limit must not imply exhaustion.
+    function money(value, currency, cap) {
+      const number = hostNumber(value)
+      if (number === null) return '—'
       const symbol = moneySymbol(currency)
-      const text = money(value, currency)
-      if (value > 0 && text === '0.00') return '<' + symbol + '0.01'
-      if (value < cap && text === money(cap, currency) &&
-          value * (currency === 'cny' ? CNY_PER_USD : 1) < Number(text)) return '<' + symbol + text
+      const rate = currency === 'cny' ? CNY_PER_USD : 1
+      const amount = number * rate
+      const text = amount.toFixed(2)
+      if (amount > 0 && text === '0.00') return '<' + symbol + '0.01'
+      if (number < cap && amount < Number(text) && text === (cap * rate).toFixed(2)) return '<' + symbol + text
       return symbol + text
+    }
+
+    function estimatedMoney(value, currency) {
+      const amount = money(value, currency)
+      return amount.startsWith('<') ? amount : '≈ ' + amount
+    }
+
+    // The editable field and the slider readout share the draft's precision.
+    function budgetText(amount) {
+      const cents = amount.toFixed(2)
+      return Number(cents) === amount ? cents : String(amount)
     }
 
     /** `18:00` for a parsed clock, `--:--` when the Host gave nothing usable. */
@@ -6115,7 +6128,7 @@ window.__ModuleLoader__.load({
       const amount = draft.valid && draft.value !== '' ? Number(draft.value) : null
       const value = Math.min(BUDGET_RANGE_MAX, Math.round(amount ?? 0))
       const withinRange = amount !== null && amount <= BUDGET_RANGE_MAX
-      const text = withinRange ? amount.toFixed(2) : ''
+      const text = withinRange ? budgetText(amount) : ''
       const slide = event => {
         if (disabled) return
         const next = Math.min(BUDGET_RANGE_MAX, Math.max(0, Number(event.target.value)))
@@ -6142,17 +6155,17 @@ window.__ModuleLoader__.load({
 
 
     // The headline and the expanded daily bars must use the same seven local days.
-    function recentSpend({ items, info, t, currency, curSymbol, pendingCosts, costsUnavailable }) {
+    function recentSpend({ items, info, t, currency, pendingCosts, costsUnavailable }) {
       const days = pendingCosts || costsUnavailable ? [] : dailySpend(items, info?.nowLocal)
       const total = days.reduce((sum, day) => sum + day.total, 0)
       const peak = days.reduce((max, day) => Math.max(max, day.total), 0)
       const incomplete = days.some(day => day.incomplete)
-      const amount = curSymbol + money(total, currency)
+      const amount = money(total, currency)
       const status = pendingCosts ? t.readingCosts
         : costsUnavailable || (incomplete && !total) ? t.costsMissing
           : incomplete ? t.knownCosts(amount) : !days.length ? '—' : null
       return { days, peak, incomplete, hasPlot: days.length > 0 && (!incomplete || peak > 0), summary: status ?? amount,
-        spendLabel: status ?? t.spendTotal(money(total, currency), curSymbol) }
+        spendLabel: status ?? t.spendTotal(amount) }
     }
 
     function SpendTrend({ week, island }) {
@@ -6178,7 +6191,7 @@ window.__ModuleLoader__.load({
     }
 
     function QueueSummary(props) {
-      const { t, budget, onRefresh, onToast, curSymbol, currency } = props
+      const { t, budget, onRefresh, onToast, currency } = props
       // The policy survives a failed ledger read. Missing spend is not zero.
       const spent = hostNumber(budget?.spentTodayUsd)
       const daily = hostNumber(budget?.dailyBudgetUsd) ?? hostNumber(props.dailyBudgetUsd)
@@ -6192,14 +6205,14 @@ window.__ModuleLoader__.load({
       const temporary = props.info?.budgetPersistent === false
       const unreadable = props.info?.budgetLoadFailed === true
       const remaining = measured ? hostNumber(budget.remainingUsd) ?? Math.max(0, daily - spent) : null
-      const remainingLabel = remaining === null ? '' : budgetMoney(remaining, currency)
+      const remainingLabel = remaining === null ? '' : money(remaining, currency)
       const [usageOpen, setUsageOpen] = useState(false)
       const week = recentSpend(props)
       const today = week.days.at(-1)
       // The host skips its daily meter when there is no cap. Label queue-only receipts explicitly.
       const queueOnly = !hasBudget && spent === null
-      const spentLabel = spent !== null ? budgetMoney(spent, currency, daily)
-        : queueOnly && today && !today.incomplete ? curSymbol + money(today.total, currency)
+      const spentLabel = spent !== null ? money(spent, currency, daily)
+        : queueOnly && today && !today.incomplete ? money(today.total, currency)
           : '—'
       const missing = Array.isArray(props.info?.windows) && !props.info.windows.length
       const warning = missing ? t.noWindows : props.info?.hoursOrigin === 'fallback' ? t.sourceUnavailable : ''
@@ -6215,10 +6228,15 @@ window.__ModuleLoader__.load({
       const validation = editing && !draft.valid
         ? Number(draft.value) < 0 ? t.budgetNegative : t.budgetInvalid
         : draft?.error
-      const openEdit = () => setDraft({
-        currency, value: daily === null || unreadable ? '' : money(daily, currency), dailyBudgetUsd: unreadable ? null : daily,
-        original: daily, valid: true,
-      })
+      const openEdit = () => {
+        // Discard binary noise from conversion (0.001 USD becomes 0.0072 CNY).
+        // Save the original USD value until the user edits the draft.
+        const amount = currency === 'cny' && daily !== null ? Number((daily * CNY_PER_USD).toPrecision(15)) : daily
+        setDraft({
+          currency, value: amount === null || unreadable ? '' : budgetText(amount),
+          dailyBudgetUsd: unreadable ? null : daily, original: daily, valid: true,
+        })
+      }
       const cancelEdit = () => {
         setDraft(null)
         trigger.current?.focus({ preventScroll: true })
@@ -6226,12 +6244,16 @@ window.__ModuleLoader__.load({
       const updateDaily = (value, validity) => {
         if (saving) return
         const amount = Number(value)
-        // Browsers also expose an incomplete number as an empty value.
-        const valid = validity?.valid !== false && !validity?.badInput
-          && (value === '' || (value.trim() !== '' && Number.isFinite(amount) && amount >= 0))
         const rate = draft.currency === 'cny' ? CNY_PER_USD : 1
+        const dailyBudgetUsd = value === '' ? null : amount / rate
+        // Only an explicit zero can remove the limit, never a positive
+        // amount that underflowed on input or conversion to USD.
+        const underflow = dailyBudgetUsd === 0 && /[1-9]/.test(value.split(/[eE]/)[0])
+        // Browsers also expose an incomplete number as an empty value.
+        const valid = !underflow && validity?.valid !== false && !validity?.badInput
+          && (value === '' || (value.trim() !== '' && Number.isFinite(amount) && amount >= 0))
         const roll = amount < Number(draft.value) ? '-.52em' : '.52em'
-        setDraft({ ...draft, value, valid, roll, error: '', dailyBudgetUsd: value === '' ? null : amount / rate })
+        setDraft({ ...draft, value, valid, roll, error: '', dailyBudgetUsd })
       }
       const saveBudget = async () => {
         if (saving || !draft?.valid) return
@@ -6261,7 +6283,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'vq-stat-title' }, t.budgetTitle),
         h('div', { className: 'vq-money vq-stat-value' },
           h('strong', null, spent === null ? '—' : spentLabel),
-          h('span', { className: 'vq-total' }, hasBudget ? '/' + budgetMoney(daily, currency) : t.noBudget)),
+          h('span', { className: 'vq-total' }, hasBudget ? '/' + money(daily, currency) : t.noBudget)),
         h('div', { className: 'vq-meta' },
           measured ? h('span', null, t.usedPct(pct))
             : !hasBudget ? t.budgetResetDaily : props.pendingCosts ? t.readingCosts : t.budgetUnreadable,
@@ -6284,7 +6306,7 @@ window.__ModuleLoader__.load({
                 h(alert || unreadable ? IconWarning : IconSliders, { size: 16 })),
               h('strong', { id: 'vq-balance-amount', key: currency, 'data-empty': !hasBudget },
                 unreadable ? '—' : remainingLabel.startsWith('<') ? remainingLabel
-                  : remaining !== null ? [curSymbol, ...Array.from(remainingLabel.slice(1), (digit, i) =>
+                  : remaining !== null ? [remainingLabel[0], ...Array.from(remainingLabel.slice(1), (digit, i) =>
                   digit === '.' ? digit : h('span', { className: 'vq-digit', key: i }, h('span', null, digit)))]
                   : hasBudget ? '—' : t.noBudget),
               hasBudget && !measured ? h('small', null, props.pendingCosts ? t.readingCosts : t.budgetUnreadable) : null),
@@ -6311,7 +6333,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'vq-amount' },
             h('span', { className: 'vq-currency-sign', 'aria-hidden': 'true' }, moneySymbol(draft.currency)),
             h('input', {
-              id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: '0.01',
+              id: 'vq-budget-daily', className: 'vq-input', type: 'number', min: 0, step: 'any',
               autoFocus: true, disabled: saving, 'aria-invalid': !draft.valid,
               onKeyDown: event => {
                 if (event.key !== 'Enter' || isComposing(event) || event.repeat || event.defaultPrevented) return
@@ -6329,7 +6351,7 @@ window.__ModuleLoader__.load({
         h(UsageDetails, { ...props, week, open: usageOpen }))
     }
 
-    function SpendPlot({ t, week, currency, curSymbol, pendingCosts, onRefresh }) {
+    function SpendPlot({ t, week, currency, pendingCosts, onRefresh }) {
       const { days, peak, incomplete } = week
       const [retrying, setRetrying] = useState(false)
       // No readings and a confirmed zero are different chart states.
@@ -6350,7 +6372,7 @@ window.__ModuleLoader__.load({
         peak === 0 ? h('p', { className: 'vq-empty-spend' }, t.noSpend) : null,
         h('div', { className: 'vq-spark', 'data-empty': peak === 0 ? 'true' : undefined },
           days.map(day => {
-            const recorded = curSymbol + money(day.total, currency)
+            const recorded = money(day.total, currency)
             const amount = !day.incomplete ? recorded : day.total ? t.knownCosts(recorded) : t.costsMissing
             return h('div', {
               key: day.key, className: 'vq-day', role: 'img',
@@ -6365,7 +6387,7 @@ window.__ModuleLoader__.load({
 
     // Keep the two charts and their sources available below the compact summary.
     function UsageDetails(props) {
-      const { t, budget, info, currency, curSymbol } = props
+      const { t, budget, info, currency } = props
       const period = info?.insideValley ? info.currentValley : info?.nextValley
       const start = parseLocal(period?.startLocal)
       const end = parseLocal(period?.endsAtLocal)
@@ -6391,8 +6413,8 @@ window.__ModuleLoader__.load({
             h(SpendPlot, props),
             h('dl', { className: 'vq-spend-stats' },
               h('div', null, h('dt', null, t.statCost),
-                h('dd', null, hasAverage ? curSymbol + money(averageCost, currency)
-                  : props.perTask === null ? '—' : t.estimateCost(money(props.perTask, currency), curSymbol),
+                h('dd', null, hasAverage ? money(averageCost, currency)
+                  : props.perTask === null ? '—' : estimatedMoney(props.perTask, currency),
                 hasAverage ? h('small', null, ' ' + t.unitPerTask) : null)),
               h('div', null, h('dt', null, t.statQueued),
                 h('dd', null, String(props.activeCount), h('small', null, t.unitTask),
@@ -6528,9 +6550,9 @@ window.__ModuleLoader__.load({
           h('span', { role: 'status' }, result?.text === text ? result.message : '')))
     }
 
-    function advanceQuestion(t, plan, nowLocal, symbol, currency) {
+    function advanceQuestion(t, plan, nowLocal, currency) {
       const limit = plan.dailyBudgetUsd > 0
-        ? t.advanceRemaining(symbol + money(plan.remainingUsd, currency)) : t.advanceNoBudget
+        ? t.advanceRemaining(money(plan.remainingUsd, currency)) : t.advanceNoBudget
       return [t.replaceStart(slotText(t, plan.fromLocal, nowLocal), plan.delaySeconds),
         t.advancePrices[plan.price], limit]
     }
@@ -6977,7 +6999,7 @@ window.__ModuleLoader__.load({
     }
 
     function TaskRow(props) {
-      const { t, item, nowLocal, curSymbol, currency, activity } = props
+      const { t, item, nowLocal, currency, activity } = props
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
@@ -7016,9 +7038,9 @@ window.__ModuleLoader__.load({
       let cost = ''
       if (ended) {
         const actual = hostNumber(receipt?.costUsd)
-        cost = receipt?.sharedCost ? t.sharedCost : actual === null ? '' : `${curSymbol}${money(actual, currency)}`
+        cost = receipt?.sharedCost ? t.sharedCost : actual === null ? '' : money(actual, currency)
       } else if (!reviewing && !paused && typeof props.estimatePerTask === 'number' && Number.isFinite(props.estimatePerTask)) {
-        cost = t.estimateCost(money(props.estimatePerTask, currency), curSymbol)
+        cost = estimatedMoney(props.estimatePerTask, currency)
       }
 
       const meta = []
@@ -7124,7 +7146,7 @@ window.__ModuleLoader__.load({
             advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
             (!props.inspector && requeuing) || plan ? h(ConfirmAction, {
               t, busy: props.busy || props.stale,
-              question: plan ? advanceQuestion(t, plan, nowLocal, curSymbol, currency) : t.requeueQuestion,
+              question: plan ? advanceQuestion(t, plan, nowLocal, currency) : t.requeueQuestion,
               label: plan ? t.advanceAccept : t.requeueAccept, icon: plan ? IconPlay : IconRepair,
               onCancel: props.onDismiss, onConfirm: props.onConfirmTiming,
             }) : null,
@@ -7359,6 +7381,8 @@ window.__ModuleLoader__.load({
       })
       const ended = items.filter(item => item.status === 'ended')
       const counts = { all: items.length, live: live.length, ended: ended.length, archived: archived.length }
+      const clearCount = live.filter(item => (item.status === 'active' || item.status === 'paused') &&
+        !item.executionActive && !item.lastDelivery && !item.delivery).length
       const needle = query.trim().toLowerCase()
       const matches = item => !needle || [titleFor(item, props.labelOf), item.prompt, item.workspaceTitle, item.cwd]
         .some(field => typeof field === 'string' && field.toLowerCase().includes(needle))
@@ -7420,7 +7444,6 @@ window.__ModuleLoader__.load({
         nowLocal: props.nowLocal,
         labelOf: props.labelOf,
         estimatePerTask: props.estimatePerTask,
-        curSymbol: props.curSymbol,
         currency: props.currency,
         activity: states.get(item.id),
         workspaceGroup: props.folderGroups.byId.get(item.id),
@@ -7448,7 +7471,7 @@ window.__ModuleLoader__.load({
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
         busy: props.busy || picking,
-        onAskCancel: event => props.onAskCancel(item.id, event),
+        onAskCancel: event => props.onAskCancel(item, event),
         onAskCancelBack: props.onAskCancelBack,
         onConfirmCancel: () => props.onCancel(item.id),
         onOpenSession: props.onOpenSession,
@@ -7539,13 +7562,13 @@ window.__ModuleLoader__.load({
               h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
               h(LinkButton, {
                 icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
-                disabled: props.busy || counts.live === 0, 'aria-expanded': props.clearing,
+                disabled: props.busy || clearCount === 0, 'aria-expanded': props.clearing,
               }, t.clear)))),
         !filter && tab === 'all' && endedGroup.length > 0 && endedOpen
           ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, endedGroup.map(item => rowFor(item)))
           : null,
-        props.clearing && counts.live ? h(ConfirmAction, {
-          t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(counts.live),
+        props.clearing && clearCount ? h(ConfirmAction, {
+          t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(clearCount),
           onCancel: props.onDismiss, onConfirm: props.onConfirmClear,
         }) : null,
       )
@@ -7959,7 +7982,7 @@ window.__ModuleLoader__.load({
                           onChange: event => props.onNewWorkspacePath(event.target.value),
                         }),
                         props.canPickDirectory
-                          ? h(Button, { variant: 'ghost', onClick: props.onPickDirectory, disabled: props.busy }, t.workspaceBrowse)
+                          ? h(Button, { variant: 'ghost', onClick: props.onPickDirectory, disabled: readOnly }, t.workspaceBrowse)
                           : null),
                       props.cwdInvalid ? h('span', { className: 'vq-err', id: 'vq-ws-error', role: 'alert' }, t.workspaceRequired) : null),
                     h(Field, { label: t.workspaceNameLabel },
@@ -7974,8 +7997,8 @@ window.__ModuleLoader__.load({
                       }))),
                   h('div', { className: 'vq-editor-actions' },
                     h(FieldHint, null, t.workspaceNewHint),
-                    h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: props.busy }, t.workspaceCancel),
-                    h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: props.busy }, t.workspaceCreate)))
+                    h(Button, { variant: 'ghost', onClick: props.onCancelWorkspace, disabled: readOnly }, t.workspaceCancel),
+                    h(Button, { variant: 'primary', icon: IconTick, onClick: props.onCreateWorkspace, disabled: readOnly }, t.workspaceCreate)))
                 : null),
             editing || followup ? null : h('div', { className: 'vq-pin' },
               h('button', {
@@ -8782,8 +8805,9 @@ window.__ModuleLoader__.load({
           setRestored(null)
           // Don't revive an old confirmation after its target leaves the queue.
           setQueueAction(action => {
-            if (action?.kind === 'clear' && !next.queue.items.some(item => item?.status !== 'ended')) return null
-            if (action?.kind === 'remove' && !next.queue.items.some(item => item?.id === action.id)) return null
+            if (action?.kind === 'clear' && action.revision !== next.queue.clearRevision) return null
+            if (action?.kind === 'remove' && !next.queue.items.some(item =>
+              item.id === action.id && item.removeRevision === action.revision)) return null
             if (action?.expectedUpdatedAt && !next.queue.items.some(item =>
               item.id === action.id && item.updatedAt === action.expectedUpdatedAt &&
               item.status === action.status && item.scheduledAt === action.scheduledAt &&
@@ -8830,7 +8854,7 @@ window.__ModuleLoader__.load({
             // A network failure carries the browser's own English message and no
             // code, so the generic wording is the honest thing to show.
             setFetchError(failureText(t, failure))
-            setQueueAction(action => action?.expectedUpdatedAt ? null : action)
+            setQueueAction(action => action?.expectedUpdatedAt || action?.revision ? null : action)
             setNotice(current => current?.text === t.refreshed ? null : current)
             // Back off to the calm cadence: a Host that is failing should not be
             // hammered, and the panel already says it could not read.
@@ -9318,12 +9342,15 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const workspaceLocked = !formOpen || busy || checkCreation || discarding
       const openWorkspaceForm = () => {
+        if (workspaceLocked) return
         setWorkspaceFormOpen(true)
         setCwdInvalid(false)
       }
 
       const closeWorkspaceForm = () => {
+        if (workspaceLocked || !workspaceFormOpen) return
         setFormError('')
         setWorkspaceFormOpen(false)
         setCwdInvalid(false)
@@ -9332,7 +9359,7 @@ window.__ModuleLoader__.load({
       }
 
       const pickDirectory = async () => {
-        if (busy) return
+        if (workspaceLocked || !workspaceFormOpen) return
         setFormError('')
         setBusy('pick-directory')
         try {
@@ -9352,7 +9379,7 @@ window.__ModuleLoader__.load({
       }
 
       const createWorkspace = async () => {
-        if (busy) return
+        if (workspaceLocked || !workspaceFormOpen) return
         const target = newWorkspacePath.trim()
         if (target === '') {
           setCwdInvalid(true)
@@ -9472,24 +9499,35 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const askRemoval = (event, item) => {
+        const revision = item ? item.removeRevision : payload?.queue?.clearRevision
+        if (!revision) return setNotice({ tone: 'error', text: t.removalUnavailable })
+        openAction(event, item ? 'remove' : 'clear', item?.id, { revision })
+      }
+      const removing = useRef(false)
       const cancel = async id => {
+        if (removing.current || busy || fetchError || queueAction?.kind !== 'remove' || queueAction.id !== id) return
+        removing.current = true
+        setQueueAction(null)
         setBusy('cancel')
         try {
-          const result = await requestJson('/cancel', { method: 'POST', body: JSON.stringify({ ids: [id] }) })
+          const body = JSON.stringify({ remove: { id, revision: queueAction.revision } })
+          const result = await requestJson('/cancel', { method: 'POST', body })
           const deleted = Array.isArray(result?.result?.deleted) ? result.result.deleted : []
-          recordIssue(id, deleted.length === 0 ? result?.result?.code || 'request_failed' : null)
-          if (deleted.length === 0) {
+          recordIssue(id, deleted.includes(id) ? null : result?.result?.code || 'request_failed')
+          if (!deleted.includes(id)) {
             setNotice({ tone: 'error', text: result?.result?.code ? describeFailure(t, result.result.code) : t.cancelFailed })
           } else {
             setNotice({ tone: 'ok', text: t.cancelled })
           }
-          setQueueAction(null)
-          setExpandedId('')
-          await refresh({ manual: true })
+          if (deleted.includes(id)) setExpandedId('')
         } catch (failure) {
           recordIssue(id, 'request_failed')
           fail(failure, t.cancelFailed)
         } finally {
+          // A lost reply may follow a successful write. Require a fresh review.
+          await refresh({ manual: true })
+          removing.current = false
           setBusy('')
         }
       }
@@ -9516,20 +9554,24 @@ window.__ModuleLoader__.load({
       }
 
       const clearPending = async () => {
+        if (removing.current || busy || fetchError || queueAction?.kind !== 'clear') return
+        removing.current = true
+        setQueueAction(null)
         setBusy('clear')
         try {
-          const result = await requestJson('/cancel', { method: 'POST', body: JSON.stringify({ all: true }) })
+          const body = JSON.stringify({ clearRevision: queueAction.revision })
+          const result = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body })
           const deleted = Array.isArray(result?.result?.deleted) ? result.result.deleted : []
           const skipped = Array.isArray(result?.result?.skipped) ? result.result.skipped : []
           if (result?.result?.code) setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
           else if (deleted.length === 0 && skipped.length === 0) setNotice({ tone: 'ok', text: t.clearEmpty })
           else if (skipped.length === 0) setNotice({ tone: 'ok', text: t.cleared(deleted.length) })
           else setNotice({ tone: 'ok', text: t.clearedPartly(deleted.length, skipped.length) })
-          setQueueAction(null)
-          await refresh({ manual: true })
         } catch (failure) {
           fail(failure, t.clearFailed(failureText(t, failure)))
         } finally {
+          await refresh({ manual: true })
+          removing.current = false
           setBusy('')
         }
       }
@@ -9675,13 +9717,12 @@ window.__ModuleLoader__.load({
       const maxQueued = Number(policy?.maxQueued) || 0
       const queueFull = maxQueued > 0 && activeCount >= maxQueued
       const currentWindow = info?.insideValley ?? Boolean(info?.currentValley)
-      const curSymbol = moneySymbol(currency)
 
       // The Host measures this from the last few real runs and sends null when
       // nothing has finished yet; a null estimate must not become a number here.
       const measuredCost = Number(node?.estimate?.costUsd)
       const perTask = Number.isFinite(measuredCost) && measuredCost > 0 ? measuredCost : null
-      const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(budgetMoney(budget.remainingUsd, currency)) : ''
+      const remainingMoney = hostNumber(budget?.remainingUsd) !== null ? t.footLeft(money(budget.remainingUsd, currency)) : ''
       const nextSlot = queueFull ? null : node?.nextSlot ?? null
       const nextSlotWhen = nextSlot?.atLocal ?? nextSlot?.scheduledAtLocal ?? ''
       const nextSlotText = slotText(t, nextSlotWhen, info?.nowLocal)
@@ -9837,7 +9878,7 @@ window.__ModuleLoader__.load({
             t, info, nextSlotText, deferredStart, nowMs: displayNow, syncedMs, budget, dailyBudgetUsd: policy?.dailyBudgetUsd,
             items, activeCount, pausedCount: liveItems.length - activeCount, perTask,
             pendingCosts: payload.pendingCosts, costsUnavailable: node?.costsUnavailable, estimate: node?.estimate,
-            onRefresh: refresh, onToast: showToast, curSymbol, currency, requestJson, readOnly: checking,
+            onRefresh: refresh, onToast: showToast, currency, requestJson, readOnly: checking,
           }) : null,
           payload && h(PriceChanges, { t, info, items, labelOf }),
           payload && h(QueueTable, {
@@ -9882,7 +9923,6 @@ window.__ModuleLoader__.load({
             diagnosticId: queueAction?.kind === 'diagnostic' ? queueAction.id : '',
             onDiagnostic: (event, id) => { setRetaskId(''); openAction(event, 'diagnostic', id) },
             estimatePerTask: perTask,
-            curSymbol,
             currency,
             clearing: queueAction?.kind === 'clear',
             onDismiss: dismissAction,
@@ -9890,7 +9930,7 @@ window.__ModuleLoader__.load({
             onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
             onToggleDetail: id => { setQueueAction(null); setExpandedId(expandedId === id ? '' : id) },
             onFlip: flip,
-            onAskCancel: (id, event) => openAction(event, 'remove', id),
+            onAskCancel: (item, event) => askRemoval(event, item),
             onAskCancelBack: dismissAction,
             onCancel: cancel,
             onOpenSession: openSession,
@@ -9919,7 +9959,7 @@ window.__ModuleLoader__.load({
             onSaveRetask: saveRetask,
             onCancelRetask: () => setRetaskId(''),
             onRepair: repair,
-            onAskClear: event => openAction(event, 'clear'),
+            onAskClear: event => askRemoval(event),
             onConfirmClear: clearPending,
             onAdd: checking ? undefined : openForm,
           }),
@@ -9982,7 +10022,7 @@ window.__ModuleLoader__.load({
           onEdit: () => { if (formError) setFormError('') },
           nextSlotText: textDraft && !followup ? textDraft.status === 'paused' ? t.statusPaused : slotText(t, textDraft.scheduledAtLocal, nowLocal) : nextSlotText,
           queueFull, deferredStart,
-          estimatePerTask: perTask === null ? '' : t.estimateCost(money(perTask, currency), curSymbol),
+          estimatePerTask: perTask === null ? '' : estimatedMoney(perTask, currency),
           modelOptions,
           permissionOptions,
           busy: Boolean(busy),
