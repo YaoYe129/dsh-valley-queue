@@ -1590,6 +1590,38 @@ test('tabs filter the rows and the ended group starts collapsed', async () => {
 
 const dispatchEditor = page => nodes(page.tree).find(n => n.type === 'section' && n.props.id === 'vq-dispatch-settings')
 
+// Model the two different /retask receipts and the actual /state detail.
+// Each request gets a detached value, so a write cannot mutate the prior read.
+function retaskHost(data, alter = () => {}) {
+  const task = data.queue.items[0]
+  task.scheduledAt ??= '2026-11-19T04:10:00Z'
+  task.editTitle ??= task.title.slice(data.queue.titlePrefix.length)
+  task.reasoningEffort ??= null
+  return call => {
+    if (!call.url.endsWith('/retask')) return structuredClone(data)
+    const body = JSON.parse(call.body)
+    const { id, scheduledAt } = task
+    const reply = { ok: true, result: { id, changed: true } }
+    task.updatedAt = 'v2'
+    if ('model' in body) {
+      task.model = body.model || null
+      task.permission = body.permission || null
+      task.reasoningEffort = body.reasoningEffort || null
+      Object.assign(reply.result, { model: task.model, permission: task.permission, sessionId: task.sessionId,
+        ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {}), title: task.editTitle, notes: [] })
+    } else {
+      if ('prompt' in body) task.prompt = body.prompt
+      if ('title' in body) {
+        task.editTitle = body.title || task.prompt.split('\n')[0].trim().slice(0, 60)
+        task.title = data.queue.titlePrefix + task.editTitle
+      }
+      Object.assign(reply.result, { title: task.editTitle, scheduledAt, updatedAt: task.updatedAt })
+    }
+    alter(reply, task, data)
+    return reply
+  }
+}
+
 function dispatchPayload() {
   const data = structuredClone(PAYLOAD)
   data.queue.dispatch = { dispatchMode: 'limited', maxConcurrency: 3, running: 1, held: 1, persistent: true }
@@ -1598,6 +1630,414 @@ function dispatchPayload() {
   data.window.nowUtc = '2026-11-19T00:10:00Z'
   return data
 }
+
+test('dispatch totals cover the entire queue, explain held slots and avoid guesses when the host cannot count', async () => {
+  const data = dispatchPayload()
+  const page = await mount({ respond: () => structuredClone(data) })
+  const status = () => textOf(component(page, 'vq-dispatch-summary'))
+  assert.match(status(), /并发上限 3 执行中 1 等待派发 1 按预约顺序/)
+  await page.act(() => clickable(page.tree, '任务列表'))
+  await page.act(() => component(page, 'vq-find').props.children[1].props.onChange({ target: { value: 'no match' } }))
+  assert.match(status(), /执行中 1 等待派发 1/)
+  Object.assign(data.queue.dispatch, { dispatchMode: 'serial', running: 2 })
+  await sendSnapshot(page)
+  assert.match(status(), /并发上限 1 .*并发已满/)
+  Object.assign(data.queue.dispatch, { dispatchMode: 'staggered' })
+  await sendSnapshot(page)
+  assert.match(status(), /并发上限 不限 .*正在核对/)
+  Object.assign(data.queue.dispatch, { held: 0 })
+  await sendSnapshot(page)
+  assert.equal(component(page, 'vq-dispatch-reason'), undefined)
+  Object.assign(data.queue.dispatch, { held: 2, running: -1, warning: true })
+  await sendSnapshot(page)
+  assert.match(status(), /执行中 — 等待派发 —/)
+  assert.doesNotMatch(status(), /并发已满|undefined|NaN|小时/)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('dispatch preview is reversible, uses the actual cap and retains the limited setting across modes', async () => {
+  const data = dispatchPayload()
+  data.queue.dispatch.running = 4
+  const page = await mountList({ respond: () => structuredClone(data) })
+  const impact = () => component(page, 'vq-dispatch-impact')
+  const choose = label => page.act(() => clickable(dispatchEditor(page), label))
+  await page.act(() => clickable(page.tree, '并发 3'))
+  assert.equal(impact(), undefined)
+  await setTaskField(page, 'vq-concurrency', '2')
+  assert.match(textOf(impact()), /3 → 2 .*不会中断/)
+  await choose('串行执行')
+  assert.match(textOf(impact()), /3 → 1 .*保留并发数 2/)
+  await choose('错峰执行')
+  assert.match(textOf(impact()), /3 → 不限 .*谷价排期/)
+  await choose('限制并发')
+  assert.equal(taskControl(page, 'vq-concurrency').props.value, '2')
+  await setTaskField(page, 'vq-concurrency', '5')
+  assert.match(textOf(impact()), /3 → 5 .*谷价时段/)
+  for (const value of ['0', '3']) {
+    await setTaskField(page, 'vq-concurrency', value)
+    assert.equal(impact(), undefined)
+  }
+  await choose('取消')
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('dispatch accepts only an unambiguous receipt and a matching, newly completed read', async () => {
+  for (const issue of ['wrong mode', 'old limit', 'temporary', 'uncertain', 'missing policy', 'lost read', 'lost reply',
+    'unsafe error', 'read error', 'read ok string']) {
+    const data = dispatchPayload()
+    const page = await mountList({ respond: call => {
+      if (call.method === 'POST') {
+        const result = { dispatchMode: 'limited', maxConcurrency: 5, persistent: true }
+        Object.assign(data.queue.dispatch, result)
+        if (issue === 'wrong mode') data.queue.dispatch.dispatchMode = 'serial'
+        if (issue === 'old limit') data.queue.dispatch.maxConcurrency = 3
+        if (issue === 'temporary') data.queue.dispatch.persistent = false
+        if (issue === 'uncertain') result.uncertain = true
+        if (issue === 'missing policy') delete data.queue.dispatch
+        if (issue === 'unsafe error') result.code = 'constructor'
+        if (issue === 'read error') data.error = 'PRIVATE'
+        if (issue === 'read ok string') data.ok = 'false'
+        if (issue === 'lost reply') throw Error('PRIVATE')
+        return { ok: true, result }
+      }
+      if (issue === 'lost read' && data.queue.dispatch.maxConcurrency === 5) throw Error('PRIVATE')
+      return structuredClone(data)
+    } })
+    await page.act(() => clickable(page.tree, '并发 3'))
+    await setTaskField(page, 'vq-concurrency', '5')
+    await page.act(() => {
+      const field = taskControl(page, 'vq-concurrency')
+      field.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+      clickable(dispatchEditor(page), '保存')
+    })
+    assert.equal(page.calls.filter(c => c.method === 'POST').length, 1, issue)
+    assert.ok(page.calls.at(-1).url.endsWith('/state'), issue)
+    assert.equal(taskControl(page, 'vq-concurrency').props.value, '5', issue)
+    assert.match(textOf(dispatchEditor(page)), /未能确认派发设置/, issue)
+    assert.doesNotMatch(page.text(), /派发设置已保存|PRIVATE|function Object/, issue)
+    page.close()
+  }
+})
+
+async function openTestEditor(page, identity = false) {
+  const row = () => rowOf(page.tree, '写周报')
+  await page.act(() => clickable(row(), '详情'))
+  await page.act(() => clickable(row(), identity ? '改模型／权限' : '编辑任务'))
+}
+
+test('text saves reject conflicting content, version, time and acknowledgement without losing the draft', async () => {
+  for (const issue of ['ok string', 'error', 'title', 'old body', 'prompt echo', 'version', 'time', 'rescheduled', 'status', 'delivery', 'missing', 'duplicate', 'no change']) {
+    const data = structuredClone(PAYLOAD)
+    data.queue.items[0].updatedAt = 'v1'
+    const page = await mountList({ respond: retaskHost(data, (reply, task) => {
+      if (issue === 'ok string') reply.ok = 'false'
+      if (issue === 'error') reply.error = 'PRIVATE'
+      if (issue === 'title') reply.result.title = 'wrong'
+      if (issue === 'old body') task.prompt = 'another body'
+      if (issue === 'prompt echo') reply.result.prompt = 'wrong'
+      if (issue === 'version') task.updatedAt = 'v3'
+      if (issue === 'time') reply.result.scheduledAt = '2030-01-01T00:00:00Z'
+      if (issue === 'rescheduled') task.scheduledAt = '2030-01-01T00:00:00Z'
+      if (issue === 'status') task.status = 'paused'
+      if (issue === 'delivery') task.lastDelivery = { targetSessionId: 'session-b' }
+      if (issue === 'missing') data.queue.items.shift()
+      if (issue === 'duplicate') data.queue.items.push({ ...task })
+      if (issue === 'no change') reply.result.changed = false
+    }) })
+    await openTestEditor(page)
+    await setTaskField(page, 'vq-task-prompt', '保留修改')
+    await page.act(() => {
+      clickable(page.tree, '保存修改')
+      taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', ctrlKey: true })
+    })
+    assert.equal(page.calls.filter(c => c.method === 'POST').length, 1, issue)
+    assert.ok(page.calls.at(-1).url.endsWith('/state'), issue)
+    assert.equal(taskControl(page, 'vq-task-prompt').props.value, '保留修改', issue)
+    assert.match(page.text(), /草稿仍在|未能确认修改结果/, issue)
+    assert.doesNotMatch(page.text(), /原排期不变|PRIVATE/, issue)
+    page.close()
+  }
+})
+
+test('clearing a title uses the first line of the saved text and does not requeue a paused task', async () => {
+  const data = structuredClone(PAYLOAD)
+  Object.assign(data.queue.items[0], { updatedAt: 'v1', status: 'paused' })
+  const page = await mountList({ respond: retaskHost(data) })
+  await openTestEditor(page)
+  await setTaskField(page, 'vq-task-name', '')
+  await setTaskField(page, 'vq-task-prompt', '  第一行\n第二行 ')
+  await page.act(() => clickable(page.tree, '保存修改'))
+  assert.equal(component(page, 'vq-dialog'), undefined)
+  assert.match(textOf(component(page, 'vq-toast')), /原排期不变/)
+  assert.equal(data.queue.items[0].editTitle, '第一行')
+  assert.equal(data.queue.items[0].status, 'paused')
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+})
+
+test('identity verification compares the route, effort, permission, session and appointment in both responses', async () => {
+  for (const issue of ['route', 'effort', 'permission', 'session', 'saved route', 'saved effort', 'saved permission',
+    'saved session', 'appointment', 'uncertain', 'no change', 'valid']) {
+    const data = thinkingPanel()
+    const model = data.choices.defaultModel
+    Object.assign(data.queue.items[0], { model, reasoningEffort: 'high', updatedAt: 'v1' })
+    const page = await mountList({ respond: retaskHost(data, (reply, task) => {
+      if (issue === 'route') reply.result.model = 'workbuddy/hy4std'
+      if (issue === 'effort') delete reply.result.reasoningEffort
+      if (issue === 'permission') reply.result.permission = 'danger-full-access'
+      if (issue === 'session') reply.result.sessionId = 'session-wrong'
+      if (issue === 'saved route') task.model = 'another/model'
+      if (issue === 'saved effort') task.reasoningEffort = 'off'
+      if (issue === 'saved permission') task.permission = 'read-only'
+      if (issue === 'saved session') task.sessionId = reply.result.sessionId = 'session-wrong'
+      if (issue === 'appointment') task.scheduledAt = '2026-11-19T04:45:00Z'
+      if (issue === 'uncertain') reply.uncertain = true
+      if (issue === 'no change') reply.result.changed = false
+    }) })
+    await openTestEditor(page, true)
+    const editor = () => component(page, 'vq-retask')
+    await page.act(() => pickThinking(page, '最高').props.onClick())
+    await page.act(() => byAria(editor(), '权限').props.onChange({ target: { value: 'workspace-write' } }))
+    await page.act(() => { clickable(editor(), '保存'); clickable(editor(), '保存') })
+    assert.equal(page.calls.filter(c => c.method === 'POST').length, 1, issue)
+    assert.ok(page.calls.at(-1).url.endsWith('/state'))
+    const toast = component(page, 'vq-toast')
+    if (issue === 'valid') {
+      assert.equal(editor(), undefined)
+      assert.match(textOf(toast), /已更新执行身份/)
+    } else {
+      assert.equal(toast.props['data-tone'], 'error', issue)
+      assert.equal(byAria(editor(), '模型').props.value, model, issue)
+      assert.equal(byAria(editor(), '权限').props.value, 'workspace-write', issue)
+      assert.equal(pickThinking(page, '最高').props['aria-pressed'], 'true', issue)
+    }
+    page.close()
+  }
+})
+
+test('a second click on an unchanged handler cannot write while identity readback is pending', async () => {
+  const data = structuredClone(PAYLOAD)
+  const host = retaskHost(data)
+  let finish
+  const page = await mountList({ respond: call => {
+    if (call.method === 'GET' && data.queue.items[0].updatedAt === 'v2') {
+      return new Promise(resolve => { finish = () => resolve(host(call)) })
+    }
+    return host(call)
+  } })
+  await openTestEditor(page, true)
+  await page.act(() => byAria(component(page, 'vq-retask'), '模型').props.onChange({ target: { value: 'workbuddy/hy4std' } }))
+  const button = nodes(component(page, 'vq-retask')).find(n => n.type === 'button' && textOf(n) === '保存')
+  await page.act(() => button.props.onClick())
+  assert.equal(component(page, 'vq-retask').props['aria-busy'], true)
+  assert.doesNotMatch(page.text(), /已更新执行身份/)
+  await page.act(() => button.props.onClick())
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+  await page.act(() => finish())
+  assert.match(textOf(component(page, 'vq-toast')), /已更新执行身份/)
+})
+
+test('edit conflicts compare and copy the exact draft, recheck before replacement and keep the next edit version', async () => {
+  const data = structuredClone(PAYLOAD)
+  const task = data.queue.items[0]
+  const attachment = '\n\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\n@"D:\\资料\\附件.txt"'
+  Object.assign(task, { updatedAt: 'v1', prompt: '原始内容' + attachment })
+  const host = retaskHost(data)
+  const page = await mountList({ respond: host })
+  const copied = []
+  window.navigator = { clipboard: { writeText: async text => copied.push(text) } }
+  await openTestEditor(page)
+  const conflict = () => component(page, 'vq-conflict')
+  const field = () => taskControl(page, 'vq-task-prompt').props
+  const click = text => page.act(() => clickable(conflict(), text))
+  await setTaskField(page, 'vq-task-name', '新草稿')
+  await setTaskField(page, 'vq-task-prompt', '内容修改')
+  // Even a host which fails to change updatedAt must not hide changed text.
+  Object.assign(task, { prompt: '最新任务内容', editTitle: '新任务' })
+  await sendSnapshot(page)
+  assert.equal(field().value, '内容修改')
+  assert.equal(byAria(conflict(), '最新任务').props.value, '新任务\n\n最新任务内容')
+  const draft = '新草稿\n\n内容修改' + attachment
+  assert.equal(byAria(conflict(), '当前草稿').props.value, draft)
+  assert.deepEqual(copied, [])
+  await click('复制草稿')
+  assert.deepEqual(copied, [draft])
+  assert.equal([...page.storage.values()].some(text => text.includes('内容修改')), false)
+  await click('重新载入')
+  await page.act(() => conflict().props.onKeyDown({ key: 'Escape' }))
+  assert.equal(field().value, '内容修改')
+  await click('重新载入')
+  Object.assign(task, { updatedAt: 'revised', prompt: '第二次修改' })
+  await click('替换草稿')
+  assert.match(page.text(), /任务再次发生变化/)
+  assert.equal(field().value, '内容修改')
+  assert.doesNotMatch(textOf(conflict()), /替换草稿/)
+  await click('重新载入')
+  await click('替换草稿')
+  assert.equal(conflict(), undefined)
+  assert.equal(field().value, '第二次修改')
+  assert.deepEqual(attachmentNames(page), [])
+  assert.equal(page.calls.some(c => c.method === 'POST'), false)
+  await setTaskField(page, 'vq-task-prompt', '核对后的正文')
+  await page.act(() => clickable(page.tree, '保存修改'))
+  assert.deepEqual(JSON.parse(page.calls.find(c => c.method === 'POST').body),
+    { id: task.id, expectedUpdatedAt: 'revised', prompt: '核对后的正文' })
+  assert.equal(component(page, 'vq-dialog'), undefined)
+})
+
+test('missing and delivered tasks allow manual draft copying but never reloading or submitting it', async () => {
+  for (const issue of ['gone', 'delivered', 'running']) {
+    const data = structuredClone(PAYLOAD)
+    const page = await mountList({ respond: retaskHost(data) })
+    window.navigator = { clipboard: { writeText: async () => { throw Error('denied') } } }
+    await openTestEditor(page)
+    await setTaskField(page, 'vq-task-prompt', '保留这段文字')
+    if (issue === 'gone') data.queue.items.shift()
+    if (issue === 'delivered') data.queue.items[0].delivery = { targetSessionId: 'session-b' }
+    if (issue === 'running') data.queue.items[0].executionActive = true
+    await sendSnapshot(page)
+    const conflict = () => component(page, 'vq-conflict')
+    assert.doesNotMatch(textOf(conflict()), /重新载入|替换草稿/)
+    await page.act(() => clickable(conflict(), '复制草稿'))
+    assert.match(textOf(conflict()), /Ctrl\+C/)
+    assert.equal(taskControl(page, 'vq-task-prompt').props.value, '保留这段文字')
+    await page.act(() => taskControl(page, 'vq-task-prompt').props.onKeyDown({ key: 'Enter', metaKey: true }))
+    assert.equal(page.calls.some(c => c.method === 'POST'), false)
+    page.close()
+  }
+})
+
+function singleChangeHost(action, alter = () => {}) {
+  const data = structuredClone(PAYLOAD)
+  const item = data.queue.items[0]
+  data.window.nowUtc = '2026-11-19T00:10:00Z'
+  Object.assign(item, { updatedAt: 'v1', scheduledAt: '2026-11-19T04:10:00Z', status: action === 'pause' ? 'active' : 'paused' })
+  const respond = call => {
+    if (call.method === 'GET') return structuredClone(data)
+    const reply = { ok: true, result: { changed: [item.id], skipped: [] } }
+    item.status = action === 'pause' ? 'paused' : 'active'
+    if (action === 'resume') {
+      const move = { id: item.id, from: item.scheduledAt, to: '2026-11-20T05:40:30.000Z', toLocal: '2026-11-20 13:40:30 (Asia/Shanghai)' }
+      reply.result.moved = [move]
+      Object.assign(item, { scheduledAt: move.to, scheduledAtLocal: move.toLocal })
+    }
+    alter(reply, item, data)
+    return reply
+  }
+  return { data, item, respond }
+}
+
+test('pause and resume verify the final state, original seat and zoned appointment before announcing success', async () => {
+  for (const [action, issues] of [
+    ['pause', ['status', 'held', 'moved', 'other seat', 'error', 'missing', 'delivery']],
+    ['resume', ['status', 'moved', 'skipped', 'wrong id', 'duplicate', 'null', 'wrong origin', 'wrong local', 'wrong zone',
+      'invalid date', 'impossible month', 'earlier', 'other seat', 'other wall', 'uncertain', 'past', 'now due', 'changed zone']],
+  ]) {
+    for (const issue of issues) {
+      const { respond } = singleChangeHost(action, (reply, item, data) => {
+        const receipt = reply.result
+        const move = receipt.moved?.[0]
+        if (issue === 'status') item.status = action === 'pause' ? 'active' : 'paused'
+        if (issue === 'held') item.dispatchHeld = true
+        if (issue === 'moved') receipt.moved = action === 'pause' ? [{ id: item.id }] : undefined
+        if (issue === 'other seat') item.scheduledAt = '2026-11-21T04:10:00Z'
+        if (issue === 'error') reply.error = 'PRIVATE'
+        if (issue === 'missing') data.queue.items.shift()
+        if (issue === 'delivery') item.executionActive = true
+        if (issue === 'skipped') receipt.skipped.push({ id: item.id, reason: 'ended' })
+        if (issue === 'wrong id') move.id = 'other'
+        if (issue === 'duplicate') receipt.moved.push({ ...move })
+        if (issue === 'null') receipt.moved = [null]
+        if (issue === 'wrong origin') move.from = '2026-11-19T04:10:30Z'
+        if (issue === 'wrong local') move.toLocal = '2026-11-20 13:41:30'
+        if (issue === 'wrong zone') move.toLocal = '2026-11-20 13:40:30 (UTC)'
+        if (issue === 'invalid date') move.toLocal = '2026-11-31 25:99'
+        if (issue === 'impossible month') move.to = item.scheduledAt = '2026-11-31T05:40:30Z'
+        if (issue === 'earlier') {
+          move.to = item.scheduledAt = '2026-11-19T03:10:00Z'
+          move.toLocal = item.scheduledAtLocal = '2026-11-19 11:10:00'
+        }
+        if (issue === 'other wall') item.scheduledAtLocal = '2026-11-20 11:10:00'
+        if (issue === 'uncertain') receipt.uncertain = true
+        if (issue === 'now due') data.window.nowUtc = move.to
+        if (issue === 'changed zone') {
+          data.window.timeZone = 'UTC'
+          item.scheduledAtLocal = '2026-11-20 05:40:30 (UTC)'
+        }
+      })
+      // Keep host clock changes out of the mock write, just as in a real request.
+      const page = await mountList({ respond: call => {
+        const value = respond(call)
+        if (issue === 'past' && call.method === 'GET') value.window.nowUtc = '2026-11-20T06:00:00Z'
+        return value
+      } })
+      const label = action === 'resume' ? '恢复' : '暂停'
+      await page.act(() => {
+        const control = clickable(rowOf(page.tree, '写周报'), label)
+        control.props.onClick({ preventDefault() {}, stopPropagation() {} })
+      })
+      assert.equal(page.calls.filter(c => c.method === 'POST').length, 1, issue)
+      assert.ok(page.calls.at(-1).url.endsWith('/state'), issue)
+      assert.equal(component(page, 'vq-toast').props['data-tone'], 'error', issue)
+      assert.doesNotMatch(textOf(component(page, 'vq-toast')), /已暂停|已恢复|PRIVATE/, issue)
+      assert.equal(component(page, 'vq-single-shift'), undefined, issue)
+      page.close()
+    }
+  }
+})
+
+test('one confirmed resumption compares the actual appointments in both views and drops outdated times', async () => {
+  const { respond, item } = singleChangeHost('resume', (reply, task) => { task.dispatchHeld = true })
+  const page = await mountList({ respond })
+  const summary = () => component(page, 'vq-single-shift')
+  await page.act(() => clickable(rowOf(page.tree, '写周报'), '恢复'))
+  assert.equal(component(page, 'vq-toast').props['data-tone'], 'ok')
+  assert.match(textOf(summary()), /已恢复并改期 写周报.*2026-11-19 12:10.*2026-11-20 13:40:30.*延后 1 天 1 小时 30 分钟 30 秒/)
+  await page.act(() => clickable(page.tree, '时间线'))
+  assert.match(textOf(summary()), /写周报/)
+  await sendSnapshot(page)
+  assert.match(textOf(summary()), /2026-11-20 13:40:30/)
+  item.scheduledAt = '2026-11-21T05:40:30Z'
+  item.scheduledAtLocal = '2026-11-21 13:40:30'
+  await sendSnapshot(page)
+  assert.equal(summary(), undefined)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+})
+
+test('resumption across a repeated local hour uses elapsed UTC time and supports keyboard dismissal', async () => {
+  const { data, item, respond } = singleChangeHost('resume', (reply, task) => {
+    const move = reply.result.moved[0]
+    move.to = task.scheduledAt = '2027-11-07T06:30:00Z'
+    move.toLocal = task.scheduledAtLocal = '2027-11-07 01:30:00 (America/New_York)'
+  })
+  Object.assign(data.window, { nowUtc: '2027-11-07T03:00:00Z', nowLocal: '2027-11-06 23:00', timeZone: 'America/New_York' })
+  Object.assign(item, { scheduledAt: '2027-11-07T05:30:00Z', scheduledAtLocal: '2027-11-07 01:30:00 (America/New_York)' })
+  const page = await mount({ locale: 'en-US', respond })
+  await page.act(() => clickable(track(page), 'Resume'))
+  const shift = component(page, 'vq-single-shift')
+  assert.match(textOf(shift), /2027-11-07 01:30.*2027-11-07 01:30.*1 h later/)
+  await page.act(() => shift.props.onKeyDown({ key: 'Escape' }))
+  assert.equal(component(page, 'vq-single-shift'), undefined)
+  assert.equal(page.calls.filter(c => c.method === 'POST').length, 1)
+})
+
+test('pause, resume and dispatch start effects follow real changes once, including for held tasks', async () => {
+  const { data, item } = singleChangeHost('pause')
+  const { panel, events } = motionPanel()
+  const page = await mount({ panel, respond: () => structuredClone(data) })
+  for (const status of ['paused', 'active']) {
+    item.status = status
+    item.dispatchHeld = status === 'active'
+    await sendSnapshot(page)
+    assert.deepEqual(events.splice(0), [['vq-toggle-task', item.id], ['vq-task-state', item.id]])
+    await sendSnapshot(page)
+    assert.deepEqual(events, [])
+  }
+  Object.assign(item, { executionActive: true, dispatchHeld: false })
+  await sendSnapshot(page)
+  assert.equal(events.splice(0).filter(([name]) => name === 'vq-dispatch-start').length, 1)
+  await sendSnapshot(page)
+  assert.deepEqual(events, [])
+})
 
 test('a desktop still running the old scheduler shows where to find dispatch settings and how to reload', async () => {
   let data = structuredClone(PAYLOAD)
@@ -1676,14 +2116,18 @@ test('dispatch keeps the draft when an acknowledgement is incomplete or names a 
   const data = dispatchPayload()
   const replies = [{}, { dispatchMode: 'limited', maxConcurrency: 3, persistent: true },
     { dispatchMode: 'serial', maxConcurrency: 3, persistent: false }]
-  const page = await mount({ respond: call => call.url.endsWith('/dispatch')
-    ? { ok: true, result: replies.shift() } : data })
+  const page = await mount({ respond: call => {
+    if (!call.url.endsWith('/dispatch')) return structuredClone(data)
+    const result = replies.shift()
+    if (!replies.length) Object.assign(data.queue.dispatch, result)
+    return { ok: true, result }
+  } })
   await page.act(() => clickable(page.tree, '并发 3'))
   await page.act(() => clickable(dispatchEditor(page), '串行执行'))
   for (let i = 0; i < 2; i++) {
     await page.act(() => clickable(dispatchEditor(page), '保存'))
     assert.ok(dispatchEditor(page))
-    assert.match(textOf(dispatchEditor(page)), /派发设置保存失败/)
+    assert.match(textOf(dispatchEditor(page)), /未能确认派发设置/)
     assert.equal(textOf(component(page, 'vq-dispatch-fixed')), '固定为 1')
     assert.doesNotMatch(page.text(), /派发设置已保存/)
   }
@@ -1941,8 +2385,7 @@ test('editing without a path bridge still shows and removes existing attachments
     updatedAt: 'v1',
     prompt: '写周报\n\n任务附件（执行时先读取以下文件。若无法读取，请说明路径和原因，不要猜测文件内容。）\n@"D:\\资料\\旧附件.pdf"',
   })
-  const page = await mountList({ respond: call => call.url.endsWith('/retask')
-    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  const page = await mountList({ respond: retaskHost(snapshot) })
   const row = () => rowOf(page.tree, '写周报')
   await page.act(() => clickable(row(), '详情'))
   await page.act(() => clickable(row(), '编辑任务'))
@@ -2033,8 +2476,7 @@ test('editing attachments preserves ordinary @ references and the independent ne
   await create.act(() => clickable(create.tree, '排入队列'))
   const stored = JSON.parse(create.calls.find(c => c.url.endsWith('/enqueue')).body).tasks[0]
   Object.assign(snapshot.queue.items[0], { updatedAt: 'v1', prompt: stored.prompt })
-  const page = await mountList({ respond: call => call.url.endsWith('/retask')
-    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  const page = await mountList({ respond: retaskHost(snapshot) })
   await page.act(() => clickable(page.tree, '加入任务'))
   await selectFiles(page, '另一任务.txt')
   await page.act(() => clickable(page.tree, '取消'))
@@ -2392,7 +2834,12 @@ test('pause and resume only confirm a change to the requested task and never rep
   ]) {
     const data = structuredClone(PAYLOAD)
     if (action === 'resume') data.queue.items[0].status = 'paused'
-    const page = await mountList({ respond: call => call.url.endsWith('/' + action) ? reply : data })
+    data.queue.items[0].scheduledAt = '2026-11-19T04:10:00Z'
+    const page = await mountList({ respond: call => {
+      if (!call.url.endsWith('/' + action)) return structuredClone(data)
+      if (success) data.queue.items[0].status = 'active'
+      return reply
+    } })
     await page.act(() => clickable(rowOf(page.tree, '写周报'), action === 'pause' ? '暂停' : '恢复'))
     const toast = component(page, 'vq-toast')
     assert.equal(toast.props['data-tone'], success ? 'ok' : 'error')
@@ -2409,8 +2856,11 @@ test('row actions close the menu and return focus to its visible summary', async
   const data = structuredClone(PAYLOAD)
   data.window.nowUtc = '2026-11-19T04:15:00Z'
   data.queue.items[0].scheduledAt = '2026-11-19T04:10:00Z'
-  const page = await mountList({ respond: call => call.url.endsWith('/pause')
-    ? { ok: true, result: { changed: ['schedule-1'], skipped: [] } } : data })
+  const page = await mountList({ respond: call => {
+    if (!call.url.endsWith('/pause')) return structuredClone(data)
+    data.queue.items[0].status = 'paused'
+    return { ok: true, result: { changed: ['schedule-1'], skipped: [] } }
+  } })
   let focused = 0
   const summary = { focus() { focused++ } }
   const menu = { open: true, querySelector: key => key === 'summary' ? summary : null }
@@ -2753,8 +3203,7 @@ test('the retask editor keeps both draft values on incomplete or mismatched ackn
 })
 
 test('the retask editor saves model and permission', async () => {
-  const page = await mountList({ respond: call => call.url.endsWith('/retask')
-    ? { ok: true, result: { id: 'schedule-1', changed: true } } : PAYLOAD })
+  const page = await mountList({ respond: retaskHost(structuredClone(PAYLOAD)) })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))
 
@@ -3508,8 +3957,7 @@ test('task editor updates the original record with a version and never submits a
   const snapshot = structuredClone(PAYLOAD)
   snapshot.window.currentValley.capacityRemaining = 0
   snapshot.queue.items[0].updatedAt = 'v1'
-  const page = await mountList({ respond: call => call.url.endsWith('/retask')
-    ? { ok: true, result: { id: 'schedule-1', changed: true } } : snapshot })
+  const page = await mountList({ respond: retaskHost(snapshot) })
   const field = name => nodes(page.tree).find(n => n.props.id === 'vq-task-' + name)
   await page.act(() => clickable(page.tree, '加入任务'))
   await page.act(() => field('prompt').props.onInput({ target: { value: '独立的新任务草稿' } }))
@@ -4180,9 +4628,7 @@ test('a background pricing update requires a second submit without losing the dr
 test('title-only saves keep the original prompt out of the request and honor the stored identity length', async () => {
   const data = structuredClone(PAYLOAD)
   Object.assign(data.queue.items[0], { titleLimit: 94, updatedAt: 'v1', prompt: '   preserve spaces   ' })
-  const page = await mountList({ respond: call => call.method === 'GET' ? data : {
-    ok: true, result: { id: 'schedule-1', changed: true },
-  } })
+  const page = await mountList({ respond: retaskHost(data) })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '编辑任务'))
   const field = nodes(page.tree).find(n => n.props.id === 'vq-task-name')
@@ -4411,8 +4857,7 @@ test('a browser-only default survives a reload, can be overridden once and never
 test('the identity editor reads and clears a saved thinking level without moving a task', async () => {
   const state = thinkingPanel()
   Object.assign(state.queue.items[0], { model: state.choices.defaultModel, reasoningEffort: 'max', updatedAt: 'original-v1' })
-  const page = await mountList({ respond: call => call.url.endsWith('/retask')
-    ? { ok: true, result: { id: 'schedule-1', changed: true } } : structuredClone(state) })
+  const page = await mountList({ respond: retaskHost(state) })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '详情'))
   assert.match(textOf(rowOf(page.tree, '写周报')), /思考模式 最高/)
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '改模型／权限'))

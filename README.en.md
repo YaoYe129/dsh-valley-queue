@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.1.4** checks the results of follow-ups, workspace creation and default model changes. Filter batch results by status, compare appointment times and locate tasks that need review. Scheduling, billing and the configuration format stay the same.
+> **1.1.5** shows the concurrency limit, running count and reasons for waiting in both views. Preview dispatch changes, compare appointment times after resuming a task and keep your draft when another edit arrives. Scheduling, billing and the configuration format stay the same.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install 1.1.4** by downloading [`dsh-valley-queue-1.1.4.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.4/dsh-valley-queue-1.1.4.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install 1.1.5** by downloading [`dsh-valley-queue-1.1.5.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.5/dsh-valley-queue-1.1.5.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
 Wait for active tasks to finish before upgrading. Reload the host and all open sidebars after installation. If you tested a build with the same version, install from a fresh directory to avoid reusing cached files.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.4.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.5.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.4.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.5.tgz"
 ```
 
 </details>
@@ -142,6 +142,10 @@ The panel stores the override in the plugin configuration or host profile direct
 
 Select **Dispatch mode** beside the search box in **Tasks** or **Timeline**, choose a mode and select **Save**. Changes apply to this whole queue, including pending tasks. When space allows, the button also shows the current mode, such as **Limit 3**.
 
+The limit and running and waiting counts cover the entire queue, even during a search or filter. A task can still wait below the limit because reservation order and off-peak windows apply. A dash means the count is unavailable.
+
+Review **After saving** before changing the policy. Lowering the cap lets running tasks finish. Raising it does not guarantee an immediate start. The panel checks the mode, limit and persistence against a fresh host read after saving. If the results disagree, it keeps your selections. Refresh and check them before trying again.
+
 Only **Limited** mode has an editable concurrency limit. The same control shows **Fixed at 1** for serial dispatch and **No limit** for staggered dispatch. Switching back to **Limited** restores your previous number.
 
 If you see a restart notice, wait for active tasks to finish, then quit and reopen DeepSeek Harness. Refreshing the panel fetches new data but leaves the running scheduler in place.
@@ -200,6 +204,8 @@ Switching search scope fades in results over 160 ms and highlights the target fo
 
 With full motion, a new appointment rolls into view over 240 ms. Filtering fades and repositions results over 180 ms. Locating an exception highlights it in amber for 800 ms. Confirmation panels expand over 200 ms. A confirmed workspace selection shows a 220 ms checkmark. Reduced mode keeps short fades. Off or a system request for reduced motion shows results immediately.
 
+Dispatch counts roll over 220 ms. A waiting task that starts running gets a 400 ms pulse. Mode selection and pause or resume icons change over 200 ms. Concurrency previews expand and edit conflict borders fade in over 180 ms. A single rescheduled task uses the same 240 ms time comparison as batch results.
+
 In Full mode, opening **Today’s schedule** moves the queue down smoothly. Select it again partway through to reverse the movement. You can also open the spending chart while editing your budget without losing the amount you typed.
 
 The underline follows your selection as you switch between **Tasks** and **Timeline**. Timeline details slide in from the right on wide screens and from below on narrow screens. When you close the details, focus returns to the task immediately as the panel slides out. **More actions** opens above or below its button according to the available space. Closing the task dialog returns keyboard focus to the button that opened it.
@@ -230,7 +236,10 @@ If a delivered session is missing from the list or its status is incomplete, the
 
 ### Edit, review or start a task earlier
 
-- **Edit a task.** Expand a waiting or paused task and choose **Edit task**. Saving the title or instructions preserves the schedule ID, time, folder, identity and pause state. If another edit or a delivery intervenes, copy your draft before reopening the task.
+- **Edit a task.** Expand a waiting or paused task and choose **Edit task**. The panel checks the title, instructions, attachment paths and original appointment after saving. It keeps your draft if it cannot verify the changes. Check the queue before retrying.
+- **Resolve an edit conflict.** Compare **Latest task** with **Your draft**. **Copy draft** includes the title, instructions and file paths. Check for private details before sharing. If clipboard access is blocked, copy from the draft box manually. For editable tasks, choose **Reload task** and confirm **Replace draft**. If the task changes again, your draft stays intact.
+- **Change execution settings.** The panel checks the model, thinking mode, permission and target session against the refreshed task. Hosts with session readers also verify the live selections. On older hosts, checks are limited to the available receipts and schedule records. If a change is unconfirmed, check the target session before retrying.
+- **Pause or resume.** The panel verifies the status and appointment before confirming the change. If your original slot expired or another task took it, compare both times and the elapsed delay in either view. Repeated clicks or Enter presses during verification send only one write.
 - **Check progress.** Select a status count above the queue to see running sessions, pending responses, ended sessions or records that need review. A schedule can move to history while its session is still running. Open the session to check the actual outcome.
 - **Verify a missed start.** A message can arrive before the host saves its receipt. Pause an overdue active reservation first. Check the host schedule and sessions before choosing **Verify and re-seat**. Only confirm if the message never arrived. This updates one existing, unarmed, one-time schedule. Incomplete history, a prior delivery or an unverifiable record prevents re-seating.
 - **Start earlier.** For a verifiable one-time task more than 30 seconds away, choose **Start earlier** and review the price and budget. **Replace original start** moves the same appointment to about 10 seconds after the checks finish. The 60-second confirmation period includes time spent checking the host. The original appointment stays in place if confirmation expires, the start is now 30 seconds away or closer, or the task, price period, budget day or balance changes. Spacing and per-window limits still apply.

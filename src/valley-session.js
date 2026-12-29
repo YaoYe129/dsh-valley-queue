@@ -522,7 +522,7 @@ async function sessionObject(ctx, sessionId) {
   const lookup = () => {
     try {
       const session = sessions.get(sessionId)
-      return session === undefined || session === null ? null : session
+      return !session || (session.id !== undefined && session.id !== sessionId) ? null : session
     } catch {
       return null
     }
@@ -539,6 +539,34 @@ async function sessionObject(ctx, sessionId) {
   return lookup()
 }
 
+function sameModel(actual, expected) {
+  return actual?.provider === expected.provider && actual.model === expected.model &&
+    (actual.reasoningEffort ?? undefined) === (expected.reasoningEffort ?? undefined)
+}
+
+// An unchanged pin in the schedule title can drift when another client
+// edits the live session. Check available readers without reapplying it.
+export async function matchesTaskPin(ctx, sessionId, { model, permission }) {
+  if (!model && !permission) return true
+  if (!sessionId) return false
+  try {
+    const presets = permission && ctx?.get?.('permissionPresets')
+    if (typeof presets?.current === 'function') {
+      const session = await sessionObject(ctx, sessionId)
+      if (!session || await presets.current(session) !== permission) return false
+    }
+    const controller = model && ctx?.get?.('sessionController')
+    if (typeof controller?.resolveAgent === 'function' && typeof ctx?.get?.('llm')?.resolveCallConfig === 'function') {
+      const agent = (await controller.resolveAgent(sessionId))?.agent
+      if (agent?.id !== sessionId ||
+          (typeof agent.model?.current === 'function' && !sameModel(await agent.model.current(), model))) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 // sessionController.selectModel also changes the profile-wide default on
 // both supported Hosts. Queue pins belong to this Session only. Use the same
 // catalogue and call-config checks before recording a durable selection on
@@ -547,8 +575,6 @@ async function selectTaskModel(ctx, controller, sessionId, model) {
   const selection = { provider: model.provider, model: model.model }
   if (model.reasoningEffort) selection.reasoningEffort = model.reasoningEffort
   const llm = ctx?.get?.('llm')
-  const matches = actual => actual?.provider === selection.provider && actual.model === selection.model &&
-    (actual.reasoningEffort ?? undefined) === selection.reasoningEffort
   if (typeof controller?.resolveAgent === 'function' && typeof llm?.resolveCallConfig === 'function') {
     const found = await controller.resolveAgent(sessionId)
     const agent = found?.agent
@@ -561,20 +587,23 @@ async function selectTaskModel(ctx, controller, sessionId, model) {
     if (!available) throw new Error('model is unavailable')
     await llm.resolveCallConfig(selection)
     if (agent.status === 'running') throw new Error('the target session is running')
-    agent.model.select(selection)
-    if (typeof agent.model.current === 'function' && !matches(agent.model.current())) {
-      throw new Error('session selection did not match')
+    const result = await agent.model.select(selection)
+    if (result === false || result?.code || result?.ok === false) throw new Error(result?.code || 'model not applied')
+    try {
+      return typeof agent.model.current !== 'function' || sameModel(await agent.model.current(), selection)
+    } catch {
+      return false
     }
-    return
   }
   // An older minimal controller may expose only a per-session setter.
   if (typeof controller?.selectModel !== 'function' || ctx?.get?.('agentDefaultModel')?.saveSelection) {
     throw new Error('this Host cannot pin a model to a Session without changing its defaults')
   }
   const result = await controller.selectModel({ sessionId, ...selection })
-  if (result === false || result?.code || result?.ok === false || (result?.selected && !matches(result.selected))) {
+  if (result === false || result?.code || result?.ok === false) {
     throw new Error(result?.code || 'model not applied')
   }
+  return result?.selected === undefined || sameModel(result.selected, selection)
 }
 
 /**
@@ -587,7 +616,7 @@ async function selectTaskModel(ctx, controller, sessionId, model) {
  * @param {object} ctx - Host context.
  * @param {string} sessionId - Session to configure.
  * @param {{model?: object | null, permission?: string | null}} options - What to write. Absent means "leave alone".
- * @returns {Promise<{appliedModel: boolean, appliedPermission: boolean, notes: string[]}>}
+ * @returns {Promise<{appliedModel: boolean, appliedPermission: boolean, uncertain?: boolean, notes: string[]}>}
  */
 export async function applyTaskPin(ctx, sessionId, options) {
   const notes = []
@@ -600,7 +629,10 @@ export async function applyTaskPin(ctx, sessionId, options) {
     notes.push('this Host cannot pin a model to a Session')
   } else if (model !== null) {
     try {
-      await selectTaskModel(ctx, controller, sessionId, model)
+      if (!await selectTaskModel(ctx, controller, sessionId, model)) {
+        notes.push('could not confirm the session model and thinking mode')
+        return { appliedModel: false, appliedPermission: false, uncertain: true, notes }
+      }
       appliedModel = true
     } catch (error) {
       notes.push(`model ${modelLabel(model)} was refused: ${messageOf(error)}`)
@@ -619,6 +651,13 @@ export async function applyTaskPin(ctx, sessionId, options) {
         try {
           const result = await service.set(session, permission)
           if (result === false || result?.code || result?.ok === false) throw new Error(result?.code || 'permission not applied')
+          // The official setter returns void. A reader can still reject an
+          // acknowledged write. Never infer a successful rollback from that.
+          if ((result?.currentValue !== undefined && result.currentValue !== permission) ||
+              !await matchesTaskPin(ctx, sessionId, { permission })) {
+            notes.push('could not confirm the session permission')
+            return { appliedModel, appliedPermission: false, uncertain: true, notes }
+          }
           appliedPermission = true
         } catch (error) {
           notes.push(`permission ${permission} was refused: ${messageOf(error)}`)

@@ -3099,6 +3099,83 @@ test('retask catches a changed version, target or delivery even on mutable host 
   }
 })
 
+test('live permission readback is required when available and never replays an ambiguous write', async () => {
+  for (const issue of ['stale', 'unreadable', 'contradictory', 'verified']) {
+    const { controller, permissions, updated, edit } = retaskFixture()
+    let reads = 0
+    permissions.current = session => {
+      reads++
+      assert.equal(session.id, 'live')
+      if (issue === 'unreadable') throw Error('unavailable')
+      return issue === 'stale' ? 'read-only' : 'read-write'
+    }
+    if (issue === 'contradictory') permissions.set = () => ({ currentValue: 'read-only' })
+    const response = await edit()
+    if (issue === 'verified') {
+      assert.equal(response.changed, true)
+      assert.equal(response.permission, 'read-write')
+    } else {
+      assert.equal(response.code, 'identity_unconfirmed', issue)
+      assert.equal(response.sessionId, 'live')
+    }
+    assert.equal(reads, issue === 'contradictory' ? 0 : 1)
+    assert.equal(updated.length, 1, 'do not replace an unverified selection with another blind write')
+    assert.equal(controller.models.length, 1)
+  }
+})
+
+test('retask checks unchanged pins against the live session before accepting or changing another field', async () => {
+  for (const model of ['deepseek/deepseek-chat', 'deepseek/deepseek-reasoner']) {
+    const { controller, permissions, updated, edit } = retaskFixture()
+    permissions.current = () => 'read-write'
+    assert.equal((await edit({ model, permission: 'read-only' })).code, 'identity_unconfirmed')
+    assert.equal(updated.length + controller.models.length + permissions.applied.length, 0)
+    permissions.current = () => 'read-only'
+    const reply = await edit({ model, permission: 'read-only' })
+    assert.equal(reply.changed, model.endsWith('reasoner'))
+  }
+})
+
+test('mismatched live model or thinking mode cannot acknowledge an edit or continue to permission changes', async () => {
+  for (const selected of [null, { provider: 'other', model: 'deepseek-reasoner' },
+    { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }]) {
+    const { controller, permissions, updated, edit } = retaskFixture()
+    controller.selectModel = async () => ({ selected })
+    assert.equal((await edit()).code, 'identity_unconfirmed')
+    assert.equal(permissions.applied.length, 0)
+    assert.equal(updated.length, 1)
+  }
+})
+
+test('unchanged live models also check the reasoning effort, target session and latest task version', async () => {
+  for (const issue of ['session', 'effort', 'not available', 'version', 'read failed', 'verified']) {
+    const { ctx, controller, permissions, updated, edit } = retaskFixture()
+    const get = ctx.get.bind(ctx)
+    ctx.get = key => key === 'llm' ? { resolveCallConfig() {} } : get(key)
+    controller.resolveAgent = async id => ({ agent: {
+      id: issue === 'session' ? 'other' : id,
+      model: { current() {
+        if (issue === 'not available') throw Error('profile changed')
+        return { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: issue === 'effort' ? 'high' : null }
+      } },
+    } })
+    const view = ctx.schedule.view
+    let reads = 0
+    ctx.schedule.view = async request => {
+      const task = await view(request)
+      if (++reads > 1) {
+        if (issue === 'read failed') throw Error('cannot read')
+        if (issue === 'version') return { ...task, updatedAt: 'v2' }
+      }
+      return task
+    }
+    const result = await edit({ model: 'deepseek/deepseek-chat', permission: 'read-only' })
+    if (issue === 'verified') assert.equal(result.changed, false)
+    else assert.equal(result.code, issue === 'version' ? 'edit_conflict' : issue === 'read failed' ? 'schedule_failed' : 'identity_unconfirmed', issue)
+    assert.equal(updated.length + controller.models.length + permissions.applied.length, 0)
+  }
+})
+
 test('a refused permission rolls back the accepted model and the title at the new version', async () => {
   const { ctx, task, controller, permissions, updated, edit } = retaskFixture()
   const original = task.title

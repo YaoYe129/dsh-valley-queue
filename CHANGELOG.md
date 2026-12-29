@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-29
+
+### Fixed
+
+- Verify dispatch mode, concurrency and persistence against a fresh queue read.
+  Keep the selected settings if the host cannot confirm them.
+- Check task titles, instructions, attachments and the original reservation
+  after edits. Verify model, thinking mode, permission and target session
+  after identity changes.
+- Check the task, status and appointment after pausing or resuming. Reject
+  inconsistent receipts and prevent duplicate submissions during verification.
+
+### Added
+
+- Show queue-wide concurrency, running and waiting counts in both views.
+  Explain why tasks are waiting and preview the effect of changing the limit.
+- Compare the old and new appointments and elapsed time after a single
+  resumption. Compare conflicting edits, copy the draft or reload the latest
+  version after confirmation.
+
+### Changed
+
+- Adapt progress messages, keyboard focus and long text to narrow panels.
+  Respect motion preferences for counts, dispatch starts, mode selection,
+  previews, task state changes, time comparisons and conflict notices.
+- Scheduling, billing and the configuration format are unchanged.
+
 ## [1.1.4] - 2026-12-29
 
 ### Fixed
@@ -487,7 +514,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.5
 [1.1.4]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.4
 [1.1.3]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.3
 [1.1.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.2

@@ -23,7 +23,7 @@ import { valleyWindowsFromPeak } from './src/valley-peak.js'
 import { checkFollowupSession, sendFollowup } from './src/valley-followup.js'
 import { checkAttachments, INVALID_PROFILE_SETTING, readProfileBudget, writeProfileSettings } from './src/valley-panel.js'
 import {
-  applyTaskPin, averageTaskCost, deliveredSessionIds, latestSessionDeliveries, modelLabel, parseModelRef, prepareTaskSession,
+  applyTaskPin, averageTaskCost, deliveredSessionIds, latestSessionDeliveries, matchesTaskPin, modelLabel, parseModelRef, prepareTaskSession,
   readModelCatalog, readPermissionCatalog, readSessionIndex, readSessionTraces, receiptFor, resolveTaskWorkspace, workspaceDetails,
 } from './src/valley-session.js'
 
@@ -2585,12 +2585,15 @@ async function updateLivePin(ctx, saved, changes, originalTitle, notes) {
   const apply = async change => {
     const result = await applyTaskPin(ctx, sessionId, { [change.key]: change.value })
     notes.push(...result.notes)
+    if (result.uncertain) return null
     return change.key === 'model' ? result.appliedModel : result.appliedPermission
   }
   let applied
   for (const change of changes) {
     if (applied && !await matchingReservation(ctx, saved)) return 'identity_unconfirmed'
-    if (await apply(change)) {
+    const confirmed = await apply(change)
+    if (confirmed === null) return 'identity_unconfirmed'
+    if (confirmed) {
       applied = change
       continue
     }
@@ -2751,7 +2754,16 @@ async function retaskPin(ctx, config, request) {
   const sessionId = task.target?.kind !== 'new_once' && typeof task.target?.sessionId === 'string' &&
     task.target.sessionId !== '' ? task.target.sessionId : null
   const wanted = { model: wantedModel, permission: wantedPermission, ...(effort ? { reasoningEffort: effort } : {}) }
+  if (!await matchesTaskPin(ctx, sessionId, {
+    model: !modelChanged && wantedModel ? modelSelection(wantedModel, effort) : null,
+    permission: wantedPermission === current.permission ? wantedPermission : null,
+  })) return { code: 'identity_unconfirmed', id, sessionId, notes }
   if (!modelChanged && wantedPermission === current.permission) {
+    try {
+      if (!await matchingReservation(ctx, task)) return { code: 'edit_conflict' }
+    } catch {
+      return { code: 'schedule_failed' }
+    }
     return { id, title: text, ...wanted, sessionId, changed: false, notes }
   }
   const title = taskTitle(config.titlePrefix, text, String(task.prompt ?? ''), wanted)
