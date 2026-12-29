@@ -4,7 +4,7 @@
 
 Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds available start times and spaces tasks apart. New tasks start separate sessions. Follow-ups continue in the original conversation.
 
-> **1.1.1** adds multi-keyword search and highlights matches in task titles. Clicking the current view again keeps filters, selected history records and open details. The panel checks the host’s response before reporting that a pause, resume, model or permission change succeeded.
+> **1.1.2** gives you eight seconds to undo an archive. Search results show which fields matched. If a refresh fails, the panel temporarily disables clearing, deleting and rescheduling. Scheduling and budget rules are unchanged.
 
 ![Timeline with scheduled tasks and budget in the Chinese interface](docs/preview-timeline.png)
 
@@ -14,14 +14,14 @@ Schedule work for off-peak hours in DeepSeek Harness (DSH). Valley Queue finds a
 
 Requires Node.js 20 or later and DSH `>=0.2.2-rc.5 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`. The sidebar is included. There is no frontend build step. Also check the Node.js requirement of the DSH release you use.
 
-**Install 1.1.1** by downloading [`dsh-valley-queue-1.1.1.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.1/dsh-valley-queue-1.1.1.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
+**Install 1.1.2** by downloading [`dsh-valley-queue-1.1.2.tgz`](https://github.com/YaoYe129/dsh-valley-queue/releases/download/v1.1.2/dsh-valley-queue-1.1.2.tgz). Open **Plugins → Add plugin** and enter the absolute path to the archive. Leave it compressed. Enable the plugin or reload the host when prompted. The preview and stable builds share a plugin ID, so check the target profile before installing.
 
 Wait for active tasks to finish before upgrading. Reload the host and all open sidebars after installation. If you tested a build with the same version, install from a fresh directory to avoid reusing cached files.
 
 You can also run this command from the archive directory. Replace `web` with your profile name if needed.
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.2.tgz"
 ```
 
 Entering the package name `dsh-valley-queue` installs the public npm release. Check the [GitHub releases](https://github.com/YaoYe129/dsh-valley-queue/releases) for published versions and checksums.
@@ -34,7 +34,7 @@ Run these commands from the project root.
 ```sh
 npm test
 npm pack
-dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.1.tgz"
+dsh plugin --profile web add "$PWD/dsh-valley-queue-1.1.2.tgz"
 ```
 
 </details>
@@ -67,13 +67,15 @@ You can also ask in chat.
 
 In either view, press Esc to close one layer at a time, starting with the open menu, editor or diagnostics summary. Closing the details returns focus to the task. You can also choose **Back to timeline** to restore the full timeline.
 
-Select a task for details or **Review** to inspect a delivery. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
+Select a task for details or **Review** to inspect a delivery. If you opened **Review** from **Tasks**, you can return to your place in the list. Check the host schedule and session before confirming non-delivery. The host must allow re-seating. Switching tasks or receiving a new record version clears the check.
 
 **Tasks** offers queue and session filters. With a list tab focused, use the left and right arrow keys to switch tabs, or Home and End to jump to the first and last tabs. In **All**, the **Ended sessions** group includes both **Session ended** and **Session not found**. Expand it or open **History** to see each record’s status and charges. You can still filter the two statuses separately. Open **Manage queue** to repair the queue or clear pending tasks.
 
 **Clear and remove.** The panel checks the entire pending queue before a clear. If another window adds, removes, pauses or edits a task, review the updated list and confirm again. A clear already in progress skips tasks that change. If a single task is edited or delivered before removal, review the latest record first.
 
-**Check the result.** After a pause, resume, model or permission change, the panel warns you if the host’s response is incomplete or names a different task. The model and permission editor keeps your draft if the change is unconfirmed. Check the latest task status and session settings before retrying.
+**Check the result.** The panel checks the host’s response when you pause, resume, clear, reschedule or remove tasks, delete records in bulk, or change the model or permissions. It warns you if the response is incomplete, identifies the wrong task or lists the same task as both successful and skipped. The model and permission editor keeps your draft if the change is unconfirmed. Check the latest task status and session settings before retrying.
+
+**If a refresh fails**, the panel shows the last sync time and disables actions such as deleting, clearing and rescheduling. Choose **Retry** or wait for the next successful refresh. Retrying sync reads the queue without repeating your last action.
 
 Expand an ended session to see its status, cost and available session link in the heading. Long workspace paths and model names have room to wrap. Scheduled and delivered times share one entry when they match. Select **Diagnostics** at the bottom to review the shareable summary.
 
@@ -102,13 +104,15 @@ The first response includes the queue, workspaces and off-peak hours. Spending, 
 
 ### Search, duplicate and manage tasks
 
-**Search tasks.** In either view, separate keywords with spaces. Every word must match the same task, but matches can span the title, instructions, workspace name, path, model and task ID (including short IDs like `#0007`). Matches in titles are highlighted. If there are no results, choose **Clear search** to clear the query and return focus to the search box.
+**Search tasks.** In either view, separate keywords with spaces. If you use an input method editor (IME), results update when you finish composing the text. Every word must match the same task, but matches can span the title, instructions, workspace name, path, model and task ID (including short IDs like `#0007`). Results highlight title matches and identify other fields that matched. If there are no results, choose **Clear search** to clear the query and return focus to the search box.
 
 **Keyboard navigation.** In the search box, press Enter or ↓ to focus the first visible task. Use ↑ and ↓ to move between titles and Enter to open details. Press ↑ on the first title to return to the search box.
 
 **Select history records.** In **Tasks → History**, choose **Select** to archive ended records. The panel keeps your selection when you click the active **History** or **Archived** tab again or change only the case, spacing or order of search terms.
 
-Archiving keeps spending intact and applies only to this device. If all records are archived, the timeline points you to **Archived**, where you can view or restore them. Deleting records affects queue totals and preserves the conversations. Changed or unverified records require another check.
+Archiving is local and keeps spending totals intact. Only windows that share the same browser storage area sync archive changes. Choose **Undo** within eight seconds of archiving. You can still restore records later from **Archived**. If all records are archived, the timeline points you there.
+
+**Undo** applies only to local archiving. Deleting records is permanent and affects queue totals. The conversations remain available. Changed or unverified records require another check.
 
 **Duplicate task** opens an editable new task with the original text, files and available settings. Verify the workspace before submitting. Use a follow-up to keep the conversation context. Finish creating a workspace or cancel that step before submitting. Closing an edited, duplicated or follow-up draft asks before discarding changes. Choose to continue editing before selecting a folder or creating a workspace while that confirmation is open.
 
@@ -177,6 +181,8 @@ On Harness 0.4 the picker shows the main folder and directory count. If several 
 ### Motion and task alerts
 
 Open the palette menu to select **Full**, **Reduced** or **Off**. Reduced mode keeps brief fades and stops landscape animation. With motion off or your system set to reduce motion, the panel switches views immediately.
+
+In Full mode, animations last 150 ms for search results, 200 ms for archiving and 220 ms for undoing an archive. A checkmark confirms success. When sync resumes, the status at the bottom of the panel fades back to **Connected**.
 
 In Full mode, opening **Today’s schedule** moves the queue down smoothly. Select it again partway through to reverse the movement. You can also open the spending chart while editing your budget without losing the amount you typed.
 

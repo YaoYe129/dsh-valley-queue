@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-29
+
+Scheduling and budget rules are unchanged.
+
+### Fixed
+
+- Check host responses before reporting success for clearing pending tasks,
+  rescheduling, removing one task or deleting a batch of records. Reconcile
+  affected and skipped IDs, then refresh the queue without repeating the write.
+- If a refresh fails, block changes such as deletion and rescheduling until
+  the next successful read. Offer a Retry button next to the error.
+
+### Added
+
+- Undo local archiving within eight seconds. Deletion remains permanent.
+  Archive changes sync only across windows that share the same browser storage.
+- Show which fields matched a search. Wait until the user finishes composing
+  text with an input method editor before filtering results.
+- Return to the previous position in Tasks after reviewing a delivery.
+
+### Changed
+
+- In Full mode, animate search results for 150 ms, archiving for 200 ms
+  and undo for 220 ms. Show a checkmark on success and animate the connection
+  status on recovery. Respect Reduced, Off and system motion preferences.
+
 ## [1.1.1] - 2026-12-29
 
 ### Fixed
@@ -410,7 +436,8 @@ Initial local distribution.
 - `dsh-cost-meter` is optional. Without it the plugin uses its own configured windows and
   cannot show measured spend.
 
-[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/YaoYe129/dsh-valley-queue/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.2
 [1.1.1]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.1
 [1.1.0]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.1.0
 [1.0.2]: https://github.com/YaoYe129/dsh-valley-queue/releases/tag/v1.0.2

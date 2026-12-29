@@ -45,6 +45,8 @@ maintainer a reasonable window to ship a fix before publishing details.
   Paths are stored in the task prompt. The session reads the files at run time
   under its own permissions. Check the destination before adding sensitive files.
 - Archived record identifiers and alert preferences are stored in the browser.
+  Windows that share browser storage also share the archive. Undoing an
+  archive changes only those local identifiers. It cannot undo a deletion.
   Desktop alerts are optional and contain only status labels and counts.
   Budget settings use the plugin configuration or the host profile directory.
 - Starting with 1.0.2, if the host profile's dispatch hold file is unreadable,

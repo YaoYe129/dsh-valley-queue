@@ -2307,7 +2307,8 @@ test('only one queue action opens at once and Escape restores focus without canc
 })
 
 test('removing a task asks once and sends only a versioned request', async () => {
-  const page = await mountList()
+  const page = await mountList({ respond: call => call.url.endsWith('/cancel')
+    ? { ok: true, result: { deleted: ['schedule-1'], skipped: [], discarded: [] } } : PAYLOAD })
   await page.act(() => clickable(rowOf(page.tree, '写周报'), '移除'))
   assert.match(page.text(), /确认移除/, 'the first click only asks')
   assert.equal(page.calls.filter(call => call.url.endsWith('/cancel')).length, 0)
@@ -2317,6 +2318,8 @@ test('removing a task asks once and sends only a versioned request', async () =>
   const sent = page.calls.find(call => call.url.endsWith('/cancel'))
   assert.ok(sent, 'the second click sends the request')
   assert.deepEqual(JSON.parse(sent.body), { remove: { id: 'schedule-1', revision: 'a'.repeat(64) } })
+  assert.equal(component(page, 'vq-toast').props['data-tone'], 'ok')
+  assert.match(textOf(component(page, 'vq-toast')), /已移除/)
 })
 
 test('a refresh invalidates stale clear and remove confirmations even at the same count', async () => {
@@ -2356,6 +2359,193 @@ test('a clear sends the original revision without an unguarded fallback and refr
   assert.match(page.text(), /任务已变化/)
   assert.doesNotMatch(page.text(), /确认清空/)
   assert.ok(page.calls.at(-1).url.endsWith('/state'))
+})
+
+// Drive each write through its own confirmation UI. A lost reply can follow a
+// successful change, so every path must re-read the queue without retrying it.
+async function queueWriteNotice(action, reply) {
+  const data = historySnapshot()
+  if (action === 'clear' || action === 'repair') {
+    data.queue.items.push({
+      ...data.queue.items[0], id: 'schedule-3', title: '整理日志', removeRevision: 'b'.repeat(64),
+      status: action === 'clear' ? 'paused' : 'active',
+    })
+  }
+  const page = await mountList({ respond: call => {
+    if (call.method !== 'POST') return structuredClone(data)
+    if (reply instanceof Error) throw reply
+    return reply
+  } })
+  const steps = {
+    remove: ['移除', '确认移除'],
+    clear: ['清空未执行', '确认清空'],
+    repair: ['重新排期'],
+    history: ['历史', '多选', '全选可选项', '删除记录', '确认删除'],
+  }
+  for (const label of steps[action]) await page.act(() => clickable(page.tree, label))
+  assert.deepEqual(page.calls.map(call => [call.method, call.url.split('/').at(-1)]), [
+    ['GET', 'state'], ['POST', action === 'repair' ? 'repair' : 'cancel'], ['GET', 'state'],
+  ], action)
+  const toast = component(page, 'vq-toast')
+  assert.equal(toast.props['data-show'], 'true')
+  const notice = { tone: toast.props['data-tone'], text: textOf(toast) }
+  page.close()
+  return notice
+}
+
+test('queue writes refresh once after a lost reply without submitting a second operation', async () => {
+  for (const action of ['repair', 'remove', 'clear', 'history']) {
+    const notice = await queueWriteNotice(action, new Error('connection lost'))
+    assert.equal(notice.tone, 'error', action)
+    assert.doesNotMatch(notice.text, /connection lost/)
+  }
+})
+
+test('deletion receipts must account for the intended task IDs without duplicates or conflicts', async () => {
+  const one = { deleted: ['schedule-1'], skipped: [], discarded: [] }
+  const pending = { ...one, deleted: ['schedule-1', 'schedule-3'] }
+  const history = { ...one, deleted: ['schedule-2', 'failed'] }
+  for (const [action, result] of [['remove', one], ['clear', pending], ['history', history]]) {
+    for (const reply of [
+      { ok: false },
+      { ok: false, result },
+      { ok: true, result: { deleted: result.deleted } },
+      { ok: true, result: { ...result, deleted: [...result.deleted.slice(1), 'wrong-id'] } },
+      { ok: true, result: { ...result, deleted: [...result.deleted, result.deleted[0]] } },
+      { ok: true, result: { ...result, skipped: [{ id: result.deleted[0], reason: 'edit_conflict' }] } },
+    ]) {
+      const notice = await queueWriteNotice(action, reply)
+      const context = action + ' ' + JSON.stringify(reply)
+      assert.equal(notice.tone, 'error', context)
+      assert.match(notice.text, /无法确认|未能确认|未确认/, context)
+    }
+  }
+  for (const [action, reply] of [
+    ['clear', { ok: true, result: { deleted: [], skipped: [], discarded: [] } }],
+    ['clear', { ok: true, result: one }],
+    ['clear', { ok: true, result: { ...one, skipped: [{ id: 'schedule-3' }] } }],
+    ['history', { ok: true, result: { ...history, deleted: ['schedule-2'] } }],
+    ['remove', { ok: true, result: { ...one, code: 'queue_changed' } }],
+  ]) {
+    const notice = await queueWriteNotice(action, reply)
+    assert.equal(notice.tone, 'error', action)
+    assert.match(notice.text, /无法确认|未能确认|未确认|任务已变化/)
+  }
+})
+
+test('confirmed complete and partial results retain their queue and history counts', async () => {
+  const skipped = id => ({ id, reason: 'history_changed' })
+  for (const [action, ok, deleted, omitted, message] of [
+    ['clear', true, ['schedule-3', 'schedule-1'], [], /已清空 2 个/],
+    ['clear', true, ['schedule-1'], [{ id: 'schedule-3', reason: 'edit_conflict' }], /清空 1 个，1 个没动/],
+    ['history', true, ['failed', 'schedule-2'], [], /已删除 2 条历史记录/],
+    ['history', false, [], [skipped('schedule-2'), skipped('failed')], /已删除 0 条，另有 2 条/],
+  ]) {
+    const notice = await queueWriteNotice(action, { ok, result: { deleted, skipped: omitted, discarded: [] } })
+    assert.match(notice.text, message)
+    assert.equal(notice.tone, omitted.length ? 'error' : 'ok')
+  }
+})
+
+test('re-seating checks the report before announcing moved, rejected or unchanged tasks', async () => {
+  const moved = {
+    id: 'schedule-1', title: '写周报', from: '2026-11-19T04:10:00Z', fromLocal: '2026-11-19 12:10',
+    to: '2026-11-19T05:00:00Z', toLocal: '2026-11-19 13:00',
+  }
+  const rejected = { id: 'schedule-3', reason: 'task_changed' }
+  const report = {
+    timeZone: 'Asia/Shanghai', windowZone: 'Asia/Shanghai', windowsSource: 'auto',
+    keptCount: 0, moved: [], rejected: [],
+  }
+  for (const reply of [
+    { ok: false }, { ok: false, result: report },
+    { ok: true, result: { keptCount: 1 } },
+    { ok: true, result: { moved: [], rejected: [] } },
+    { ok: true, result: { ...report, keptCount: -1 } },
+    { ok: true, result: { ...report, keptCount: 1.5 } },
+    { ok: true, result: { ...report, moved: [{ ...moved, id: '' }] } },
+    { ok: true, result: { ...report, rejected: [{ id: 'schedule-3' }] } },
+    { ok: true, result: { ...report, moved: [moved, moved] } },
+    { ok: true, result: { ...report, moved: [moved], rejected: [{ ...rejected, id: moved.id }] } },
+  ]) {
+    const notice = await queueWriteNotice('repair', reply)
+    assert.equal(notice.tone, 'error', JSON.stringify(reply))
+    assert.match(notice.text, /未能确认|未确认/)
+  }
+  for (const [changes, tone, message] of [
+    [{}, 'ok', /没有需要挪动的任务/],
+    [{ keptCount: 2 }, 'ok', /检查了 2 个任务/],
+    [{ moved: [moved] }, 'ok', /已重排 1 个任务/],
+    [{ moved: [moved], rejected: [rejected] }, 'error', /改了 1 个，1 个没动/],
+  ]) {
+    const notice = await queueWriteNotice('repair', { ok: true, result: { ...report, ...changes } })
+    assert.equal(notice.tone, tone)
+    assert.match(notice.text, message)
+  }
+})
+
+test('a failed refresh keeps the last queue readable but blocks changes until a successful retry', async () => {
+  let offline = false
+  const page = await mountList({ respond: () => offline ? new Response('{}', { status: 503 }) : PAYLOAD })
+  const button = label => nodes(page.tree).find(n => n.type === 'button' && textOf(n) === label)
+  const controls = () => [
+    button('清空未执行'), button('重新排期'), byAria(rowOf(page.tree, '写周报'), '移除'),
+    byAria(rowOf(page.tree, '写周报'), '暂停'),
+  ]
+  for (const [action, confirm] of [['清空未执行', '确认清空'], ['移除', '确认移除']]) {
+    assert.ok(controls().every(control => !control.props.disabled))
+    await page.act(() => clickable(page.tree, action))
+    assert.ok(!button(confirm).props.disabled)
+    offline = true
+    await sendSnapshot(page)
+    assert.match(page.text(), /重试同步/)
+    assert.ok(controls().every(control => control.props.disabled))
+    assert.equal(button(confirm), undefined, 'a failed read invalidates the versioned confirmation')
+    // The fake renderer also lets us call a disabled control directly.
+    for (const control of controls()) await page.act(() => control.props.onClick({}))
+    assert.doesNotMatch(page.text(), /确认清空|确认移除/)
+    await page.act(() => clickable(page.tree, '时间线'))
+    assert.equal(button('暂停').props.disabled, true)
+    offline = false
+    await sendSnapshot(page)
+    assert.ok(!button('暂停').props.disabled)
+    await page.act(() => clickable(page.tree, '任务列表'))
+    assert.ok(controls().every(control => !control.props.disabled))
+    assert.doesNotMatch(page.text(), /确认清空|确认移除|重试同步/)
+  }
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('history confirmation cannot delete from an offline snapshot and recovers after a fresh read', async () => {
+  let offline = false
+  const page = await mountList({ respond: () => offline ? new Response('{}', { status: 503 }) : historySnapshot() })
+  for (const label of ['历史', '多选', '全选可选项', '删除记录']) await page.act(() => clickable(page.tree, label))
+  const confirm = () => nodes(page.tree).find(n => n.type === 'button' && textOf(n) === '确认删除')
+  assert.ok(!confirm().props.disabled)
+  offline = true
+  await sendSnapshot(page)
+  assert.equal(confirm().props.disabled, true)
+  await page.act(() => confirm().props.onClick({}))
+  offline = false
+  await sendSnapshot(page)
+  assert.ok(!confirm().props.disabled)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('an invalid deletion receipt cannot remove a local archive flag for a matching ID', async () => {
+  const key = 'vq-history-archive-v1'
+  const page = await mountList({ respond: call => call.url.endsWith('/cancel')
+    ? { ok: true, result: { deleted: ['schedule-2', 'wrong-id'], skipped: [], discarded: [] } }
+    : historySnapshot() })
+  const click = label => page.act(() => clickable(page.tree, label))
+  for (const label of ['历史', '多选', '全选可选项', '归档', '确认归档']) await click(label)
+  const archived = page.storage.get(key)
+  assert.ok(archived)
+  for (const label of ['已归档', '多选', '全选可选项', '删除记录', '确认删除']) await click(label)
+  assert.equal(component(page, 'vq-toast').props['data-tone'], 'error')
+  assert.equal(page.storage.get(key), archived)
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.equal(page.calls.filter(call => call.method === 'POST').length, 1)
 })
 
 test('an unconfirmed identity directs the user to verify the target session', async () => {
@@ -4932,6 +5122,47 @@ test('task search reveals folded history, matches content and workspaces, and fo
 const searchTasks = (page, value) => page.act(() =>
   byAria(page.tree, '搜索任务').props.onChange({ target: { value } }))
 
+test('composing a search leaves results intact until commit and labels hidden matches without exposing text', async () => {
+  const page = await mountList({ respond: () => structuredClone(PAYLOAD) })
+  const input = () => byAria(page.tree, '搜索任务').props
+  await page.act(() => input().onCompositionStart())
+  await page.act(() => input().onChange({ target: { value: 'jinzhan' }, nativeEvent: { isComposing: true } }))
+  assert.equal(input().value, 'jinzhan')
+  assert.ok(rowOf(page.tree, '写周报'))
+  assert.equal(component(page, 'vq-match-source'), undefined)
+  let stopped = false
+  input().onKeyDown({ key: 'Enter', stopPropagation() { stopped = true } })
+  assert.equal(stopped, true)
+  await page.act(() => input().onCompositionEnd({ target: { value: '进展' } }))
+  assert.equal(input().value, '进展')
+  assert.match(textOf(component(page, 'vq-match-source')), /匹配 · 正文/)
+  assert.doesNotMatch(textOf(rowOf(page.tree, '写周报')), /整理本周进展/)
+  assert.doesNotMatch(page.text(), /跑测试/)
+  await searchTasks(page, '写周报')
+  assert.equal(component(page, 'vq-match-source'), undefined)
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
+test('returning from a list review restores the search and active tab by button or Escape', async () => {
+  const page = await mountList({ respond: () => timelinePayload() })
+  const tabs = () => component(page, 'vq-tabs')
+  await page.act(() => clickable(tabs(), '未执行'))
+  await searchTasks(page, '实例')
+  for (const key of ['button', 'Escape']) {
+    await page.act(() => clickable(rowOf(page.tree, '核对'), '查看原因'))
+    assert.match(textOf(inspect(page)), /返回列表/)
+    await page.act(() => key === 'button'
+      ? clickable(inspect(page), '返回列表')
+      : inspect(page).props.onKeyDown({ key }))
+    assert.equal(inspect(page), undefined)
+    assert.equal(byAria(page.tree, '搜索任务').props.value, '实例')
+    assert.match(textOf(nodes(tabs()).find(n => n.props['aria-selected'] === 'true')), /未执行/)
+    assert.ok(rowOf(page.tree, '核对'))
+    assert.doesNotMatch(page.text(), /写周报|执行\s*实例/)
+  }
+  assert.equal(page.calls.some(call => call.method === 'POST'), false)
+})
+
 test('task search keyboard navigation follows displayed titles without activating tasks or intercepting editors', async () => {
   const page = await mount()
   for (const view of ['vq-layout', 'vq-card vq-queue']) {
@@ -5164,7 +5395,9 @@ test('bulk history deletion requires a fresh selection and reports partial remov
   const page = await mountList({ respond: call => {
     if (call.url.endsWith('/cancel')) {
       data.queue.items.splice(1, 1)
-      return { ok: true, result: { deleted: ['schedule-2'], skipped: [{ id: 'failed' }] } }
+      return { ok: true, result: {
+        deleted: ['schedule-2'], skipped: [{ id: 'failed', reason: 'history_changed' }], discarded: [],
+      } }
     }
     return structuredClone(data)
   } })
@@ -5209,7 +5442,9 @@ test('history jumps and bulk replies restore a visible tab without taking focus 
   const data = historySnapshot()
   const page = await mount({
     panel: () => pane,
-    respond: call => call.url.endsWith('/cancel') ? { result: { deleted: [] } } : structuredClone(data),
+    respond: call => call.url.endsWith('/cancel') ? { ok: false, result: {
+      deleted: [], skipped: ['schedule-2', 'failed'].map(id => ({ id, reason: 'history_changed' })), discarded: [],
+    } } : structuredClone(data),
   })
   window.innerHeight = 720
   document.body = {}
@@ -5289,4 +5524,105 @@ test('task dialog returns focus before the inert exit and releases it on motion 
   await escape()
   assert.deepEqual(effects, [])
   assert.equal(component(page, 'vq-overlay'), undefined)
+})
+
+async function archiveLocalHistory(page, name) {
+  const click = label => page.act(() => clickable(page.tree, label))
+  await click('历史')
+  await click('多选')
+  if (name) await page.act(() => byAria(page.tree, '选择记录 · ' + name).props.onChange())
+  else await click('全选可选项')
+  await click('归档')
+  await click('确认归档')
+  assert.equal(textOf(component(page, 'vq-undo')), '撤销')
+}
+
+test('archive undo restores only the latest local batch and a normal restore offers no undo', async () => {
+  const page = await mountList({ respond: () => historySnapshot() })
+  const key = 'vq-history-archive-v1'
+  assert.equal(component(page, 'vq-undo'), undefined)
+  await archiveLocalHistory(page, '跑测试')
+  const first = page.storage.get(key)
+  await archiveLocalHistory(page, 'failed')
+  assert.equal(JSON.parse(page.storage.get(key)).length, 2)
+  await page.act(() => clickable(component(page, 'vq-undo'), '撤销'))
+  assert.equal(page.storage.get(key), first)
+  assert.ok(rowOf(page.tree, 'failed'))
+  assert.doesNotMatch(page.text(), /跑测试/)
+  assert.equal(component(page, 'vq-undo'), undefined)
+  for (const label of ['已归档', '多选', '全选可选项', '恢复', '确认恢复']) {
+    await page.act(() => clickable(page.tree, label))
+  }
+  assert.ok(rowOf(page.tree, '跑测试'))
+  assert.equal(component(page, 'vq-undo'), undefined)
+  assert.ok(page.calls.every(call => call.method === 'GET'))
+})
+
+test('archive undo expires at eight seconds even if a click was already queued', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const page = await mountList({ respond: () => historySnapshot() })
+  await archiveLocalHistory(page)
+  const saved = page.storage.get('vq-history-archive-v1')
+  const timer = intervals.findLast(entry => entry.ms === 1000)
+  now += 4000
+  await page.act(timer.fn)
+  now += 3999
+  await page.act(timer.fn)
+  const undo = component(page, 'vq-undo')
+  assert.ok(undo && !undo.props.disabled)
+  now++
+  await page.act(timer.fn)
+  assert.equal(component(page, 'vq-undo'), undefined)
+  await page.act(() => undo.props.onClick())
+  assert.equal(page.storage.get('vq-history-archive-v1'), saved)
+  assert.ok(page.calls.every(call => call.method === 'GET'))
+})
+
+test('archive storage events read the current set and invalidate undo and bulk confirmation only on changes', async () => {
+  let onStorage
+  const page = await mountList({
+    respond: () => historySnapshot(),
+    beforeMount() {
+      window.addEventListener = (type, listener) => { if (type === 'storage') onStorage = listener }
+    },
+  })
+  const key = 'vq-history-archive-v1'
+  const notify = newValue => page.act(() => onStorage({ key, newValue, storageArea: window.localStorage }))
+  await archiveLocalHistory(page)
+  const original = page.storage.get(key)
+  const entries = JSON.parse(original)
+  for (const label of ['已归档', '多选', '全选可选项', '删除记录']) {
+    await page.act(() => clickable(page.tree, label))
+  }
+  assert.match(page.text(), /确认删除/)
+  page.storage.set(key, JSON.stringify([...entries].reverse()))
+  await notify('[]')
+  assert.ok(component(page, 'vq-undo'))
+  assert.match(page.text(), /已选 2 项/)
+  assert.match(page.text(), /确认删除/)
+  const updated = JSON.stringify(entries.filter(entry => JSON.parse(entry)[0] === 'failed'))
+  page.storage.set(key, updated)
+  await notify(original)
+  assert.ok(rowOf(page.tree, 'failed'))
+  assert.doesNotMatch(page.text(), /跑测试|确认删除|已选 2 项/)
+  assert.equal(component(page, 'vq-select-record'), undefined)
+  assert.equal(component(page, 'vq-undo'), undefined)
+  assert.equal(page.storage.get(key), updated)
+  assert.ok(page.calls.every(call => call.method === 'GET'))
+})
+
+test('archive undo is withdrawn when a record in the batch changes revision', async t => {
+  let now = 100_000
+  t.mock.method(Date, 'now', () => now)
+  const data = historySnapshot()
+  const page = await mountList({ respond: () => structuredClone(data) })
+  await archiveLocalHistory(page)
+  const saved = page.storage.get('vq-history-archive-v1')
+  data.queue.items[1].updatedAt = 'v2'
+  now += 4100
+  await page.act(intervals.findLast(entry => entry.ms === 1000).fn)
+  assert.equal(component(page, 'vq-undo'), undefined)
+  assert.equal(page.storage.get('vq-history-archive-v1'), saved)
+  assert.ok(page.calls.every(call => call.method === 'GET'))
 })

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
 
     const API = '/api/valley-queue'
     // Static by design. The host may be offline, and queue data is private.
-    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.1'
+    const REPORT_URL = 'https://github.com/YaoYe129/dsh-valley-queue/issues/new?template=bug_report.yml&plugin-version=1.1.2'
     const PANEL_ID = 'valley-queue'
     const PANEL_ORDER = 30
     // The panel reads on a cadence that follows what it is reading. Idle, nothing
@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
     const TICK_MS = 1_000
     const NOTICE_MS = 2_600
     const ERROR_NOTICE_MS = 6_000
+    const UNDO_ARCHIVE_MS = 8_000
     // The refresh icon turns once per SPIN_TURN_MS for as long as a read is in
     // flight. The spinner is stopped on a whole turn — otherwise the arrow is cut
     // mid-rotation and snaps back — and the toast never waits for it: the answer is
@@ -56,6 +57,7 @@ window.__ModuleLoader__.load({
     const COPY = {
       zh: {
         timeline: '时间线', taskList: '任务列表', backTimeline: '返回时间线',
+        backList: '返回列表',
         planHeading: '今日排期', localZone: '北京时间', leftToday: '今日剩余预算',
         valleyNow: '谷价中', valleyNext: '下次谷价', valleyEnds: '距谷价结束', valleyStarts: '距谷价开始',
         spentToday: '今日宿主花费', queueToday: '今日队列花费',
@@ -244,6 +246,8 @@ window.__ModuleLoader__.load({
         emptyEndedBody: '定时任务结束后，可以在这里核对会话状态与已知花费。',
         searchTasks: '搜索任务', findTask: '搜索任务，空格分隔关键词', clearSearch: '清除搜索', noMatch: '没有匹配的任务',
         searchHint: '可按标题、内容、工作区、模型或任务编号组合搜索。按 Enter 定位首项，用上下键浏览。',
+        matchSource: { prompt: '正文', workspace: '工作区', path: '路径', model: '模型', id: '任务编号' },
+        matchIn: names => '匹配 · ' + names.join('、'),
         confirmArchive: '确认归档', confirmRestore: '确认恢复',
         noMatchHint: '换个关键词，或清除搜索查看当前范围的任务。',
         matches: n => n + ' 项匹配', archivedTab: '已归档',
@@ -257,6 +261,7 @@ window.__ModuleLoader__.load({
         restoreQuestion: n => '将 ' + n + ' 条记录移回历史？不会重新执行任务。',
         deleteHistoryQuestion: n => '永久删除 ' + n + ' 条历史记录？原会话会保留，花费统计可能改变。此操作无法撤销。',
         archiveSaved: n => '已在本机归档 ' + n + ' 条记录', archiveRestored: n => '已恢复 ' + n + ' 条记录',
+        undoArchive: '撤销', archiveChanged: '归档记录已变化，请重新核对。',
         archiveFailed: '无法保存本机归档。请检查浏览器存储权限。',
         historyChanged: '记录或会话状态已变化，请重新选择。',
         historyDeleted: n => '已删除 ' + n + ' 条历史记录，原会话已保留',
@@ -269,6 +274,9 @@ window.__ModuleLoader__.load({
         syncFailed: '同步失败',
         stateUnavailable: '暂时无法读取队列',
         stale: '正在显示上次同步的数据',
+        syncBeforeChanges: '请先重试同步，成功后才能更改队列。',
+        repairUnconfirmed: '未能确认重新排期结果，请先核对最新排期。',
+        clearUnconfirmed: '未能确认清空结果，请先核对最新列表。',
         retry: '重试',
         footSync: time => `上次同步 ${time}`,
 
@@ -549,6 +557,7 @@ window.__ModuleLoader__.load({
       },
       en: {
         timeline: 'Timeline', taskList: 'Tasks', backTimeline: 'Back to timeline',
+        backList: 'Back to list',
         planHeading: 'Today’s schedule', localZone: 'Beijing time', leftToday: 'Remaining today',
         valleyNow: 'Off-peak', valleyNext: 'Next off-peak', valleyEnds: 'Ends in', valleyStarts: 'Starts in',
         spentToday: 'Host spend today', queueToday: 'Queue spend today',
@@ -739,6 +748,8 @@ window.__ModuleLoader__.load({
         emptyEndedBody: 'Once a schedule ends, check the session status and available costs here.',
         searchTasks: 'Search tasks', findTask: 'Search tasks by keyword', clearSearch: 'Clear search', noMatch: 'No matching tasks',
         searchHint: 'Combine words from titles, instructions, workspaces, models or task IDs. Press Enter for the first result and use the arrow keys to browse.',
+        matchSource: { prompt: 'Instructions', workspace: 'Workspace', path: 'Path', model: 'Model', id: 'Task ID' },
+        matchIn: names => 'Matched · ' + names.join(', '),
         confirmArchive: 'Confirm archive', confirmRestore: 'Confirm restore',
         noMatchHint: 'Try another keyword or clear the search to see all tasks in this view.',
         matches: n => n === 1 ? '1 match' : n + ' matches', archivedTab: 'Archived',
@@ -752,6 +763,7 @@ window.__ModuleLoader__.load({
         restoreQuestion: n => 'Move the selection (' + n + ') back to History? This will not run the tasks again.',
         deleteHistoryQuestion: n => 'Permanently delete the selection (' + n + ')? Sessions will remain. Spending totals may change. This cannot be undone.',
         archiveSaved: n => 'Archived locally (' + n + ')', archiveRestored: n => 'Restored to history (' + n + ')',
+        undoArchive: 'Undo', archiveChanged: 'Archived records have changed. Check the latest list.',
         archiveFailed: 'Cannot save this archive. Check browser storage permissions.',
         historyChanged: 'Records or session status changed. Select again.',
         historyDeleted: n => 'Deleted history records (' + n + '). Sessions kept.',
@@ -764,6 +776,9 @@ window.__ModuleLoader__.load({
         syncFailed: 'Sync failed',
         stateUnavailable: 'Could not load the queue',
         stale: 'Showing data from the last successful sync',
+        syncBeforeChanges: 'Retry sync before changing the queue.',
+        repairUnconfirmed: 'Rescheduling could not be confirmed. Check the latest schedule before retrying.',
+        clearUnconfirmed: 'The clear operation could not be confirmed. Check the latest list before retrying.',
         retry: 'Retry',
         footSync: time => `last sync ${time}`,
 
@@ -1594,6 +1609,7 @@ window.__ModuleLoader__.load({
 .vq-sync-status{display:inline-flex;align-items:center;gap:6px;color:var(--mint);white-space:nowrap}
 .vq-sync-status[data-failed="true"]{color:var(--red)}
 .vq-sync-status[data-failed="true"] .vq-dot{background:currentColor}
+.vq-page .vq-sync-error{animation:none}
 .vq-queue-foot .vq-sync{font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .vq-foot-tools{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .vq-foot-tools .vq-link{font-size:12px;height:32px;gap:6px}
@@ -1976,6 +1992,15 @@ window.__ModuleLoader__.load({
 .vq-toast[data-show="true"]{opacity:1;transform:translate(-50%,0)}
 .vq-toast .vq-dot{width:6px;height:6px;background:var(--mint)}
 .vq-toast[data-tone="error"] .vq-dot{background:var(--red)}
+.vq-toast .vq-success{display:grid;place-items:center;flex:none;color:var(--mint);background:color-mix(in srgb,var(--mint) 14%,transparent);
+  width:20px;height:20px;border-radius:50%}
+.vq-toast .vq-success path{stroke-width:2.4;stroke-dasharray:24}
+.vq-toast .vq-notices{display:grid;gap:4px;min-width:0}
+.vq-toast .vq-notices small{font:inherit;color:var(--ink-2)}
+.vq-toast .vq-undo{flex:none;pointer-events:auto;cursor:pointer;background:var(--tint);color:var(--link);
+  font:inherit;font-weight:650;padding:6px 10px;min-height:32px;border:1px solid var(--ring);border-radius:8px}
+.vq-toast .vq-undo:hover{background:var(--selected)}
+.vq-toast .vq-undo:disabled{opacity:.55;cursor:default}
 
 .vq-hint{margin:10px 22px 14px;font-size:11.5px;color:var(--ink-3);line-height:1.6}
 .vq-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
@@ -2472,6 +2497,9 @@ window.__ModuleLoader__.load({
 
 /* Ordered list, fixed time column and one shared spine. */
 .vq-track{grid-area:track;--time:82px;--rail:40px;--node:10px}
+.vq-queue{position:relative}
+.vq-departures{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:clip}
+.vq-departures>.vq-trow{position:absolute;pointer-events:none}
 .vq-tbody{position:relative}
 .vq-line time,.vq-k-time{border-radius:.42em}
 .vq-track ol{position:relative;margin:12px 0 16px;padding:0;list-style:none;isolation:isolate}
@@ -2571,6 +2599,8 @@ window.__ModuleLoader__.load({
 .vq-queue .vq-trow:has(.vq-row-menu[open]){z-index:3}
 .vq-name-stack{min-width:0;display:grid;gap:2px;text-align:left}
 .vq-name-stack small{color:var(--ink-3);font-size:12px}
+.vq-page .vq-match-source{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:12px;line-height:1.45;color:var(--link)}
 .vq-task-context{display:flex;align-items:center;gap:6px;min-width:0}
 .vq-task-context .vq-tid{max-width:none;margin-left:2px;padding-left:8px;line-height:1.1;border-left:1px solid var(--line-2)}
 .vq-queue .vq-task{gap:.65em}
@@ -6075,7 +6105,8 @@ window.__ModuleLoader__.load({
         const row = node.closest('.vq-trow')
         if (!open && node.contains(document.activeElement)) {
           const trigger = row?.querySelector('.vq-task') ||
-            panel?.querySelector('[aria-controls="' + node.querySelector('[id]')?.id + '"]')
+            (node.querySelector('.vq-sync-error') ? panel?.querySelector('.vq-topbar .vq-btn--icon') :
+              panel?.querySelector('[aria-controls="' + node.querySelector('[id]')?.id + '"]'))
           trigger?.focus({ preventScroll: true })
         }
         node.inert = !open
@@ -6699,6 +6730,37 @@ window.__ModuleLoader__.load({
         (item.status === 'active' || item.status === 'paused')
     }
 
+    function canClear(item) {
+      return (item.status === 'active' || item.status === 'paused') &&
+        !item.executionActive && !item.lastDelivery && !item.delivery
+    }
+
+    // A receipt must account for each requested task once. A task cannot
+    // be both completed and skipped. Repair computes its own list on the host.
+    function validOutcomes(done, skipped, requested) {
+      if (!Array.isArray(done) || !Array.isArray(skipped)) return false
+      const seen = new Set()
+      const accept = id => {
+        if (typeof id !== 'string' || !id.trim() || id.trim() !== id || seen.has(id)) return false
+        seen.add(id)
+        return true
+      }
+      return done.every(accept) && skipped.every(entry =>
+        typeof entry?.reason === 'string' && entry.reason.trim() && accept(entry.id)) &&
+        (!requested || (seen.size === requested.length && requested.every(id => seen.has(id))))
+    }
+
+    function deletionReceipt(reply, requested, kind) {
+      const result = reply?.result
+      if (result?.code !== undefined || !result) return null
+      const { deleted, skipped } = result
+      if (!validOutcomes(deleted, skipped, requested)) return null
+      if (kind === 'clear' && requested.length === 0) return reply.ok === true ? result : null
+      // The history endpoint returns ok:false for an explicitly all-skipped batch.
+      if (kind === 'history' && !deleted.length) return reply.ok === false ? result : null
+      return reply.ok === true && deleted.length ? result : null
+    }
+
     function workspaceFor(t, item) {
       return item.workspaceMissing ? t.workspaceMissing : item.workspaceTitle || item.cwd?.split(/[\\/]/).filter(Boolean).pop() || ''
     }
@@ -6858,13 +6920,30 @@ window.__ModuleLoader__.load({
       const label = mode === 'limited' ? t.dispatchShort(dispatch.maxConcurrency) : t.dispatchModes[mode]
       const expanded = mode ? Boolean(draft?.original) : Boolean(draft)
       const close = () => { setDraft(null); trigger.current?.focus({ preventScroll: true }) }
+      // Keep the IME's candidate text local. Changing the committed query
+      // also resets selection, so a cancelled composition must never filter.
+      const composing = useRef(false)
+      const [preedit, setPreedit] = useState(null)
       const search = h('div', { className: 'vq-find' },
         h(IconFindTask, { size: 16 }),
         h('input', {
-          type: 'search', value: query, placeholder: t.findTask, title: t.searchHint, 'aria-label': t.searchTasks,
+          type: 'search', value: preedit ?? query, placeholder: t.findTask, title: t.searchHint, 'aria-label': t.searchTasks,
           'aria-description': t.searchHint, 'aria-keyshortcuts': 'Enter ArrowDown',
-          autoComplete: 'off', onChange: event => onQuery(event.target.value),
-          onKeyDown: event => { if (query) onEscape(event, () => onQuery('')) },
+          autoComplete: 'off',
+          onCompositionStart: () => { composing.current = true },
+          onCompositionEnd: event => {
+            composing.current = false
+            setPreedit(null)
+            onQuery(event.target.value)
+          },
+          onChange: event => {
+            if (composing.current || event.nativeEvent?.isComposing) setPreedit(event.target.value)
+            else onQuery(event.target.value)
+          },
+          onKeyDown: event => {
+            if (composing.current) return event.stopPropagation()
+            if (query) onEscape(event, () => onQuery(''))
+          },
         }),
         query.trim() ? h('span', { role: 'status' }, t.matches(matches)) : null,
         query ? h('button', { type: 'button', 'aria-label': t.clearSearch, title: t.clearSearch,
@@ -6898,6 +6977,10 @@ window.__ModuleLoader__.load({
             ? h(LinkButton, { icon: IconArchive, onClick: () => onList('archive', '') }, t.archivedTab, ' ', String(counts.archived), h(IconChevron, { size: 15 }))
             : h(LinkButton, { icon: IconLayers, onClick: () => onList('ended', '') }, t.tabEnded, ' ', String(counts.ended), h(IconChevron, { size: 15 })))
           : null)
+    }
+
+    function matchSource(label) {
+      return label ? h('small', { className: 'vq-match-source', title: label }, label) : null
     }
 
     // Use absolute instants when available (including repeated wall times at a
@@ -6940,7 +7023,7 @@ window.__ModuleLoader__.load({
         const primary = reviewing
           ? h(LinkButton, { className: 'vq-review-link', onClick: () => onInspect(item.id) }, t.seeReason, h(IconChevron, { size: 16 }))
           : canToggleTask(item)
-            ? h(LinkButton, { icon: paused ? IconPlay : IconPause, disabled: props.busy, onClick: () => props.onFlip(item.id, paused ? 'resume' : 'pause') }, paused ? t.resume : t.pause)
+            ? h(LinkButton, { icon: paused ? IconPlay : IconPause, disabled: props.flipLocked, onClick: () => props.onFlip(item.id, paused ? 'resume' : 'pause') }, paused ? t.resume : t.pause)
             : session ? h(LinkButton, { icon: IconExternal, onClick: () => props.onOpenSession(session) }, t.openSession)
               : h(LinkButton, { onClick: select }, selected ? t.detailHide : t.detail)
         return h('li', {
@@ -6954,7 +7037,8 @@ window.__ModuleLoader__.load({
         }, h('strong', null, highlightTitle(title, props.terms)),
         h('span', { className: 'vq-line-caption', title: state?.reason ? t.receiptNote[state.reason] : caption },
           state?.kind === 'running' ? h('i', { className: 'vq-running' }) : null,
-          context ? h('span', null, context) : null, context ? ' · ' : null, status)),
+          context ? h('span', null, context) : null, context ? ' · ' : null, status),
+        matchSource(props.sources.get(item))),
         primary,
         state?.kind === 'running' ? h('span', { className: 'vq-sweep', 'aria-hidden': true }) : null)
       }
@@ -7017,7 +7101,7 @@ window.__ModuleLoader__.load({
         onKeyDown: event => dismissSection(event, row, back),
       },
         h('div', { className: 'vq-inspect-head' },
-          h(LinkButton, { icon: IconChevron, onClick: back }, t.backTimeline), shortTaskId(item.id)),
+          h(LinkButton, { icon: IconChevron, onClick: back }, row.fromList ? t.backList : t.backTimeline), shortTaskId(item.id)),
         h('h2', { ref: heading, tabIndex: -1 }, title),
         h('div', { className: 'vq-context' }, workspace ? h(IconFolder, { size: 17 }) : null,
           [workspace, activity && !review ? t.activity[activity.kind]
@@ -7211,7 +7295,7 @@ window.__ModuleLoader__.load({
       const { t, item, nowLocal, currency, activity } = props
       // History selection locks individual actions, but still allows Escape
       // to close a diagnostic or detail without dropping the selection.
-      const actionsDisabled = props.busy || Boolean(props.selection)
+      const actionsDisabled = props.busy || props.stale || Boolean(props.selection)
       const status = item?.status ?? 'active'
       const delivery = item?.delivery ?? null
       const receipt = item?.receipt ?? null
@@ -7241,7 +7325,7 @@ window.__ModuleLoader__.load({
         && /(?:…|\.\.\.)$/.test(title) && content.prompt.startsWith(title.replace(/(?:…|\.\.\.)$/, ''))
       const heading = unfold ? content.prompt : title
       const duplicate = item.prompt?.trim() ? {
-        icon: IconDuplicate, disabled: actionsDisabled || props.stale, onClick: props.onDuplicate,
+        icon: IconDuplicate, disabled: actionsDisabled, onClick: props.onDuplicate,
       } : null
 
       let when = ''
@@ -7290,7 +7374,7 @@ window.__ModuleLoader__.load({
       const flip = paused ? props.onResume : props.onPause
       const actions = [
         canFlip ? h(LinkButton, {
-          key: 'flip', disabled: actionsDisabled,
+          key: 'flip', disabled: props.flipLocked,
           icon: paused ? IconPlay : IconPause,
           className: paused ? 'vq-resume' : 'vq-pause',
           'aria-label': paused ? t.resume : t.pause,
@@ -7326,20 +7410,20 @@ window.__ModuleLoader__.load({
             h('div', { className: 'vq-detail-actions' },
               duplicate ? h(Button, { ...duplicate, variant: 'ghost' }, t.copyTask) : null,
               followupTarget(item) ? h(Button, {
-                variant: 'ghost', icon: IconPlus, disabled: actionsDisabled || props.stale, onClick: props.onFollowup,
+                variant: 'ghost', icon: IconPlus, disabled: actionsDisabled, onClick: props.onFollowup,
               }, t.followup) : null,
               sessionId && !session && !(props.inspector && reviewing)
                 ? h(Button, { variant: 'ghost', icon: IconExternal, onClick: () => props.onOpenSession(sessionId) }, t.openSession)
                 : null,
               canAdvance
                 ? h(Button, {
-                  variant: 'ghost', icon: IconPlay, disabled: actionsDisabled || props.stale,
+                  variant: 'ghost', icon: IconPlay, disabled: actionsDisabled,
                   'aria-expanded': Boolean(advancing),
                   onClick: advancing ? props.onDismiss : event => props.onTiming(event, 'advance'),
                 }, t.advance) : null,
               canRequeue && !props.inspector
                 ? h(Button, {
-                  variant: 'ghost', icon: IconRepair, disabled: actionsDisabled || props.stale,
+                  variant: 'ghost', icon: IconRepair, disabled: actionsDisabled,
                   'aria-expanded': Boolean(requeuing),
                   onClick: requeuing ? props.onDismiss : event => props.onTiming(event, 'requeue'),
                 }, t.requeue) : null,
@@ -7359,7 +7443,7 @@ window.__ModuleLoader__.load({
             }) : null,
             advancing && !plan ? h('p', { className: 'vq-receipt-note', role: 'status' }, t.advanceChecking) : null,
             (!props.inspector && requeuing) || plan ? h(ConfirmAction, {
-              t, busy: actionsDisabled || props.stale,
+              t, busy: actionsDisabled,
               question: plan ? advanceQuestion(t, plan, nowLocal, currency) : t.requeueQuestion,
               label: plan ? t.advanceAccept : t.requeueAccept, icon: plan ? IconPlay : IconRepair,
               onCancel: props.onDismiss, onConfirm: props.onConfirmTiming,
@@ -7376,7 +7460,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'vq-editor-actions' },
                   h(FieldHint, null, t.retaskHint),
                   h(Button, { variant: 'ghost', onClick: props.onCancelRetask }, t.retaskCancel),
-                  h(Button, { variant: 'primary', icon: IconTick, onClick: props.onSaveRetask }, t.retaskSave)))
+                  h(Button, { variant: 'primary', icon: IconTick, disabled: actionsDisabled, onClick: props.onSaveRetask }, t.retaskSave)))
               : null)
           : null
 
@@ -7406,12 +7490,14 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button', className: 'vq-task', 'aria-expanded': expanded,
           'aria-label': (expanded ? t.detailHide : t.detail) + ' · ' + heading + (overlap ? ' · ' + t.overlapTag : ''),
+          'aria-description': props.matchSource || undefined,
           title: heading, onClick: props.onToggle,
         }, h(IconChevron, { className: 'vq-chev' }),
         h('span', { className: 'vq-name-stack' },
           h('span', { className: 'vq-tname' }, highlightTitle(heading, props.terms)),
           showWorkspace ? h('span', { className: 'vq-task-context' },
-            folder, h('small', { title: workspace }, workspace), taskId) : null),
+            folder, h('small', { title: workspace }, workspace), taskId) : null,
+          matchSource(props.matchSource)),
         showWorkspace ? null : folder, showWorkspace ? null : taskId),
         session ? null : h('div', { className: 'vq-cell vq-mono vq-k-time' }, reviewing && paused && item.scheduledAtLocal
           ? t.original + ' ' + compactTime(t, item.scheduledAtLocal, nowLocal) : when),
@@ -7424,7 +7510,7 @@ window.__ModuleLoader__.load({
               h(LinkButton, { onClick: menuAction(props.onToggle) }, expanded ? t.detailHide : t.detail),
               duplicate ? h(LinkButton, duplicate, t.copyTask) : null,
               followupTarget(item) ? h(LinkButton, {
-                icon: IconPlus, disabled: actionsDisabled || props.stale, onClick: props.onFollowup,
+                icon: IconPlus, disabled: actionsDisabled, onClick: props.onFollowup,
               }, t.followup) : null,
               reviewing ? actions[0] : null, actions[1]))),
         confirm,
@@ -7683,7 +7769,7 @@ window.__ModuleLoader__.load({
       const { key, target, currentTarget } = event
       if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(key) || event.defaultPrevented || isComposing(event) ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-      const titles = '.vq-task,.vq-line-title'
+      const titles = '.vq-task:not(.vq-departures *),.vq-line-title'
       let next
       if (target.matches?.('.vq-find input')) {
         if (key === 'ArrowUp') return
@@ -7722,18 +7808,36 @@ window.__ModuleLoader__.load({
       })
       const ended = items.filter(item => item.status === 'ended')
       const counts = { all: items.length, live: live.length, ended: ended.length, archived: archived.length }
-      const clearCount = live.filter(item => (item.status === 'active' || item.status === 'paused') &&
-        !item.executionActive && !item.lastDelivery && !item.delivery).length
+      const clearCount = live.filter(canClear).length
       const terms = searchTerms(query)
       const searching = terms.length > 0
       const models = searching && new Map(props.modelOptions.filter(model => model?.value).map(model => [model.value, model]))
+      const sources = new Map()
       const matches = item => {
         if (!searching) return true
+        if (sources.has(item)) return sources.get(item) !== false
         const model = models.get(item.model)
-        const fields = [titleFor(item, props.labelOf), item.prompt, item.workspaceTitle, item.cwd,
-          item.id, shortTaskId(item.id), item.model, modelText(t, item.model), model?.name, model?.providerName]
-          .filter(field => typeof field === 'string' && field).map(field => field.toLowerCase())
-        return terms.every(term => fields.some(field => field.includes(term)))
+        const title = titleFor(item, props.labelOf).toLowerCase()
+        const other = terms.filter(term => !title.includes(term))
+        const labels = new Set()
+        if (other.length) {
+          // A label explains a hidden hit without revealing prompt or path text.
+          const fields = [
+            ['id', item.id], ['id', shortTaskId(item.id)], ['workspace', item.workspaceTitle],
+            ['path', item.cwd], ['model', item.model], ['model', modelText(t, item.model)],
+            ['model', model?.name], ['model', model?.providerName], ['prompt', item.prompt],
+          ].filter(([, value]) => typeof value === 'string' && value).map(([key, value]) => [key, value.toLowerCase()])
+          for (const term of other) {
+            const field = fields.find(([, value]) => value.includes(term))
+            if (!field) {
+              sources.set(item, false)
+              return false
+            }
+            labels.add(t.matchSource[field[0]])
+          }
+        }
+        sources.set(item, labels.size ? t.matchIn([...labels]) : '')
+        return true
       }
       // Group by the displayed activity after the delivery grace period.
       // Keep the original receipt for status filters, details and costs.
@@ -7777,7 +7881,7 @@ window.__ModuleLoader__.load({
       const restoring = operation === 'restore'
 
       const rowFor = (item, inspector = false) => h(TaskRow, {
-        inspector, terms, onInspect: props.onInspect,
+        inspector, terms, matchSource: sources.get(item), fromList: props.fromList, onInspect: props.onInspect,
         selection: picking ? {
           checked: checked(item), disabled: locked || !eligible.has(item.id),
           toggle: () => {
@@ -7819,6 +7923,7 @@ window.__ModuleLoader__.load({
         onToggle: () => props.onToggleDetail(item.id),
         onPause: () => props.onFlip(item.id, 'pause'),
         onResume: () => props.onFlip(item.id, 'resume'),
+        flipLocked: props.flipLocked || picking,
         busy: props.busy,
         onAskCancel: event => props.onAskCancel(item, event),
         onAskCancelBack: props.onAskCancelBack,
@@ -7845,7 +7950,7 @@ window.__ModuleLoader__.load({
       if (props.view === 'timeline') {
         return h('section', { ...section, className: 'vq-layout', 'data-inspecting': Boolean(navigation.content) },
           viewBar,
-          h(Timeline, { ...props, items, visible, states, terms, hasArchive: archived.length > 0, onClearSearch }),
+          h(Timeline, { ...props, items, visible, states, terms, sources, hasArchive: archived.length > 0, onClearSearch }),
           navigation.content ? h('aside', {
             className: 'vq-inspector', id: 'vq-inspector', 'aria-hidden': navigation.closing || undefined,
           }, navigation.content) : null)
@@ -7916,16 +8021,16 @@ window.__ModuleLoader__.load({
           picking || inArchive || searching ? null : h('details', { className: 'vq-manage' },
             h('summary', null, t.manage, h(IconChevron, { size: 15 })),
             h('div', { className: 'vq-foot-tools' },
-              h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy }, t.repair),
+              h(LinkButton, { icon: IconRepair, title: t.repairHint, onClick: props.onRepair, disabled: props.busy || props.stale }, t.repair),
               h(LinkButton, {
                 icon: IconEraser, tone: 'danger', onClick: props.clearing ? props.onDismiss : props.onAskClear,
-                disabled: props.busy || clearCount === 0, 'aria-expanded': props.clearing,
+                disabled: props.busy || props.stale || clearCount === 0, 'aria-expanded': props.clearing,
               }, t.clear)))),
         !filter && tab === 'all' && endedGroup.length > 0 && endedOpen
           ? h('div', { className: 'vq-tbody', id: 'vq-ended-rows', role: 'rowgroup' }, endedGroup.map(item => rowFor(item)))
           : null,
         props.clearing && clearCount ? h(ConfirmAction, {
-          t, busy: props.busy, label: t.confirmClear, question: t.clearQuestion(clearCount),
+          t, busy: props.busy || props.stale, label: t.confirmClear, question: t.clearQuestion(clearCount),
           onCancel: props.onDismiss, onConfirm: props.onConfirmClear,
         }) : null,
       )
@@ -8491,15 +8596,50 @@ window.__ModuleLoader__.load({
           [0, 1, 2].map(index => h('div', { key: index }, h('i'), h('i'), h('i')))))
     }
 
+    function SyncStatus({ t, failed, checking, rate }) {
+      const ref = useRef(null)
+      const wasFailed = useRef(false)
+      useLayoutEffect(() => {
+        if (failed) wasFailed.current = true
+        if (!wasFailed.current || failed || checking) return
+        wasFailed.current = false
+        const node = ref.current
+        const mode = motionMode(node?.closest('.vq-page'))
+        if (mode === 'off') return
+        const animation = playMotion(node, 'reconnected', mode === 'simple'
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [{ opacity: .4, color: 'var(--ink-3)' }, { opacity: 1, color: 'var(--mint)' }],
+        mode === 'simple' ? 80 : 200)
+        return () => animation.cancel()
+      }, [failed, checking])
+      return h('span', { className: 'vq-sync-status', ref, 'data-failed': failed,
+        title: failed ? undefined : t.refreshRate(rate) },
+        h('span', { className: 'vq-dot' }), failed ? t.syncFailed : checking ? t.footChecking : t.footConnected)
+    }
+
     function Toast(props) {
       const notice = props.notice
+      const success = notice?.tone === 'ok' && !props.alert
+      const icon = useRef(null)
+      useLayoutEffect(() => {
+        if (!success || !icon.current || !allowMotion(icon.current.closest('.vq-page'))) return
+        const mark = playMotion(icon.current.querySelector('path'), 'success', [
+          { strokeDashoffset: 24 }, { strokeDashoffset: 0 },
+        ], 180)
+        return () => mark?.cancel()
+      }, [notice, success])
       return h('div', {
         className: 'vq-toast',
         role: 'status',
         'aria-live': 'polite',
         'data-show': notice && notice.text ? 'true' : 'false',
         'data-tone': notice?.tone ?? undefined,
-      }, h('span', { className: 'vq-dot' }), h('span', null, notice?.text ?? ''))
+      }, success ? h('span', { className: 'vq-success', ref: icon }, h(IconTick, { size: 16 }))
+        : h('span', { className: 'vq-dot' }),
+      h('span', { className: 'vq-notices' }, notice?.text ?? '',
+        props.undo && props.undo !== notice ? h('small', null, props.undo.text) : null),
+      props.undo ? h('button', { type: 'button', className: 'vq-undo', onClick: props.onUndo, disabled: props.locked },
+        props.t.undoArchive) : null)
     }
 /* ------------------------------------------------------------------ */
     /* §5 page — state, polling, and the two halves of the DOM             */
@@ -8551,6 +8691,20 @@ window.__ModuleLoader__.load({
       } catch {
         return null
       }
+    }
+
+    function sameArchive(a, b) {
+      return a && b && a.size === b.size && [...a].every(key => b.has(key))
+    }
+
+    function undoRows(undo, snapshot) {
+      if (!undo || !snapshot || Date.now() >= undo.expires) return null
+      const now = Date.parse(snapshot.window.nowUtc)
+      const rows = snapshot.queue.items.filter(item => undo.stamps.has(item.id))
+      return rows.length === undo.stamps.size && rows.every(item => {
+        const kind = taskActivity(item, false, now)?.kind
+        return !item.executionActive && closedActivity(kind) && undo.stamps.get(item.id) === historyStamp(item, kind)
+      }) ? rows : null
     }
 
     function rememberPreference(key, value) {
@@ -8647,6 +8801,83 @@ window.__ModuleLoader__.load({
     function stopPanelMotion(panel) {
       for (const animation of panel?.getAnimations?.({ subtree: true }) || []) {
         if (animation.id?.startsWith('vq-')) animation.cancel()
+      }
+    }
+
+    // Capture only a user-initiated change. Snapshot updates, clock ticks and
+    // IME candidate changes must not replay search or archive animations.
+    function captureResults(panel, kind, selected = []) {
+      const mode = motionMode(panel)
+      if (mode === 'off' || !panel.querySelectorAll) return null
+      const rows = new Map()
+      const departing = []
+      const ids = new Set(selected.map(item => item.id))
+      if (mode === 'full') {
+        const viewport = panel.getBoundingClientRect()
+        for (const node of panel.querySelectorAll(MOTION_ROWS)) {
+          const rect = node.getBoundingClientRect()
+          rows.set(node, rect.top)
+          if (kind !== 'archive' || !ids.has(node.dataset.id) || rect.bottom < viewport.top || rect.top > viewport.bottom) continue
+          // Keep only a noninteractive visual copy. The live checkboxes and
+          // confirmation disappear in the same commit as the local write.
+          const copy = node.cloneNode(true)
+          copy.removeAttribute('data-id')
+          for (const child of copy.querySelectorAll('[id]')) child.removeAttribute('id')
+          departing.push({ copy, rect })
+        }
+      }
+      return { kind, rows, departing, ids }
+    }
+
+    function playResults(panel, change) {
+      const mode = motionMode(panel)
+      if (mode === 'off') return
+      const { kind, rows, departing, ids } = change
+      const group = panel.querySelector('.vq-empty,.vq-table .vq-tbody,.vq-track ol')
+      // Repeated keystrokes can narrow the match without moving a single
+      // row. Keep the results readable even if that fade restarts.
+      const fade = [{ opacity: kind === 'search' && !group?.classList.contains('vq-empty') ? .8 : 0 }, { opacity: 1 }]
+      const duration = kind === 'search' ? 150 : kind === 'archive' ? 200 : 220
+      const animations = []
+      let layer
+      if (mode === 'simple') {
+        if (group) animations.push(playMotion(group, kind, fade, 80))
+      } else {
+        const queue = panel.querySelector('.vq-queue')
+        const bounds = queue?.getBoundingClientRect()
+        const positions = Array.from(panel.querySelectorAll(MOTION_ROWS), node => ({
+          node, dy: rows.has(node) ? rows.get(node) - node.getBoundingClientRect().top : 0,
+        }))
+        if (departing.length && queue) {
+          layer = document.createElement('div')
+          layer.className = 'vq-departures'
+          layer.inert = true
+          layer.setAttribute('aria-hidden', 'true')
+          for (const { copy, rect } of departing) {
+            Object.assign(copy.style, {
+              top: rect.top - bounds.top + 'px', left: rect.left - bounds.left + 'px', width: rect.width + 'px',
+            })
+            layer.appendChild(copy)
+          }
+          queue.appendChild(layer)
+          const exit = playMotion(layer, 'archive', [{ opacity: 1 }, { opacity: 0, translate: '0 -5px' }], duration)
+          exit.onfinish = exit.oncancel = () => layer.remove()
+          animations.push(exit)
+        }
+        for (const { node, dy } of positions) {
+          const entering = !rows.has(node) || (kind === 'undo' && ids.has(node.dataset.id))
+          if (!entering && !dy) continue
+          const start = entering || Math.abs(dy) > 260
+            ? { opacity: 0, translate: '0 5px' } : { translate: '0 ' + dy + 'px' }
+          animations.push(playMotion(node, kind + '-row', [start, { opacity: 1, translate: '0 0' }], duration))
+        }
+        if (group && (!animations.length || group.classList.contains('vq-empty'))) {
+          animations.push(playMotion(group, kind, fade, duration))
+        }
+      }
+      return () => {
+        layer?.remove()
+        for (const animation of animations) animation.cancel()
       }
     }
 
@@ -9020,6 +9251,7 @@ window.__ModuleLoader__.load({
       const [payload, setPayload] = useState(() => restored?.payload ?? null)
       const [error, setError] = useState('')
       const [fetchError, setFetchError] = useState('')
+      const staleQueue = checking || Boolean(payload?.refreshingCosts || fetchError)
       const [notice, setNotice] = useState(null)
       const [formError, setFormError] = useState('')
       const [checkCreation, setCheckCreation] = useState(false)
@@ -9030,6 +9262,9 @@ window.__ModuleLoader__.load({
       const submitting = useRef(false)
       const showToast = (text, tone = 'ok') => setNotice({ text, tone })
       const [busy, setBusy] = useState('')
+      // A streamed schedule is authoritative for pause/resume even while
+      // its cost ledger is still arriving. A failed read is not.
+      const flipLocked = Boolean(busy || checking || fetchError)
       const [spinning, setSpinning] = useState(false)
       const [nowMs, setNowMs] = useState(() => Date.now())
       const [syncedMs, setSyncedMs] = useState(() => restored?.anchor ?? Date.now())
@@ -9131,6 +9366,9 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('all')
       const [query, setQuery] = useState('')
       const [archive, setArchive] = useState(() => readArchive() || new Set())
+      const archiveSnapshot = useRef(archive)
+      const [archiveUndo, setArchiveUndo] = useState(null)
+      const resultMotion = useRef(null)
       const [historySelection, setHistorySelection] = useState(null)
       const deletingHistory = useRef(false)
       const [activityFilter, setActivityFilter] = useState('')
@@ -9185,6 +9423,35 @@ window.__ModuleLoader__.load({
       // Host right then instead of waiting up to a poll for the window to turn over.
       const dueRef = useRef({ at: restored?.dueAt ?? 0, fired: false })
 
+      // A storage event never fires in the window that made the change.
+      // Read the current set, since a delayed event may already be superseded.
+      useEffect(() => {
+        const sync = event => {
+          if (event?.key != null && event.key !== ARCHIVE_KEY) return
+          const next = readArchive()
+          if (!next || sameArchive(next, archiveSnapshot.current)) return
+          archiveSnapshot.current = next
+          setArchive(next)
+          setArchiveUndo(null)
+          setHistorySelection(null)
+          setQueueAction(action => action?.kind === 'history' ? null : action)
+        }
+        window.addEventListener?.('storage', sync)
+        window.addEventListener?.('pageshow', sync)
+        window.addEventListener?.('focus', sync)
+        return () => {
+          window.removeEventListener?.('storage', sync)
+          window.removeEventListener?.('pageshow', sync)
+          window.removeEventListener?.('focus', sync)
+        }
+      }, [])
+      useEffect(() => {
+        if (!archiveUndo) return
+        const timeout = setTimeout(() => setArchiveUndo(current => current === archiveUndo ? null : current),
+          Math.max(0, archiveUndo.expires - Date.now()))
+        return () => clearTimeout(timeout)
+      }, [archiveUndo])
+
       /* -- data ------------------------------------------------------- */
 
       const refresh = useCallback(options => {
@@ -9207,6 +9474,7 @@ window.__ModuleLoader__.load({
           setPayload(next)
           setExpandedId(id => id && next.queue.items.some(item => item.id === id) ? id : '')
           if (!next.pendingCosts) {
+            setArchiveUndo(current => current && undoRows(current, next) ? current : null)
             const now = Date.parse(next.window.nowUtc)
             setActivityFilter(value => value && next.queue.items.some(item =>
               taskActivity(item, false, now)?.kind === value) ? value : '')
@@ -9862,15 +10130,36 @@ window.__ModuleLoader__.load({
           const encoded = JSON.stringify([...next])
           window.localStorage.setItem(ARCHIVE_KEY, encoded)
           if (window.localStorage.getItem(ARCHIVE_KEY) !== encoded) return false
+          archiveSnapshot.current = next
           setArchive(next)
-          return true
+          setArchiveUndo(null)
+          return next
         } catch {
           return false
         }
       }
 
+      const undoArchive = event => {
+        if (!archiveUndo || staleQueue || busy || payloadRef.current?.pendingCosts) return
+        const rows = undoRows(archiveUndo, payloadRef.current)
+        if (!rows || !sameArchive(archiveUndo.after, readArchive())) {
+          setArchiveUndo(null)
+          return showToast(t.archiveChanged, 'error')
+        }
+        if (!storeArchive(rows, false)) return showToast(t.archiveFailed, 'error')
+        resultMotion.current = captureResults(panel.current, 'undo', rows)
+        // The focused Undo button disappears. Return keyboard users to the
+        // restored task if they are still in History, keeping other views put.
+        if (event?.currentTarget && document.activeElement === event.currentTarget && view === 'list') {
+          if (tab === 'ended') listOrigin.current = { id: rows[0].id, scrollTop: panel.current.scrollTop }
+          else if (tab === 'archive') listJump.current = true
+        }
+        if (tab === 'ended' || tab === 'archive') selectHistory(null)
+        showToast(t.archiveRestored(rows.length))
+      }
+
       const confirmHistory = async (operation, selected) => {
-        if (busy || checking || fetchError || deletingHistory.current || queueAction?.operation !== operation) return
+        if (busy || staleQueue || deletingHistory.current || queueAction?.operation !== operation) return
         const latest = payloadRef.current
         if (!selected.length || latest?.pendingCosts || latest?.refreshingCosts) return
         const origin = actionTrigger.current
@@ -9890,11 +10179,30 @@ window.__ModuleLoader__.load({
             return showToast(t.historyChanged, 'error')
           }
         }
+        const stored = readArchive()
+        if (stored && !sameArchive(stored, archiveSnapshot.current)) {
+          archiveSnapshot.current = stored
+          setArchive(stored)
+          setArchiveUndo(null)
+          finishSelection()
+          return showToast(t.archiveChanged, 'error')
+        }
         if (operation === 'archive' || operation === 'restore') {
           const hiding = operation === 'archive'
-          if (!storeArchive(selected, hiding)) return showToast(t.archiveFailed, 'error')
-          showToast((hiding ? t.archiveSaved : t.archiveRestored)(selected.length))
-          if (!hiding) setTab('ended')
+          const after = storeArchive(selected, hiding)
+          if (!after) return showToast(t.archiveFailed, 'error')
+          if (hiding) {
+            resultMotion.current = captureResults(panel.current, 'archive', selected)
+            setNotice(null)
+            setArchiveUndo({
+              after, expires: Date.now() + UNDO_ARCHIVE_MS,
+              stamps: new Map(selected.map(item => [item.id, historySelection.get(item.id)])),
+              text: t.archiveSaved(selected.length), tone: 'ok',
+            })
+          } else {
+            showToast(t.archiveRestored(selected.length))
+            setTab('ended')
+          }
           finishSelection()
           return
         }
@@ -9907,8 +10215,9 @@ window.__ModuleLoader__.load({
             return { id: item.id, updatedAt: item.updatedAt, targetSessionId, deliveredAt }
           })
           const response = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body: JSON.stringify({ history }) })
-          const deleted = response?.result?.deleted
-          if (!Array.isArray(deleted)) throw new Error()
+          const receipt = deletionReceipt(response, history.map(entry => entry.id), 'history')
+          if (!receipt) return showToast(t.historyUnconfirmed, 'error')
+          const deleted = receipt.deleted
           const removed = selected.filter(item => deleted.includes(item.id))
           if (tab === 'archive' && removed.length) storeArchive(removed, false)
           if (removed.length === selected.length) showToast(t.historyDeleted(removed.length))
@@ -9925,30 +10234,33 @@ window.__ModuleLoader__.load({
       }
 
       const askRemoval = (event, item) => {
+        if (staleQueue || busy) return
         const revision = item ? item.removeRevision : payload?.queue?.clearRevision
         if (!revision) return setNotice({ tone: 'error', text: t.removalUnavailable })
-        openAction(event, item ? 'remove' : 'clear', item?.id, { revision })
+        openAction(event, item ? 'remove' : 'clear', item?.id, {
+          revision, ids: item ? [item.id] : payload.queue.items.filter(canClear).map(row => row.id),
+        })
       }
       const removing = useRef(false)
       const cancel = async id => {
-        if (removing.current || busy || fetchError || queueAction?.kind !== 'remove' || queueAction.id !== id) return
+        if (removing.current || busy || staleQueue || queueAction?.kind !== 'remove' || queueAction.id !== id) return
         removing.current = true
         setQueueAction(null)
         setBusy('cancel')
         try {
           const body = JSON.stringify({ remove: { id, revision: queueAction.revision } })
           const result = await requestJson('/cancel', { method: 'POST', body })
-          const deleted = Array.isArray(result?.result?.deleted) ? result.result.deleted : []
-          recordIssue(id, deleted.includes(id) ? null : result?.result?.code || 'request_failed')
-          if (!deleted.includes(id)) {
-            setNotice({ tone: 'error', text: result?.result?.code ? describeFailure(t, result.result.code) : t.cancelFailed })
-          } else {
-            setNotice({ tone: 'ok', text: t.cancelled })
+          if (!deletionReceipt(result, queueAction.ids, 'remove')) {
+            const code = result?.result?.code || 'removal_unconfirmed'
+            recordIssue(id, code)
+            return showToast(describeFailure(t, code), 'error')
           }
-          if (deleted.includes(id)) setExpandedId('')
+          recordIssue(id, null)
+          showToast(t.cancelled)
+          setExpandedId(current => current === id ? '' : current)
         } catch (failure) {
           recordIssue(id, 'request_failed')
-          fail(failure, t.cancelFailed)
+          fail(failure, t.errors.removal_unconfirmed)
         } finally {
           // A lost reply may follow a successful write. Require a fresh review.
           await refresh({ manual: true })
@@ -9958,6 +10270,7 @@ window.__ModuleLoader__.load({
       }
 
       const flip = async (id, action) => {
+        if (flipLocked) return
         setBusy(action)
         try {
           const reply = await requestJson(`/${action}`, { method: 'POST', body: JSON.stringify({ ids: [id] }) })
@@ -9989,21 +10302,20 @@ window.__ModuleLoader__.load({
       }
 
       const clearPending = async () => {
-        if (removing.current || busy || fetchError || queueAction?.kind !== 'clear') return
+        if (removing.current || busy || staleQueue || queueAction?.kind !== 'clear') return
         removing.current = true
         setQueueAction(null)
         setBusy('clear')
         try {
           const body = JSON.stringify({ clearRevision: queueAction.revision })
           const result = await requestJson('/cancel', { method: 'POST', timeoutMs: 60_000, body })
-          const deleted = Array.isArray(result?.result?.deleted) ? result.result.deleted : []
-          const skipped = Array.isArray(result?.result?.skipped) ? result.result.skipped : []
-          if (result?.result?.code) setNotice({ tone: 'error', text: describeFailure(t, result.result.code) })
-          else if (deleted.length === 0 && skipped.length === 0) setNotice({ tone: 'ok', text: t.clearEmpty })
-          else if (skipped.length === 0) setNotice({ tone: 'ok', text: t.cleared(deleted.length) })
-          else setNotice({ tone: 'ok', text: t.clearedPartly(deleted.length, skipped.length) })
+          const receipt = deletionReceipt(result, queueAction.ids, 'clear')
+          if (!receipt) return showToast(describeFailure(t, result?.result?.code, t.clearUnconfirmed), 'error')
+          const { deleted, skipped } = receipt
+          if (skipped.length) showToast(t.clearedPartly(deleted.length, skipped.length), 'error')
+          else showToast(deleted.length ? t.cleared(deleted.length) : t.clearEmpty)
         } catch (failure) {
-          fail(failure, t.clearFailed(failureText(t, failure)))
+          fail(failure, t.clearUnconfirmed)
         } finally {
           await refresh({ manual: true })
           removing.current = false
@@ -10080,26 +10392,31 @@ window.__ModuleLoader__.load({
       }
 
       const repair = async () => {
-        if (busy) return
+        if (busy || staleQueue) return
         setBusy('repair')
         try {
-          const result = await requestJson('/repair', { method: 'POST', body: JSON.stringify({}) })
-          const moved = Array.isArray(result?.result?.moved) ? result.result.moved.length : 0
-          const rejected = Array.isArray(result?.result?.rejected) ? result.result.rejected : []
-          const kept = Number(result?.result?.keptCount ?? 0)
-          if (result?.result?.code) setNotice({ tone: 'error', text: t.repairFailed(describeFailure(t, result.result.code)) })
-          else if (moved === 0 && rejected.length === 0) setNotice({ tone: 'ok', text: kept > 0 ? t.repairKept(kept) : t.repairNone })
-          else if (rejected.length === 0) setNotice({ tone: 'ok', text: t.repaired(moved) })
-          else setNotice({ tone: 'error', text: t.repairedPartly(moved, rejected.length, describeSkip(t, rejected[0]?.reason)) })
-          await refresh({ manual: true })
+          const reply = await requestJson('/repair', { method: 'POST', body: JSON.stringify({}) })
+          const { moved, rejected, keptCount, code } = reply?.result ?? {}
+          if (reply?.ok !== true || code !== undefined || !Number.isSafeInteger(keptCount) || keptCount < 0 ||
+              !Array.isArray(moved) || !validOutcomes(moved.map(entry => entry?.id), rejected)) {
+            return showToast(describeFailure(t, code, t.repairUnconfirmed), 'error')
+          }
+          if (rejected.length) {
+            const why = rejected[0].reason
+            const message = Object.hasOwn(t.reasons, why) ? t.reasons[why] : describeFailure(t, why)
+            showToast(t.repairedPartly(moved.length, rejected.length, message), 'error')
+          } else if (moved.length) showToast(t.repaired(moved.length))
+          else showToast(keptCount ? t.repairKept(keptCount) : t.repairNone)
         } catch (failure) {
-          fail(failure, t.repairFailed(failureText(t, failure)))
+          fail(failure, t.repairUnconfirmed)
         } finally {
+          await refresh({ manual: true })
           setBusy('')
         }
       }
 
       const saveRetask = async id => {
+        if (busy || staleQueue) return
         setBusy('retask')
         try {
           const reply = await requestJson('/retask', {
@@ -10255,11 +10572,33 @@ window.__ModuleLoader__.load({
       /* -- render ----------------------------------------------------- */
 
       const selectedTitle = useRef(null)
+      const listOrigin = useRef(null)
       useLayoutEffect(() => {
-        if (view !== 'list' || !listJump.current) return
+        if (view !== 'list') return
+        const origin = listOrigin.current
+        if (!origin && !listJump.current) return
         listJump.current = false
+        listOrigin.current = null
+        if (origin && panel.current) {
+          const rows = panel.current.querySelectorAll('.vq-trow[data-id]')
+          const row = Array.from(rows).find(node => node.dataset.id === origin.id)
+          const trigger = row?.querySelector('.vq-review-link') || row?.querySelector('.vq-task')
+          if (trigger) {
+            panel.current.scrollTop = origin.scrollTop
+            trigger.focus({ preventScroll: true })
+            const bounds = panel.current.getBoundingClientRect()
+            const box = trigger.getBoundingClientRect()
+            if (box.top < bounds.top || box.bottom > bounds.bottom) trigger.scrollIntoView({ block: 'nearest' })
+            return
+          }
+        }
         focusListDestination(panel.current)
-      }, [view, tab, historySelection])
+      }, [view, tab, historySelection, archive])
+      useLayoutEffect(() => {
+        const change = resultMotion.current
+        resultMotion.current = null
+        if (change && panel.current) return playResults(panel.current, change)
+      }, [query, archive, view, tab])
       const switchView = (next, id = '', tabKey = 'all', filter = '') => {
         setHistorySelection(null)
         setQueueAction(null)
@@ -10271,6 +10610,11 @@ window.__ModuleLoader__.load({
           setView(next)
           rememberPreference(VIEW_KEY, next)
         }
+      }
+      const returnToList = () => {
+        const origin = listOrigin.current
+        setQuery(origin.query)
+        switchView('list', origin.expandedId, origin.tab, origin.filter)
       }
       const backdrop = { kind: palette, theme, obscured: formOpen, motionLevel }
       const header = h('header', { className: 'vq-topbar' },
@@ -10297,12 +10641,14 @@ window.__ModuleLoader__.load({
 
       // A missing snapshot is distinct from a successfully read, empty queue.
       // Later failures keep the last successful snapshot and mark its age.
-      const syncWarning = fetchError ? h('section', { className: 'vq-editor vq-sync-error', role: 'alert' },
+      const syncWarning = fetchError ? h('section', { id: 'vq-sync-error', className: 'vq-editor vq-sync-error', role: 'alert' },
         h('div', { className: 'vq-editor-title' },
           h('span', { className: 'vq-glyph' }, h(IconInfo, { size: 18 })),
           h('div', null, h('strong', null, payload ? t.stale : t.stateUnavailable),
-            h('small', null, [fetchError, lastSync && t.footSync(lastSync)].filter(Boolean).join(' · ')))),
+            h('small', null, [fetchError, lastSync && t.footSync(lastSync), payload && t.syncBeforeChanges].filter(Boolean).join(' · ')))),
         h(Button, { icon: IconRefresh, spin: spinning, onClick: manualRefresh }, t.retry)) : null
+      const warning = useFold(Boolean(fetchError), syncWarning)
+      const undo = archiveUndo && Date.now() < archiveUndo.expires ? archiveUndo : null
       const message = error
         ? h('p', { className: 'vq-msg', 'data-tone': 'error', role: 'alert' }, error)
         : loading ? h(QueueSkeleton, { t }) : (busy && !formOpen)
@@ -10317,7 +10663,7 @@ window.__ModuleLoader__.load({
       },
         h('div', { className: 'vq-app' },
           header,
-          syncWarning,
+          warning.content ? warning.wrap(warning.content) : null,
           message,
           payload ? h(QueueSummary, {
             backdrop,
@@ -10330,16 +10676,25 @@ window.__ModuleLoader__.load({
           payload && h(QueueTable, {
             t,
             dispatchSettings: { dispatch: node?.dispatch, requestJson, onRefresh: refresh, onToast: showToast, busy: checking || Boolean(busy) },
-            items, folderGroups, view, selectedTitle,
+            items, folderGroups, view, selectedTitle, fromList: Boolean(listOrigin.current),
             // Only a real view change resets filters, selection and open editors.
             // Explicit jumps to history or a task still use switchView directly.
-            onView: next => { if (next !== view) switchView(next) },
+            onView: next => {
+              if (next === view) return
+              if (next === 'list' && listOrigin.current) return returnToList()
+              switchView(next)
+            },
             onList: (key, filter) => {
+              listOrigin.current = null
               listJump.current = true
               setQuery('')
               switchView('list', '', key, filter)
             },
             onInspect: id => {
+              if (view === 'list' && id) {
+                listOrigin.current = { id, tab, query, filter: activityFilter, expandedId, scrollTop: panel.current?.scrollTop ?? 0 }
+              } else if (!id && listOrigin.current) return returnToList()
+              else if (id && id !== listOrigin.current?.id) listOrigin.current = null
               if (!id) selectedTitle.current?.focus()
               switchView('timeline', id)
             },
@@ -10348,7 +10703,11 @@ window.__ModuleLoader__.load({
             onFilter: value => { selectHistory(null); setTab('all'); setActivityFilter(value) },
             query, archive, selection: historySelection,
             onQuery: value => {
-              if (searchTerms(value).join(' ') !== searchTerms(query).join(' ')) selectHistory(null)
+              if (searchTerms(value).join(' ') !== searchTerms(query).join(' ')) {
+                resultMotion.current = captureResults(panel.current, 'search')
+                listOrigin.current = null
+                selectHistory(null)
+              }
               setQuery(value)
             },
             onSelectHistory: selectHistory, onConfirmHistory: confirmHistory,
@@ -10357,7 +10716,7 @@ window.__ModuleLoader__.load({
             tab,
             endedOpen,
             nowLocal,
-            stale: checking || payload.refreshingCosts || Boolean(fetchError),
+            stale: staleQueue,
             busy: checking || Boolean(busy),
             labelOf,
             expandedId,
@@ -10385,7 +10744,7 @@ window.__ModuleLoader__.load({
             },
             onToggleEnded: () => { setQueueAction(null); setEndedOpen(!endedOpen) },
             onToggleDetail: id => { setQueueAction(null); setExpandedId(expandedId === id ? '' : id) },
-            onFlip: flip,
+            onFlip: flip, flipLocked,
             onAskCancel: (item, event) => askRemoval(event, item),
             onAskCancelBack: dismissAction,
             onCancel: cancel,
@@ -10420,9 +10779,8 @@ window.__ModuleLoader__.load({
             onAdd: checking ? undefined : openForm,
           }),
           payload && h('footer', { className: 'vq-foot-side' },
-            h('span', { className: 'vq-sync-status', 'data-failed': Boolean(fetchError),
-              title: fetchError ? undefined : t.refreshRate(pollDelay(payload) / 1000) },
-              h('span', { className: 'vq-dot' }), fetchError ? t.syncFailed : checking || payload?.refreshingCosts ? t.footChecking : t.footConnected),
+            h(SyncStatus, { t, failed: Boolean(fetchError), checking: checking || Boolean(payload?.refreshingCosts),
+              rate: pollDelay(payload) / 1000 }),
             h('span', { className: 'vq-sync' }, t.footSync(lastSync || '--:--:--'))),
         ),
         h(TaskDialog, {
@@ -10520,7 +10878,9 @@ window.__ModuleLoader__.load({
           onClose: closeDialog,
         }),
         h('div', { className: 'vq-toast-anchor' },
-          h(Toast, { notice: formOpen ? null : notice || taskAlert })),
+          h(Toast, { t, notice: formOpen ? null : notice || undo || taskAlert, alert: !notice && !undo,
+            undo: !formOpen && undo, onUndo: undoArchive,
+            locked: staleQueue || Boolean(busy) || payload?.pendingCosts })),
       )
     }
 
